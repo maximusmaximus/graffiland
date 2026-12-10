@@ -8218,10 +8218,19 @@ export default {
           verifiedCfAccessClientId = String(cfRes.commonName || request.headers.get('CF-Access-Client-Id') || '').trim();
         }
         const ipHash = await hashClientIp(clientIp, String(cfg.sessionSecret || 'sprayland').slice(0, 16));
+        const oidcAllowedIssuers = String(env.UX_OIDC_ALLOWED_ISSUERS || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
         const out = await exchangeUxAgentToken(d1Adapter, {
           grantType,
           clientId: String(body?.client_id || ''),
           clientSecret: String(body?.client_secret || ''),
+          agentSlug: String(body?.agent_slug || ''),
+          assertion: String(body?.assertion || body?.subject_token || ''),
+          clientAssertion: String(body?.client_assertion || ''),
+          clientAssertionType: String(body?.client_assertion_type || ''),
+          oidcAllowedIssuers: oidcAllowedIssuers.length > 0 ? oidcAllowedIssuers : null,
           verifiedCfAccessClientId,
           clientVersion: String(body?.client_version || request.headers.get('User-Agent') || '').slice(0, 64),
           skillVersion: String(body?.skill_version || '').slice(0, 24),

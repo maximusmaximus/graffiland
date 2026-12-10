@@ -1882,6 +1882,36 @@ CREATE INDEX IF NOT EXISTS idx_ux_agent_sessions_live
   ON ux_agent_sessions (agent_id, expires_at)
   WHERE revoked_at = '';
 
+CREATE TABLE IF NOT EXISTS ux_agent_used_assertions (
+  jti_hash    TEXT PRIMARY KEY,
+  agent_id    TEXT NOT NULL,
+  expires_at  TEXT NOT NULL,
+  used_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_ux_agent_used_assertions_exp
+  ON ux_agent_used_assertions (expires_at);
+
+UPDATE admin_roles
+SET permissions_json = json_insert(permissions_json, '$[#]', 'admin:ux_agents:read'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE slug IN ('ops_admin', 'trust_safety', 'analyst_readonly')
+  AND json_valid(permissions_json)
+  AND json_type(permissions_json) = 'array'
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(admin_roles.permissions_json) WHERE value = 'admin:ux_agents:read'
+  );
+
+UPDATE admin_roles
+SET permissions_json = json_insert(permissions_json, '$[#]', 'admin:ux_agents:kill_switch'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE slug = 'ops_admin'
+  AND json_valid(permissions_json)
+  AND json_type(permissions_json) = 'array'
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(admin_roles.permissions_json) WHERE value = 'admin:ux_agents:kill_switch'
+  );
+
 CREATE TABLE IF NOT EXISTS ux_agent_query_receipts (
   receipt_id          TEXT PRIMARY KEY CHECK (receipt_id GLOB 'rcpt_*' AND length(receipt_id) >= 16),
   agent_id            TEXT NOT NULL,

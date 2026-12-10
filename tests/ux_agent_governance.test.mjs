@@ -23,7 +23,15 @@ import {
   setUxAgentStatus,
   syncGitHubIssuesToClusters
 } from '../shared/uxAgentService.mjs';
-import { SPRAYLAND_DEFAULT_PATH_ALLOWLIST, verifyUxAgentJwt } from '../shared/uxAgentPolicy.mjs';
+import {
+  SPRAYLAND_DEFAULT_PATH_ALLOWLIST,
+  UX_AGENT_JWT_AUD,
+  clearUxJwksCache,
+  isSafeHttpsUrl,
+  verifyUxAgentJwt
+} from '../shared/uxAgentPolicy.mjs';
+import { generateUxContextManifests } from '../scripts/generate-ux-context-manifests.mjs';
+import { evaluateAgentPrSubmission } from '../scripts/verify-ux-agent-pr.mjs';
 
 const TEST_JWT_SECRET = 'test-ux-agent-jwt-secret-minimum-32-bytes!';
 const TEST_RCPT_SECRET = 'test-ux-receipt-hmac-secret-min-32-bytes!';
@@ -33,6 +41,17 @@ function createTestDb() {
   sqlite.exec('PRAGMA foreign_keys = ON;');
   sqlite.exec(`
     CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT, name TEXT);
+    CREATE TABLE admin_roles (
+      slug TEXT PRIMARY KEY,
+      label TEXT NOT NULL DEFAULT '',
+      permissions_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+    INSERT INTO admin_roles (slug, label, permissions_json) VALUES
+      ('super_admin', 'Super', '["*"]'),
+      ('ops_admin', 'Ops', '["admin:read","admin:agents:read"]'),
+      ('trust_safety', 'TS', '["admin:read","admin:agents:read"]'),
+      ('analyst_readonly', 'Analyst', '["admin:read","admin:agents:read"]');
     CREATE TABLE admin_audit_log (
       id TEXT PRIMARY KEY,
       seq INTEGER NOT NULL DEFAULT 0,
@@ -349,4 +368,245 @@ test('observabilityScrub suppresses admin routes and redacts sensitive fields', 
   assert.equal(sent.sent, true);
   assert.equal(capturedBody.request.url, 'https://api.spray.land/mint');
   assert.ok(!capturedBody.exception.values[0].value.includes('37.7749'));
+});
+
+function b64Url(input) {
+  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : Buffer.from(input);
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function signTestAsymJwt(header, payload, privateKey, algParams) {
+  const head = b64Url(JSON.stringify(header));
+  const body = b64Url(JSON.stringify(payload));
+  const sig = await crypto.subtle.sign(algParams, privateKey, new TextEncoder().encode(`${head}.${body}`));
+  return `${head}.${body}.${b64Url(new Uint8Array(sig))}`;
+}
+
+test('migration 0033 idempotently backfills admin_roles and rejects unsafe JWKS URLs', () => {
+  const { sqlite } = createTestDb();
+  const perms = (slug) => JSON.parse(sqlite.prepare('SELECT permissions_json FROM admin_roles WHERE slug = ?').get(slug).permissions_json);
+  assert.deepEqual(perms('ops_admin'), ['admin:read', 'admin:agents:read', 'admin:ux_agents:read', 'admin:ux_agents:kill_switch']);
+  assert.deepEqual(perms('trust_safety'), ['admin:read', 'admin:agents:read', 'admin:ux_agents:read']);
+  assert.deepEqual(perms('analyst_readonly'), ['admin:read', 'admin:agents:read', 'admin:ux_agents:read']);
+  assert.deepEqual(perms('super_admin'), ['*']);
+
+  assert.equal(isSafeHttpsUrl('https://token.actions.githubusercontent.com/.well-known/jwks'), true);
+  assert.equal(isSafeHttpsUrl('http://token.actions.githubusercontent.com/.well-known/jwks'), false);
+  assert.equal(isSafeHttpsUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isSafeHttpsUrl('https://127.0.0.1/jwks.json'), false);
+  assert.equal(isSafeHttpsUrl('https://localhost/jwks.json'), false);
+  assert.equal(isSafeHttpsUrl('https://10.0.0.5/jwks.json'), false);
+  assert.equal(isSafeHttpsUrl('https://node.tailnet.ts.net/jwks.json'), false);
+});
+
+test('private_key_jwt (ES256 + replay guard) and OIDC federation (RS256 JWKS rotation)', async () => {
+  clearUxJwksCache();
+  const { db } = createTestDb();
+  const actor = { userId: 'u_admin', email: 'admin@spray.land', role: 'super_admin' };
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  // 1. ES256 private_key_jwt pinned public JWK
+  const ecPair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const ecPubJwk = await crypto.subtle.exportKey('jwk', ecPair.publicKey);
+  const ecPrivJwk = await crypto.subtle.exportKey('jwk', ecPair.privateKey);
+
+  // Reject private JWK upload at registration
+  await assert.rejects(
+    () =>
+      registerUxAgent(
+        db,
+        {
+          slug: 'bad-priv-jwk',
+          displayName: 'Bad Key',
+          ownerUserId: 'u_admin',
+          purpose: 'Should fail because private d parameter is present.',
+          authMethod: 'private_key_jwt',
+          keyFingerprint: 'SHA256:bad',
+          publicKeyJwk: JSON.stringify(ecPrivJwk)
+        },
+        actor
+      ),
+    /private "d"/
+  );
+
+  const jwtAgent = await registerUxAgent(
+    db,
+    {
+      slug: 'es256-worker',
+      displayName: 'ES256 Worker',
+      ownerUserId: 'u_admin',
+      purpose: 'Automated accessibility inspection via RFC 7523 private_key_jwt.',
+      authMethod: 'private_key_jwt',
+      keyFingerprint: 'SHA256:ec256demo',
+      publicKeyJwk: JSON.stringify({ ...ecPubJwk, kid: 'ec-1' })
+    },
+    actor
+  );
+  const clientId = jwtAgent.credentialHandoff.clientId;
+  const ecAssertion = await signTestAsymJwt(
+    { alg: 'ES256', typ: 'JWT', kid: 'ec-1' },
+    { iss: clientId, sub: clientId, aud: UX_AGENT_JWT_AUD, jti: 'unique-jti-001', iat: nowSec - 5, exp: nowSec + 120 },
+    ecPair.privateKey,
+    { name: 'ECDSA', hash: 'SHA-256' }
+  );
+
+  const tok1 = await exchangeUxAgentToken(db, {
+    grantType: 'client_credentials',
+    clientAssertionType: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+    clientAssertion: ecAssertion,
+    clientId,
+    jwtSecret: TEST_JWT_SECRET
+  });
+  assert.equal(tok1.agent_slug, 'es256-worker');
+
+  // Replaying the exact same jti must fail closed
+  await assert.rejects(
+    () =>
+      exchangeUxAgentToken(db, {
+        grantType: 'client_credentials',
+        clientAssertionType: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+        clientAssertion: ecAssertion,
+        clientId,
+        jwtSecret: TEST_JWT_SECRET
+      }),
+    /replay rejected/i
+  );
+
+  // Algorithm confusion (HS256) rejected
+  const hsSpoof = await signAgentJwt({ iss: clientId, sub: clientId, aud: UX_AGENT_JWT_AUD, jti: 'j2' }, TEST_JWT_SECRET, 120);
+  await assert.rejects(
+    () =>
+      exchangeUxAgentToken(db, {
+        grantType: 'private_key_jwt',
+        assertion: hsSpoof,
+        clientId,
+        jwtSecret: TEST_JWT_SECRET
+      }),
+    /Unsupported JWT algorithm/
+  );
+
+  // 2. RS256 OIDC workload identity federation with JWKS key rotation refresh
+  const rsaOld = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rsaNew = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const jwkOld = { ...(await crypto.subtle.exportKey('jwk', rsaOld.publicKey)), kid: 'gh-old', use: 'sig', alg: 'RS256' };
+  const jwkNew = { ...(await crypto.subtle.exportKey('jwk', rsaNew.publicKey)), kid: 'gh-new', use: 'sig', alg: 'RS256' };
+
+  await registerUxAgent(
+    db,
+    {
+      slug: 'gh-oidc-bot',
+      displayName: 'GitHub OIDC UX Bot',
+      ownerUserId: 'u_admin',
+      purpose: 'Zero-secret weekly sweep launched from GitHub Actions.',
+      authMethod: 'oidc_federation',
+      oidcIssuer: 'https://token.actions.githubusercontent.com',
+      oidcSubjectPattern: 'repo:maximusmaximus/graffiland:environment:*'
+    },
+    actor
+  );
+
+  let jwksFetches = 0;
+  const mockFetch = async (url) => {
+    if (String(url).endsWith('/.well-known/openid-configuration')) {
+      return new Response(JSON.stringify({ jwks_uri: 'https://token.actions.githubusercontent.com/.well-known/jwks' }), { status: 200 });
+    }
+    jwksFetches += 1;
+    // First fetch returns only the old key; second (rotation force-refresh) serves the rotated key.
+    return new Response(JSON.stringify({ keys: jwksFetches === 1 ? [jwkOld] : [jwkNew] }), { status: 200 });
+  };
+
+  const oidcJwt = await signTestAsymJwt(
+    { alg: 'RS256', typ: 'JWT', kid: 'gh-new' },
+    {
+      iss: 'https://token.actions.githubusercontent.com',
+      sub: 'repo:maximusmaximus/graffiland:environment:ux-agent',
+      aud: UX_AGENT_JWT_AUD,
+      jti: 'oidc-jti-1',
+      iat: nowSec - 5,
+      exp: nowSec + 300
+    },
+    rsaNew.privateKey,
+    { name: 'RSASSA-PKCS1-v1_5' }
+  );
+
+  const oidcTok = await exchangeUxAgentToken(db, {
+    grantType: 'oidc_federation',
+    assertion: oidcJwt,
+    agentSlug: 'gh-oidc-bot',
+    fetchImpl: mockFetch,
+    jwtSecret: TEST_JWT_SECRET
+  });
+  assert.equal(oidcTok.agent_slug, 'gh-oidc-bot');
+  assert.equal(jwksFetches, 2);
+
+  // Disallowed subject & disallowed issuer fail closed
+  const wrongSubJwt = await signTestAsymJwt(
+    { alg: 'RS256', typ: 'JWT', kid: 'gh-new' },
+    {
+      iss: 'https://token.actions.githubusercontent.com',
+      sub: 'repo:attacker/fork:environment:ux-agent',
+      aud: UX_AGENT_JWT_AUD,
+      jti: 'oidc-jti-2',
+      iat: nowSec - 5,
+      exp: nowSec + 300
+    },
+    rsaNew.privateKey,
+    { name: 'RSASSA-PKCS1-v1_5' }
+  );
+  await assert.rejects(
+    () => exchangeUxAgentToken(db, { grantType: 'oidc_federation', assertion: wrongSubJwt, fetchImpl: mockFetch, jwtSecret: TEST_JWT_SECRET }),
+    /No matching active OIDC trust rule/
+  );
+  await assert.rejects(
+    () =>
+      exchangeUxAgentToken(db, {
+        grantType: 'oidc_federation',
+        assertion: wrongSubJwt,
+        oidcAllowedIssuers: ['https://accounts.google.com'],
+        fetchImpl: mockFetch,
+        jwtSecret: TEST_JWT_SECRET
+      }),
+    /not in UX_OIDC_ALLOWED_ISSUERS/
+  );
+});
+
+test('UX context manifest generator and agent PR CI gate enforce repo boundaries', () => {
+  const manifests = generateUxContextManifests();
+  const files = manifests['ui_inventory.json'].files;
+  assert.equal(files.find((f) => f.path === 'client/src/components/DesktopHub.jsx')?.editableByUxAgent, true);
+  assert.equal(files.find((f) => f.path === 'client/src/admin/AdminPortalApp.jsx')?.editableByUxAgent, false);
+  assert.equal(files.find((f) => f.path === 'client/src/components/ConsensusKeyModal.jsx')?.editableByUxAgent, false);
+  assert.ok(manifests['design_system.json'].appCssTokens.length > 0);
+
+  // Non-agent branch skipped
+  assert.equal(evaluateAgentPrSubmission({ headRef: 'feat/human-work' }).skipped, true);
+
+  // Valid Tier-1 draft PR passes
+  const ok = evaluateAgentPrSubmission({
+    headRef: 'agent/ux-weekly-bot/ux-ios-cta',
+    files: [{ path: 'client/src/components/DesktopHub.jsx', added: 18, removed: 4 }],
+    title: 'Keep primary CTA visible above iOS keyboard',
+    body: 'Evidence: rcpt_abcdef12345678\nGenerated-By: agent/ux-weekly-bot',
+    diffText: '+const safeOffset = 12;'
+  });
+  assert.equal(ok.ok, true);
+
+  // Violations caught: contract file, missing evidence, mismatched attribution, leaked email
+  const bad = evaluateAgentPrSubmission({
+    headRef: 'agent/ux-weekly-bot/ux-bad',
+    files: [{ path: 'contracts/GraffilandLandTreasury.sol', added: 350, removed: 0 }],
+    title: 'Bad edit',
+    body: 'No receipt here\nGenerated-By: agent/other-bot',
+    diffText: '+// contact leak@example.com'
+  });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.length >= 5);
 });

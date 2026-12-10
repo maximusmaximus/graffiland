@@ -9,21 +9,28 @@
 import {
   recordAdminAuditEvent,
   rowsToSafeCsv,
-  scrubForbiddenAdminFields
+  scrubForbiddenAdminFields,
+  sha256Hex
 } from './adminSecurity.mjs';
 import {
   ALLOWED_SPRAYLAND_VIEWS,
   ALLOWED_UX_AGENT_SCOPES,
   DEFAULT_ALLOWED_REPO,
+  DEFAULT_OIDC_ALLOWED_ISSUERS,
   DEFAULT_REPO_VISIBILITY,
   SPRAYLAND_DEFAULT_PATH_ALLOWLIST,
   SPRAYLAND_GLOBAL_PATH_DENYLIST,
+  UX_AGENT_JWT_AUD,
   UX_AGENT_MAX_TOKEN_TTL_SEC,
   UX_AGENT_ROLE_PRESETS,
   evaluateFilePath,
   generateOpaqueToken,
   hashCredentialSecret,
+  isSafeHttpsUrl,
+  normalizeOidcIssuer,
+  oidcSubjectMatches,
   signUxAgentJwt,
+  verifyAsymmetricJwt,
   verifyCredentialSecret,
   wrapUntrustedFeedback
 } from './uxAgentPolicy.mjs';
@@ -602,17 +609,33 @@ async function buildCredentialRecord(agentId, slug, payload, ttlDays, actorUserI
     clientId = String(payload?.cfAccessClientId || payload?.clientId || '').trim();
     if (!clientId) throw makeErr('cfAccessClientId (Cloudflare Access Client ID) is required.', 400);
   } else if (authMethod === 'oidc_federation') {
-    oidcIssuer = String(payload?.oidcIssuer || 'https://token.actions.githubusercontent.com').trim();
+    oidcIssuer = normalizeOidcIssuer(payload?.oidcIssuer || 'https://token.actions.githubusercontent.com');
     oidcSubjectPattern = String(payload?.oidcSubjectPattern || '').trim();
+    jwksUri = String(payload?.jwksUri || '').trim();
     if (!oidcIssuer || !oidcSubjectPattern) {
-      throw makeErr('oidcIssuer and oidcSubjectPattern are required for OIDC federation.', 400);
+      throw makeErr('Valid public HTTPS oidcIssuer and oidcSubjectPattern are required for OIDC federation.', 400);
+    }
+    if (jwksUri && !isSafeHttpsUrl(jwksUri)) {
+      throw makeErr('jwksUri must be a public HTTPS URL.', 400);
     }
   } else if (authMethod === 'private_key_jwt') {
+    clientId =
+      String(payload?.clientId || '').trim() ||
+      `uxjwt_${slug}_${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`;
     jwksUri = String(payload?.jwksUri || '').trim();
     publicKeyJwk = String(payload?.publicKeyJwk || '').trim();
     keyFingerprint = String(payload?.keyFingerprint || '').trim();
     if ((!jwksUri && !publicKeyJwk) || !keyFingerprint) {
       throw makeErr('keyFingerprint and either jwksUri or publicKeyJwk are required.', 400);
+    }
+    if (jwksUri && !isSafeHttpsUrl(jwksUri)) {
+      throw makeErr('jwksUri must be a public HTTPS URL.', 400);
+    }
+    if (publicKeyJwk) {
+      const parsed = parseJson(publicKeyJwk, null);
+      if (!parsed || typeof parsed !== 'object' || parsed.d) {
+        throw makeErr('publicKeyJwk must be valid public JWK JSON with no private "d" parameter.', 400);
+      }
     }
   } else if (authMethod === 'oauth_device') {
     clientId = `uxcli_${slug}_${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`;
@@ -1075,6 +1098,13 @@ export async function exchangeUxAgentToken(
     grantType = 'client_credentials',
     clientId = '',
     clientSecret = '',
+    agentSlug = '',
+    assertion = '',
+    clientAssertion = '',
+    clientAssertionType = '',
+    oidcAllowedIssuers = null,
+    expectedAudience = [UX_AGENT_JWT_AUD, `https://${UX_AGENT_JWT_AUD}`],
+    fetchImpl = globalThis.fetch,
     verifiedCfAccessClientId = '',
     clientVersion = '',
     skillVersion = '',
@@ -1091,9 +1121,34 @@ export async function exchangeUxAgentToken(
     throw makeErr('Fleet-wide UX agent pause is active.', 403, 'GLOBAL_PAUSE');
   }
   const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
   const nowIso = new Date(nowMs).toISOString();
 
+  const consumeAssertionJti = async (agentId, rawJti, expSec) => {
+    const cleanJti = String(rawJti || '').trim();
+    if (!cleanJti) return;
+    const jtiHash = await sha256Hex(`${agentId}:${cleanJti}`);
+    const expIso = new Date(Math.max(nowSec + 60, Number(expSec) || nowSec + 600) * 1000).toISOString();
+    const ins = await db.run(
+      'INSERT OR IGNORE INTO ux_agent_used_assertions (jti_hash, agent_id, expires_at, used_at) VALUES (?, ?, ?, ?)',
+      [jtiHash, agentId, expIso, nowIso]
+    );
+    const changes = Number(ins?.meta?.changes ?? ins?.changes ?? 0);
+    if (changes < 1) {
+      throw makeErr('JWT assertion jti has already been redeemed (replay rejected).', 401, 'ASSERTION_REPLAY');
+    }
+  };
+
+  const isRfc7523JwtBearer =
+    grantType === 'private_key_jwt' ||
+    (grantType === 'client_credentials' &&
+      clientAssertionType === 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
+  const isOidcExchange =
+    grantType === 'oidc_federation' ||
+    grantType === 'urn:ietf:params:oauth:grant-type:token-exchange';
+
   let credRow = null;
+  let effectiveAccessMode = grantType;
   if (grantType === 'cf_service_token') {
     const cleanId = String(verifiedCfAccessClientId || '').trim();
     if (!cleanId) throw makeErr('Verified Cloudflare Access Service Token header required.', 401, 'CF_ACCESS_REQUIRED');
@@ -1101,6 +1156,109 @@ export async function exchangeUxAgentToken(
       "SELECT * FROM ux_agent_credentials WHERE auth_method = 'cf_service_token' AND client_id = ? AND revoked_at = '' LIMIT 1",
       [cleanId]
     );
+  } else if (isRfc7523JwtBearer) {
+    effectiveAccessMode = 'private_key_jwt';
+    const rawJwt = String(clientAssertion || assertion || '').trim();
+    const ident = String(clientId || agentSlug || '').trim();
+    if (!rawJwt || !ident) {
+      throw makeErr('client_assertion (or assertion) and client_id (or agent_slug) are required.', 400, 'INVALID_REQUEST');
+    }
+    const candidates = await db.all(
+      `SELECT c.*, p.slug AS agent_slug
+       FROM ux_agent_credentials c
+       JOIN ux_agent_principals p ON p.id = c.agent_id
+       WHERE c.auth_method = 'private_key_jwt'
+         AND c.revoked_at = ''
+         AND c.expires_at > ?
+         AND (c.client_id = ? OR p.slug = ?)`,
+      [nowIso, ident, ident.toLowerCase()]
+    );
+    let lastErr = '';
+    for (const cand of candidates) {
+      try {
+        const expectedIdent = cand.client_id === ident ? cand.client_id : cand.agent_slug;
+        const { payload } = await verifyAsymmetricJwt(rawJwt, {
+          expectedAudience,
+          expectedIssuer: expectedIdent,
+          publicKeyJwk: cand.public_key_jwk,
+          jwksUri: cand.jwks_uri,
+          maxLifetimeSec: 600,
+          requireJti: true,
+          fetchImpl,
+          nowSec
+        });
+        if (String(payload?.sub || '') !== expectedIdent) {
+          throw new Error('private_key_jwt sub must match iss/client_id.');
+        }
+        await consumeAssertionJti(cand.agent_id, payload.jti, payload.exp);
+        credRow = cand;
+        break;
+      } catch (err) {
+        if (err?.code === 'ASSERTION_REPLAY') throw err;
+        lastErr = err?.message || 'Verification failed.';
+      }
+    }
+    if (!credRow && lastErr) {
+      throw makeErr(`private_key_jwt rejected: ${lastErr}`, 401, 'INVALID_ASSERTION');
+    }
+  } else if (isOidcExchange) {
+    effectiveAccessMode = 'oidc_federation';
+    const rawJwt = String(assertion || clientAssertion || '').trim();
+    if (!rawJwt) throw makeErr('OIDC assertion (or subject_token) is required.', 400, 'INVALID_REQUEST');
+    const allowlist = Array.isArray(oidcAllowedIssuers) && oidcAllowedIssuers.length > 0
+      ? oidcAllowedIssuers
+      : [...DEFAULT_OIDC_ALLOWED_ISSUERS];
+    const cleanSlug = String(agentSlug || '').trim().toLowerCase();
+    const candidates = cleanSlug
+      ? await db.all(
+          `SELECT c.*
+           FROM ux_agent_credentials c
+           JOIN ux_agent_principals p ON p.id = c.agent_id
+           WHERE c.auth_method = 'oidc_federation'
+             AND c.revoked_at = ''
+             AND c.expires_at > ?
+             AND p.slug = ?`,
+          [nowIso, cleanSlug]
+        )
+      : await db.all(
+          `SELECT c.*
+           FROM ux_agent_credentials c
+           WHERE c.auth_method = 'oidc_federation'
+             AND c.revoked_at = ''
+             AND c.expires_at > ?
+           LIMIT 50`,
+          [nowIso]
+        );
+    let lastErr = '';
+    for (const cand of candidates) {
+      try {
+        const { payload } = await verifyAsymmetricJwt(rawJwt, {
+          expectedAudience,
+          allowedIssuers: allowlist,
+          expectedIssuer: cand.oidc_issuer,
+          jwksUri: cand.jwks_uri,
+          discoveryIssuer: cand.oidc_issuer,
+          maxLifetimeSec: 900,
+          requireJti: false,
+          fetchImpl,
+          nowSec
+        });
+        if (!oidcSubjectMatches(cand.oidc_subject_pattern, payload?.sub)) {
+          continue;
+        }
+        if (payload?.jti) {
+          await consumeAssertionJti(cand.agent_id, payload.jti, payload.exp);
+        }
+        credRow = cand;
+        break;
+      } catch (err) {
+        if (err?.code === 'ASSERTION_REPLAY') throw err;
+        lastErr = err?.message || 'OIDC verification failed.';
+      }
+    }
+    if (!credRow) {
+      throw makeErr(lastErr ? `OIDC federation rejected: ${lastErr}` : 'No matching active OIDC trust rule for assertion subject.', 401, 'INVALID_ASSERTION');
+    }
   } else if (grantType === 'client_credentials') {
     const cleanId = String(clientId || '').trim();
     const cleanSecret = String(clientSecret || '');
@@ -1114,7 +1272,7 @@ export async function exchangeUxAgentToken(
     }
   } else {
     throw makeErr(
-      `grant_type "${grantType}" is not yet enabled on this endpoint (use "cf_service_token" or "client_credentials").`,
+      `grant_type "${grantType}" is unsupported (use "cf_service_token", "oidc_federation", "private_key_jwt", or "client_credentials").`,
       501,
       'UNSUPPORTED_GRANT_TYPE'
     );
@@ -1136,7 +1294,6 @@ export async function exchangeUxAgentToken(
   const ttlSec = Math.max(60, Math.min(UX_AGENT_MAX_TOKEN_TTL_SEC, guardrails.maxAccessTokenTtlSec));
   const sessionId = `uxse_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
   const jti = crypto.randomUUID().replace(/-/g, '');
-  const nowSec = Math.floor(nowMs / 1000);
   const expIso = new Date((nowSec + ttlSec) * 1000).toISOString();
 
   await db.run(
@@ -1176,7 +1333,7 @@ export async function exchangeUxAgentToken(
     actorEmail: agent.slug,
     actorType: 'ux_agent',
     actorRole: grant.role_preset,
-    accessMode: grantType,
+    accessMode: effectiveAccessMode,
     action: 'ux_agent:login',
     targetType: 'ux_agent',
     targetId: agent.id,
@@ -1621,8 +1778,12 @@ export async function expireStaleUxAgentLeasesAndClaims(db, nowIso = new Date().
     "UPDATE ux_agent_run_leases SET released_at = expires_at, outcome = 'expired' WHERE released_at = '' AND expires_at <= ?",
     [nowIso]
   );
+  const assertions = await db
+    .run('DELETE FROM ux_agent_used_assertions WHERE expires_at <= ?', [nowIso])
+    .catch(() => ({ changes: 0 }));
   return {
     expiredClaims: Number(claims?.meta?.changes ?? claims?.changes ?? 0),
-    expiredLeases: Number(leases?.meta?.changes ?? leases?.changes ?? 0)
+    expiredLeases: Number(leases?.meta?.changes ?? leases?.changes ?? 0),
+    prunedAssertions: Number(assertions?.meta?.changes ?? assertions?.changes ?? 0)
   };
 }

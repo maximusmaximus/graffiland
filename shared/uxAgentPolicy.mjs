@@ -14,6 +14,17 @@ export const UX_AGENT_MAX_TOKEN_TTL_SEC = 900; // 15 minutes max — isolated fr
 export const DEFAULT_REPO_VISIBILITY = 'private';
 export const DEFAULT_ALLOWED_REPO = 'maximusmaximus/graffiland';
 export const PBKDF2_ITERATIONS = 100_000;
+export const DEFAULT_OIDC_ALLOWED_ISSUERS = Object.freeze([
+  'https://token.actions.githubusercontent.com'
+]);
+const ALLOWED_ASYMMETRIC_ALGS = Object.freeze({
+  RS256: { importAlg: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, verifyAlg: { name: 'RSASSA-PKCS1-v1_5' }, kty: 'RSA' },
+  ES256: { importAlg: { name: 'ECDSA', namedCurve: 'P-256' }, verifyAlg: { name: 'ECDSA', hash: 'SHA-256' }, kty: 'EC', crv: 'P-256' }
+});
+const JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+const JWT_CLOCK_SKEW_SEC = 60;
+const jwksMemCache = new Map();
+const discoveryMemCache = new Map();
 
 export const ALLOWED_UX_AGENT_SCOPES = Object.freeze([
   'telemetry:read',
@@ -319,6 +330,242 @@ export async function verifyUxAgentJwt(token, uxAgentJwtSecret, nowSec = Math.fl
     throw new Error('Incomplete UX agent JWT subject/session claims.');
   }
   return payload;
+}
+
+/** Clears cached OIDC discovery documents and JWKS key sets (useful for tests or rotation). */
+export function clearUxJwksCache() {
+  jwksMemCache.clear();
+  discoveryMemCache.clear();
+}
+
+/**
+ * Normalizes an OIDC issuer URL (strict HTTPS, strips trailing slashes).
+ * @param {string} raw
+ */
+export function normalizeOidcIssuer(raw) {
+  const s = String(raw || '').trim().replace(/\/+$/, '');
+  if (!isSafeHttpsUrl(s)) return '';
+  return s;
+}
+
+/**
+ * SSRF guard for JWKS and OIDC discovery endpoints: requires HTTPS and blocks loopback,
+ * link-local/cloud metadata, RFC-1918 private ranges, IPv6 literals, and internal suffixes.
+ * @param {string} rawUrl
+ */
+export function isSafeHttpsUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s || s.length > 512) return false;
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.ts.net')) {
+    return false;
+  }
+  if (host.startsWith('[') || host.includes(':')) return false;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 0 || a === 10 || a === 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+  }
+  return host.includes('.');
+}
+
+/**
+ * Deterministic wildcard matcher for OIDC `sub` claim patterns (e.g.
+ * `repo:maximusmaximus/graffiland:environment:ux-agent` or `repo:maximusmaximus/graffiland:ref:refs/heads/*`).
+ * `*` matches zero or more non-whitespace characters; no arbitrary regex compilation.
+ * @param {string} pattern
+ * @param {string} subject
+ */
+export function oidcSubjectMatches(pattern, subject) {
+  const pat = String(pattern || '').trim();
+  const sub = String(subject || '').trim();
+  if (!pat || !sub) return false;
+  let re = '^';
+  for (let i = 0; i < pat.length; i += 1) {
+    const ch = pat[i];
+    if (ch === '*') re += '[^\\s]*';
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`${re}$`).test(sub);
+}
+
+async function resolveJwksUri(issuer, explicitJwksUri, fetchImpl, nowMs) {
+  if (explicitJwksUri) {
+    if (!isSafeHttpsUrl(explicitJwksUri)) throw new Error('JWKS URI must be a public HTTPS URL.');
+    return explicitJwksUri;
+  }
+  const normIss = normalizeOidcIssuer(issuer);
+  if (!normIss) throw new Error('OIDC issuer must be a public HTTPS URL.');
+  const cached = discoveryMemCache.get(normIss);
+  if (cached && cached.expiresAt > nowMs) return cached.jwksUri;
+  const res = await fetchImpl(`${normIss}/.well-known/openid-configuration`, {
+    headers: { Accept: 'application/json' },
+    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? { signal: AbortSignal.timeout(4000) }
+      : {})
+  });
+  if (!res.ok) throw new Error(`OIDC discovery fetch failed (HTTP ${res.status}).`);
+  const doc = await res.json();
+  const discovered = String(doc?.jwks_uri || '').trim();
+  if (!isSafeHttpsUrl(discovered)) throw new Error('Discovered jwks_uri is missing or unsafe.');
+  discoveryMemCache.set(normIss, { jwksUri: discovered, expiresAt: nowMs + JWKS_CACHE_TTL_MS });
+  return discovered;
+}
+
+async function fetchJwksKeys(jwksUri, { forceRefresh = false, fetchImpl = globalThis.fetch, nowMs = Date.now() } = {}) {
+  const cached = jwksMemCache.get(jwksUri);
+  if (!forceRefresh && cached && cached.expiresAt > nowMs) return cached.keys;
+  const res = await fetchImpl(jwksUri, {
+    headers: { Accept: 'application/json' },
+    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? { signal: AbortSignal.timeout(4000) }
+      : {})
+  });
+  if (!res.ok) throw new Error(`JWKS fetch failed (HTTP ${res.status}).`);
+  const doc = await res.json();
+  const keys = Array.isArray(doc?.keys) ? doc.keys.slice(0, 32) : [];
+  jwksMemCache.set(jwksUri, { keys, expiresAt: nowMs + JWKS_CACHE_TTL_MS });
+  return keys;
+}
+
+function selectMatchingJwks(keys, { kid, algSpec, alg }) {
+  return keys.filter((k) => {
+    if (!k || typeof k !== 'object') return false;
+    if (k.kty !== algSpec.kty) return false;
+    if (algSpec.crv && k.crv !== algSpec.crv) return false;
+    if (k.use && k.use !== 'sig') return false;
+    if (k.alg && k.alg !== alg) return false;
+    if (kid && k.kid && k.kid !== kid) return false;
+    // Strip private parameters if anyone ever mistakenly supplied them.
+    return !k.d;
+  });
+}
+
+/**
+ * Verifies an RS256 or ES256 signed JWT for `oidc_federation` or RFC 7523 `private_key_jwt`
+ * against a pinned public JWK or SSRF-guarded HTTPS JWKS URI (with automatic single rotation refresh).
+ *
+ * @param {string} assertion
+ * @param {{
+ *   expectedAudience?: string | string[],
+ *   allowedIssuers?: string[] | null,
+ *   expectedIssuer?: string,
+ *   publicKeyJwk?: string | Record<string, any>,
+ *   jwksUri?: string,
+ *   discoveryIssuer?: string,
+ *   maxLifetimeSec?: number,
+ *   requireJti?: boolean,
+ *   fetchImpl?: typeof fetch,
+ *   nowSec?: number
+ * }} [opts]
+ */
+export async function verifyAsymmetricJwt(
+  assertion,
+  {
+    expectedAudience = UX_AGENT_JWT_AUD,
+    allowedIssuers = null,
+    expectedIssuer = '',
+    publicKeyJwk = '',
+    jwksUri = '',
+    discoveryIssuer = '',
+    maxLifetimeSec = 900,
+    requireJti = false,
+    fetchImpl = globalThis.fetch,
+    nowSec = Math.floor(Date.now() / 1000)
+  } = {}
+) {
+  const parts = String(assertion || '').trim().split('.');
+  if (parts.length !== 3) throw new Error('Invalid JWT assertion format.');
+  const [headerB64, bodyB64, sigB64] = parts;
+  const header = JSON.parse(new TextDecoder().decode(b64UrlDecode(headerB64)));
+  const alg = String(header?.alg || '');
+  const algSpec = ALLOWED_ASYMMETRIC_ALGS[alg];
+  if (!algSpec) {
+    throw new Error(`Unsupported JWT algorithm "${alg}" (only RS256 and ES256 are allowed).`);
+  }
+  const payload = JSON.parse(new TextDecoder().decode(b64UrlDecode(bodyB64)));
+  const iss = String(payload?.iss || '').replace(/\/+$/, '');
+  if (!iss) throw new Error('Assertion missing iss claim.');
+  if (expectedIssuer && iss !== String(expectedIssuer).replace(/\/+$/, '')) {
+    throw new Error('Assertion issuer mismatch.');
+  }
+  if (Array.isArray(allowedIssuers)) {
+    const normalizedSet = new Set(allowedIssuers.map((u) => String(u || '').trim().replace(/\/+$/, '')));
+    if (!normalizedSet.has(iss)) {
+      throw new Error(`OIDC issuer "${iss}" is not in UX_OIDC_ALLOWED_ISSUERS allowlist.`);
+    }
+  }
+  const audList = Array.isArray(payload?.aud) ? payload.aud : typeof payload?.aud === 'string' ? [payload.aud] : [];
+  const acceptedAuds = Array.isArray(expectedAudience) ? expectedAudience : [expectedAudience];
+  if (!audList.some((a) => acceptedAuds.includes(a))) {
+    throw new Error('Assertion audience mismatch.');
+  }
+  if (!Number.isFinite(payload?.iat) || !Number.isFinite(payload?.exp)) {
+    throw new Error('Assertion missing iat/exp claims.');
+  }
+  if (payload.exp <= nowSec - JWT_CLOCK_SKEW_SEC) throw new Error('Assertion has expired.');
+  if (payload.nbf !== undefined && Number(payload.nbf) > nowSec + JWT_CLOCK_SKEW_SEC) {
+    throw new Error('Assertion is not yet valid (nbf).');
+  }
+  if (payload.iat > nowSec + JWT_CLOCK_SKEW_SEC) {
+    throw new Error('Assertion issued in the future (iat).');
+  }
+  if (payload.exp - payload.iat > maxLifetimeSec) {
+    throw new Error(`Assertion lifetime exceeds maximum ${maxLifetimeSec}s.`);
+  }
+  if (requireJti && !String(payload?.jti || '').trim()) {
+    throw new Error('Assertion missing required jti claim for replay protection.');
+  }
+
+  const signingInput = new TextEncoder().encode(`${headerB64}.${bodyB64}`);
+  const sigBytes = b64UrlDecode(sigB64);
+  const kid = typeof header?.kid === 'string' ? header.kid : '';
+  const nowMs = nowSec * 1000;
+
+  const tryVerify = async (keys) => {
+    const candidates = selectMatchingJwks(keys, { kid, algSpec, alg });
+    for (const jwk of candidates) {
+      try {
+        const key = await crypto.subtle.importKey('jwk', jwk, algSpec.importAlg, false, ['verify']);
+        const ok = await crypto.subtle.verify(algSpec.verifyAlg, key, sigBytes, signingInput);
+        if (ok) return true;
+      } catch {
+        // try next matching key in set
+      }
+    }
+    return false;
+  };
+
+  let verified = false;
+  if (publicKeyJwk) {
+    const parsedJwk = typeof publicKeyJwk === 'string' ? JSON.parse(publicKeyJwk) : publicKeyJwk;
+    if (parsedJwk?.d) throw new Error('Pinned JWK must be a public key (private parameter rejected).');
+    const keyList = Array.isArray(parsedJwk?.keys) ? parsedJwk.keys : [parsedJwk];
+    verified = await tryVerify(keyList);
+  } else {
+    const resolvedUri = await resolveJwksUri(discoveryIssuer || iss, jwksUri, fetchImpl, nowMs);
+    const keys = await fetchJwksKeys(resolvedUri, { forceRefresh: false, fetchImpl, nowMs });
+    verified = await tryVerify(keys);
+    if (!verified) {
+      // Single force-refresh to support zero-downtime key rotation on unknown/rotated kid.
+      const fresh = await fetchJwksKeys(resolvedUri, { forceRefresh: true, fetchImpl, nowMs });
+      verified = await tryVerify(fresh);
+    }
+  }
+
+  if (!verified) throw new Error('Invalid asymmetric JWT signature.');
+  return { header, payload };
 }
 
 /**

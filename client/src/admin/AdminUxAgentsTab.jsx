@@ -99,7 +99,11 @@ export default function AdminUxAgentsTab({
     maxOpenPrs: 0,
     authMethod: 'hashed_secret',
     cfAccessClientId: '',
-    oidcSubjectPattern: ''
+    oidcIssuer: 'https://token.actions.githubusercontent.com',
+    oidcSubjectPattern: '',
+    keyFingerprint: '',
+    jwksUri: '',
+    publicKeyJwk: ''
   });
 
   // Global pause modal
@@ -475,17 +479,30 @@ export default function AdminUxAgentsTab({
               </select>
               <input className="adm-input" type="number" min={1} max={guardrails?.maxGrantTtlDays || 90} value={regForm.ttlDays} onChange={(e) => setRegForm((f) => ({ ...f, ttlDays: Number(e.target.value) }))} title="Grant TTL (days)" />
               <select className="adm-input" value={regForm.authMethod} onChange={(e) => setRegForm((f) => ({ ...f, authMethod: e.target.value }))}>
-                <option value="hashed_secret">Hashed Client Secret (PBKDF2, instant login)</option>
+                <option value="hashed_secret">Hashed Client Secret (PBKDF2)</option>
                 <option value="cf_service_token">Cloudflare Access Service Token</option>
-                <option value="oidc_federation">OIDC Federation (record trust)</option>
-                <option value="oauth_device">OAuth Device (record client)</option>
+                <option value="oidc_federation">OIDC Workload Identity (RS256/ES256 JWKS)</option>
+                <option value="private_key_jwt">OAuth private_key_jwt (RFC 7523)</option>
+                <option value="oauth_device">OAuth Device (client registry)</option>
               </select>
             </div>
             {regForm.authMethod === 'cf_service_token' && (
               <input className="adm-input mono" required placeholder="Cloudflare Access Client ID" value={regForm.cfAccessClientId} onChange={(e) => setRegForm((f) => ({ ...f, cfAccessClientId: e.target.value }))} />
             )}
             {regForm.authMethod === 'oidc_federation' && (
-              <input className="adm-input mono" required placeholder="repo:maximusmaximus/graffiland:environment:ux-agent" value={regForm.oidcSubjectPattern} onChange={(e) => setRegForm((f) => ({ ...f, oidcSubjectPattern: e.target.value }))} />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                <input className="adm-input mono" required placeholder="https://token.actions.githubusercontent.com" value={regForm.oidcIssuer} onChange={(e) => setRegForm((f) => ({ ...f, oidcIssuer: e.target.value }))} />
+                <input className="adm-input mono" required placeholder="repo:maximusmaximus/graffiland:environment:ux-agent" value={regForm.oidcSubjectPattern} onChange={(e) => setRegForm((f) => ({ ...f, oidcSubjectPattern: e.target.value }))} />
+              </div>
+            )}
+            {regForm.authMethod === 'private_key_jwt' && (
+              <div style={{ display: 'grid', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                  <input className="adm-input mono" required placeholder="Key fingerprint (e.g. SHA256:...)" value={regForm.keyFingerprint} onChange={(e) => setRegForm((f) => ({ ...f, keyFingerprint: e.target.value }))} />
+                  <input className="adm-input mono" placeholder="Public HTTPS JWKS URI (optional if JWK pasted)" value={regForm.jwksUri} onChange={(e) => setRegForm((f) => ({ ...f, jwksUri: e.target.value }))} />
+                </div>
+                <textarea className="adm-input mono" rows={2} placeholder='Pinned public JWK JSON (RS256/ES256, no private "d" field)' value={regForm.publicKeyJwk} onChange={(e) => setRegForm((f) => ({ ...f, publicKeyJwk: e.target.value }))} />
+              </div>
             )}
             <textarea className="adm-input" rows={2} required minLength={10} placeholder="Purpose (min 10 chars)…" value={regForm.purpose} onChange={(e) => setRegForm((f) => ({ ...f, purpose: e.target.value }))} />
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, fontSize: 12 }}>
