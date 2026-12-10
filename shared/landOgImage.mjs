@@ -1,3 +1,4 @@
+import { decodeJpegToRgba, isJpegBytes } from './jpegDecoder.mjs';
 import { buildParcelShareUrl, resolveLandDisplayName, slugifyLandTitle } from './landVolume.mjs';
 import {
   buildRegionAppUrl,
@@ -973,6 +974,126 @@ export async function decodePngToRgba(bytes, { maxDim = 1024 } = {}) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Decodes either a PNG or baseline/extended-sequential JPEG byte buffer into `{ width, height, rgba }`.
+ */
+export async function decodeRasterImageToRgba(bytes, { maxDim = 280 } = {}) {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  if (buf.byteLength < 16) return null;
+  if (isJpegBytes(buf)) {
+    return decodeJpegToRgba(buf, { maxDim });
+  }
+  return decodePngToRgba(buf, { maxDim });
+}
+
+/**
+ * Tightly crops flat dark outer borders (and thin perimeter OG frames) around the rendered
+ * 3D subject so miniature preview cards floating over isometric region prisms stay bold and vivid.
+ */
+function cropRegionThumbSprite(sprite) {
+  if (!sprite?.rgba || sprite.width < 24 || sprite.height < 24) return sprite;
+  const { width: w, height: h, rgba } = sprite;
+  const sampleAt = (sx, sy) => {
+    const i = (Math.max(0, Math.min(h - 1, sy)) * w + Math.max(0, Math.min(w - 1, sx))) * 4;
+    return [rgba[i], rgba[i + 1], rgba[i + 2]];
+  };
+  const insetX = Math.max(2, Math.floor(w * 0.08));
+  const insetY = Math.max(2, Math.floor(h * 0.14));
+  const corners = [
+    sampleAt(insetX, insetY),
+    sampleAt(w - 1 - insetX, insetY),
+    sampleAt(insetX, h - 1 - insetY),
+    sampleAt(w - 1 - insetX, h - 1 - insetY)
+  ];
+  const br = (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) * 0.25;
+  const bg = (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) * 0.25;
+  const bb = (corners[0][2] + corners[1][2] + corners[2][2] + corners[3][2]) * 0.25;
+
+  // Skip outer decorative hairline frame borders; for wide 1.91:1 cards also stay inset from edges
+  const xStart = Math.floor(w * 0.06);
+  const xEnd = Math.ceil(w * 0.94);
+  const yStart = Math.floor(h * (w / h > 1.6 ? 0.14 : 0.06));
+  const yEnd = Math.ceil(h * (w / h > 1.6 ? 0.88 : 0.94));
+  const threshold = 44;
+
+  let minX = xEnd;
+  let maxX = xStart;
+  let minY = yEnd;
+  let maxY = yStart;
+  let hits = 0;
+
+  for (let y = yStart; y < yEnd; y += 2) {
+    const row = y * w * 4;
+    for (let x = xStart; x < xEnd; x += 2) {
+      const idx = row + x * 4;
+      if (rgba[idx + 3] < 24) continue;
+      const diff =
+        Math.abs(rgba[idx] - br) +
+        Math.abs(rgba[idx + 1] - bg) +
+        Math.abs(rgba[idx + 2] - bb);
+      if (diff > threshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        hits += 1;
+      }
+    }
+  }
+
+  if (hits < 16 || maxX - minX < w * 0.14 || maxY - minY < h * 0.14) {
+    // Fallback to clean center crop removing outer empty frame bars on wide 1.91:1 renders
+    if (w / h > 1.55) {
+      const cw = Math.max(24, Math.round(h * 1.28));
+      const ch = Math.max(24, Math.round(h * 0.8));
+      const cx0 = Math.max(0, Math.floor((w - cw) / 2));
+      const cy0 = Math.max(0, Math.floor((h - ch) / 2));
+      const out = new Uint8Array(cw * ch * 4);
+      for (let row = 0; row < ch; row += 1) {
+        const srcOff = ((cy0 + row) * w + cx0) * 4;
+        out.set(rgba.subarray(srcOff, srcOff + cw * 4), row * cw * 4);
+      }
+      return { width: cw, height: ch, rgba: out };
+    }
+    return sprite;
+  }
+
+  const padX = Math.max(6, Math.round((maxX - minX) * 0.12));
+  const padY = Math.max(6, Math.round((maxY - minY) * 0.14));
+  let cx0 = Math.max(xStart, minX - padX);
+  let cy0 = Math.max(yStart, minY - padY);
+  let cx1 = Math.min(xEnd, maxX + padX);
+  let cy1 = Math.min(yEnd, maxY + padY);
+  let cw = cx1 - cx0;
+  let ch = cy1 - cy0;
+
+  // Keep thumbnail card proportions pleasant (between 0.85:1 and 1.48:1)
+  const ratio = cw / Math.max(1, ch);
+  if (ratio > 1.48) {
+    const targetH = Math.min(h, Math.round(cw / 1.42));
+    const midY = (cy0 + cy1) * 0.5;
+    cy0 = Math.max(0, Math.round(midY - targetH / 2));
+    cy1 = Math.min(h, cy0 + targetH);
+    cy0 = Math.max(0, cy1 - targetH);
+    ch = cy1 - cy0;
+  } else if (ratio < 0.85) {
+    const targetW = Math.min(w, Math.round(ch * 0.92));
+    const midX = (cx0 + cx1) * 0.5;
+    cx0 = Math.max(0, Math.round(midX - targetW / 2));
+    cx1 = Math.min(w, cx0 + targetW);
+    cx0 = Math.max(0, cx1 - targetW);
+    cw = cx1 - cx0;
+  }
+
+  if (cw >= w * 0.92 && ch >= h * 0.92) return sprite;
+  const out = new Uint8Array(cw * ch * 4);
+  for (let row = 0; row < ch; row += 1) {
+    const srcOff = ((cy0 + row) * w + cx0) * 4;
+    out.set(rgba.subarray(srcOff, srcOff + cw * 4), row * cw * 4);
+  }
+  return { width: cw, height: ch, rgba: out };
 }
 
 // Lazily decoded, memoized real brand lockup sprite & antialiased Audiowide font atlases
@@ -2195,7 +2316,17 @@ function drawFaceted3dMonument(canvas, cam, { x, y, z, radius, height, yawRad, r
 function drawNonOverlappingNameplates(
   canvas,
   entries,
-  { minX = 44, maxX = 1156, minY = 128, maxY = 508, avoidBoxes = [], maxLabelWidth = 200 } = {}
+  {
+    minX = 44,
+    maxX = 1156,
+    minY = 128,
+    maxY = 508,
+    avoidBoxes = [],
+    maxLabelWidth = 200,
+    avoidPadX = 6,
+    avoidPadY = 4,
+    extraSpread = false
+  } = {}
 ) {
   if (!entries.length) return;
   const fontSize = 13;
@@ -2235,6 +2366,21 @@ function drawNonOverlappingNameplates(
       [sideDir * (pillW * 0.72 + 120), 48],
       [-sideDir * (pillW * 0.68 + 100), -72]
     ];
+    if (extraSpread) {
+      candidates.push(
+        [sideDir * (pillW * 0.78 + 165), -42],
+        [sideDir * (pillW * 0.78 + 165), 18],
+        [sideDir * (pillW * 0.78 + 165), 76],
+        [sideDir * (pillW * 0.82 + 215), -68],
+        [sideDir * (pillW * 0.82 + 215), 2],
+        [sideDir * (pillW * 0.82 + 215), 68],
+        [sideDir * (pillW * 0.56 + 64), 96],
+        [0, 108],
+        [sideDir * (pillW * 0.62 + 115), 118],
+        [-sideDir * (pillW * 0.76 + 150), -92],
+        [-sideDir * (pillW * 0.76 + 150), 86]
+      );
+    }
 
     const hitsPlaced = (cx, cy) =>
       placed.some(
@@ -2247,10 +2393,10 @@ function drawNonOverlappingNameplates(
     const hitsSculpture = (cx, cy) =>
       avoidBoxes.some(
         (b) =>
-          cx < b.x1 + 6 &&
-          cx + pillW + 6 > b.x0 &&
-          cy < b.y1 + 4 &&
-          cy + pillH + 4 > b.y0
+          cx < b.x1 + avoidPadX &&
+          cx + pillW + avoidPadX > b.x0 &&
+          cy < b.y1 + avoidPadY &&
+          cy + pillH + avoidPadY > b.y0
       );
 
     let chosen = null;
@@ -2382,16 +2528,19 @@ export async function renderLandOgPng({
       const hasVoxels = Array.isArray(sc?.voxels) && sc.voxels.length > 0;
       if (hasVoxels) continue;
       const providedBytes = previewImagesById && sc?.id ? previewImagesById[sc.id] : null;
-      const inline = !providedBytes && sc?.previewDataUrl ? decodeOgImageDataUrl(sc.previewDataUrl) : null;
-      const pngBytes =
+      const inline =
+        !providedBytes && (sc?.previewDataUrl || sc?.ogPreviewUrl)
+          ? decodeOgImageDataUrl(sc.previewDataUrl || sc.ogPreviewUrl)
+          : null;
+      const imgBytes =
         providedBytes instanceof Uint8Array
           ? providedBytes
-          : inline?.mime === 'image/png'
+          : inline?.mime === 'image/png' || inline?.mime === 'image/jpeg' || inline?.mime === 'image/jpg'
             ? inline.bytes
             : null;
-      if (pngBytes) {
+      if (imgBytes) {
         thumbJobs.push(
-          decodePngToRgba(pngBytes, { maxDim: 640 }).then((img) => {
+          decodeRasterImageToRgba(imgBytes, { maxDim: 640 }).then((img) => {
             if (img) decodedThumbs.set(sc.id || String(i), img);
           })
         );
@@ -3629,13 +3778,25 @@ function drawDashedIsoPlotOutline(canvas, cam, cx, cz, halfW, halfD, rgb = [0, 2
   }
 }
 
-function layoutRegionLandsOnSlab(lands = [], halfSlabX = 18, halfSlabZ = 14) {
+function medianNumber(values = []) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+}
+
+/**
+ * Projects up to 8 regional lands onto the isometric ground slab using outlier-resistant
+ * median centering, perpendicular staggering for collinear highway/corridor clusters,
+ * iterative collision relaxation, and final bounding-box re-centering around `(0, 0)`.
+ */
+export function computeRegionSlabLayout(lands = [], halfSlabX = 20, halfSlabZ = 13.5) {
   const count = lands.length;
   if (count === 0) return [];
-  const halfFoot = count === 1 ? 4.4 : count === 2 ? 3.5 : count <= 4 ? 2.9 : count <= 6 ? 2.45 : 2.1;
-  const baseH = count === 1 ? 5.6 : count === 2 ? 4.6 : count <= 4 ? 4.0 : 3.4;
-  const padX = halfFoot + 2.1;
-  const padZ = halfFoot + 1.8;
+  const halfFoot = count === 1 ? 4.4 : count === 2 ? 3.5 : count <= 4 ? 2.85 : count <= 6 ? 2.4 : 2.1;
+  const baseH = count === 1 ? 5.6 : count === 2 ? 4.6 : count <= 4 ? 3.9 : 3.35;
+  const padX = halfFoot + 2.2;
+  const padZ = halfFoot + 1.85;
   const usableX = Math.max(4, halfSlabX - padX);
   const usableZ = Math.max(3, halfSlabZ - padZ);
 
@@ -3657,6 +3818,19 @@ function layoutRegionLandsOnSlab(lands = [], halfSlabX = 18, halfSlabZ = 14) {
   const spanLng = maxLng - minLng;
   const collapsedGeo = spanLat < 0.00015 && spanLng < 0.00015;
 
+  // Outlier-resistant centering (prevents a single distant parcel from pinning a corridor against the back rim)
+  const medLat = medianNumber(lands.map((l) => l.lat));
+  const medLng = medianNumber(lands.map((l) => l.lng));
+  const rawDx = lands.map((l) => l.lng - medLng);
+  const rawDz = lands.map((l) => -(l.lat - medLat));
+  const madX = medianNumber(rawDx.map((v) => Math.abs(v)));
+  const madZ = medianNumber(rawDz.map((v) => Math.abs(v)));
+  const maxAbsX = Math.max(...rawDx.map((v) => Math.abs(v)), 1e-6);
+  const maxAbsZ = Math.max(...rawDz.map((v) => Math.abs(v)), 1e-6);
+  const scaleX = count >= 4 && madX > 0.00005 ? Math.min(maxAbsX, madX * 2.6) : maxAbsX;
+  const scaleZ = count >= 4 && madZ > 0.00005 ? Math.min(maxAbsZ, madZ * 2.6) : maxAbsZ;
+  const softClamp = (val) => Math.tanh(val * 0.95);
+
   const nodes = lands.map((entry, idx) => {
     let x;
     let z;
@@ -3668,15 +3842,15 @@ function layoutRegionLandsOnSlab(lands = [], halfSlabX = 18, halfSlabZ = 14) {
       const dx = entry.lng - (minLng + maxLng) / 2;
       const dz = -((entry.lat - (minLat + maxLat) / 2));
       const len = Math.hypot(dx, dz) || 1;
-      x = (dx / len) * Math.min(usableX * 0.72, 7.6);
+      x = (dx / len) * Math.min(usableX * 0.72, 7.8);
       z = (dz / len) * Math.min(usableZ * 0.56, 4.2);
     } else {
-      const nx = spanLng > 0.00015 ? ((entry.lng - minLng) / spanLng) * 2 - 1 : ((idx % 3) - 1) * 0.55;
-      const nz = spanLat > 0.00015 ? -(((entry.lat - minLat) / spanLat) * 2 - 1) : (idx % 2 === 0 ? -0.45 : 0.45);
+      const nx = spanLng > 0.00015 ? softClamp(rawDx[idx] / scaleX) : ((idx % 3) - 1) * 0.55;
+      const nz = spanLat > 0.00015 ? softClamp(rawDz[idx] / scaleZ) : idx % 2 === 0 ? -0.45 : 0.45;
       x = nx * usableX * 0.84;
-      z = nz * usableZ * 0.82;
+      z = nz * usableZ * 0.78;
     }
-    const artBoost = Math.min(1.6, Math.sqrt(Math.max(0, entry.sculptureCount)) * 0.55);
+    const artBoost = Math.min(1.5, Math.sqrt(Math.max(0, entry.sculptureCount)) * 0.52);
     return {
       entry,
       x,
@@ -3687,9 +3861,57 @@ function layoutRegionLandsOnSlab(lands = [], halfSlabX = 18, halfSlabZ = 14) {
     };
   });
 
-  // Gently relax overlapping plots so every prism and key object reads crisply in isometric view
-  const minDist = halfFoot * 2.82;
-  for (let iter = 0; iter < 30; iter += 1) {
+  // Detect collinear / road-corridor layouts (e.g. Highway 36 in Mineral) and stagger alternating
+  // parcels cleanly across the perpendicular axis while preserving their true along-road order.
+  if (count >= 4 && !collapsedGeo) {
+    const meanX = nodes.reduce((s, n) => s + n.x, 0) / count;
+    const meanZ = nodes.reduce((s, n) => s + n.z, 0) / count;
+    let sxx = 0;
+    let szz = 0;
+    let sxz = 0;
+    for (const n of nodes) {
+      const dx = n.x - meanX;
+      const dz = n.z - meanZ;
+      sxx += dx * dx;
+      szz += dz * dz;
+      sxz += dx * dz;
+    }
+    const trace = sxx + szz;
+    const disc = Math.sqrt(Math.max(0, (sxx - szz) * (sxx - szz) + 4 * sxz * sxz));
+    const eigMax = (trace + disc) * 0.5;
+    const eigMin = Math.max(0, (trace - disc) * 0.5);
+    const aspectSpread = Math.sqrt(eigMin / Math.max(eigMax, 1e-6));
+
+    if (aspectSpread < 0.48) {
+      const angle = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+      const axisX = Math.cos(angle);
+      const axisZ = Math.sin(angle);
+      const perpX = -axisZ;
+      const perpZ = axisX;
+
+      const byAlong = [...nodes].sort(
+        (a, b) =>
+          (a.x - meanX) * axisX +
+          (a.z - meanZ) * axisZ -
+          ((b.x - meanX) * axisX + (b.z - meanZ) * axisZ)
+      );
+      const bandOffset = Math.min(usableZ * 0.72, halfFoot * (count >= 6 ? 3.2 : 2.4));
+      for (let i = 0; i < byAlong.length; i += 1) {
+        const t = byAlong.length > 1 ? (i / (byAlong.length - 1)) * 2 - 1 : 0;
+        const along = t * Math.min(usableX * 0.88, halfFoot * byAlong.length * 1.62);
+        const side = i % 2 === 0 ? -1 : 1;
+        // Retain subtle pull toward original off-axis side while guaranteeing crisp 2-row breathing room
+        const origPerp = (byAlong[i].x - meanX) * perpX + (byAlong[i].z - meanZ) * perpZ;
+        const targetPerp = side * bandOffset + Math.max(-1.6, Math.min(1.6, origPerp * 0.22));
+        byAlong[i].x = Math.max(-usableX, Math.min(usableX, along * axisX + targetPerp * perpX));
+        byAlong[i].z = Math.max(-usableZ, Math.min(usableZ, along * axisZ + targetPerp * perpZ));
+      }
+    }
+  }
+
+  // Gently relax overlapping plots so every prism and floating preview card breathes cleanly
+  const minDist = halfFoot * 3.75;
+  for (let iter = 0; iter < 36; iter += 1) {
     let moved = false;
     for (let i = 0; i < nodes.length; i += 1) {
       for (let j = i + 1; j < nodes.length; j += 1) {
@@ -3719,8 +3941,28 @@ function layoutRegionLandsOnSlab(lands = [], halfSlabX = 18, halfSlabZ = 14) {
     if (!moved) break;
   }
 
+  // Re-center final cluster midpoint onto (0, 0) so the isometric slab stays balanced on all sides
+  let nMinX = Infinity;
+  let nMaxX = -Infinity;
+  let nMinZ = Infinity;
+  let nMaxZ = -Infinity;
+  for (const n of nodes) {
+    if (n.x < nMinX) nMinX = n.x;
+    if (n.x > nMaxX) nMaxX = n.x;
+    if (n.z < nMinZ) nMinZ = n.z;
+    if (n.z > nMaxZ) nMaxZ = n.z;
+  }
+  const shiftX = (nMinX + nMaxX) * 0.5;
+  const shiftZ = (nMinZ + nMaxZ) * 0.5;
+  for (const n of nodes) {
+    n.x = Math.max(-usableX, Math.min(usableX, n.x - shiftX));
+    n.z = Math.max(-usableZ, Math.min(usableZ, n.z - shiftZ));
+  }
+
   return nodes;
 }
+
+const layoutRegionLandsOnSlab = computeRegionSlabLayout;
 
 /**
  * Builds Open Graph & Twitter/X `summary_large_image` metadata for a shared geographic
@@ -3899,7 +4141,9 @@ export async function renderRegionOgPng({
   region = null,
   parcels = [],
   sculptures = [],
-  matched: precomputedMatch = null
+  matched: precomputedMatch = null,
+  previewImagesById = null,
+  landPreviewImagesById = null
 } = {}) {
   const spec = normalizeRegionSpec(region || precomputedMatch?.region);
   if (!spec) {
@@ -4026,35 +4270,84 @@ export async function renderRegionOgPng({
     canvas.drawLine(a[0], a[1], b[0], b[1], 1.8, 0, 245, 212, 0.62);
   }
 
-  // 3. Subtle North compass indicator tucked near the back corner of the slab
-  const northCorner = cam.project2d(0, 0.05, -halfSlabZ + 1.2);
-  const northTip = cam.project2d(0, 0.05, -halfSlabZ - 0.65);
-  canvas.drawLine(northCorner[0], northCorner[1], northTip[0], northTip[1], 2, 0, 245, 212, 0.72);
-  canvas.drawAtlasText('N', northTip[0] - 4, northTip[1] - 16, 12, 165, 243, 252, { alpha: 0.85 });
+  // 3. Subtle North compass indicator tucked clearly outside the back rim of the slab
+  const northCorner = cam.project2d(0, 0.05, -halfSlabZ - 0.1);
+  const northTip = cam.project2d(0, 0.05, -halfSlabZ - 1.75);
+  canvas.drawLine(northCorner[0], northCorner[1], northTip[0], northTip[1], 1.8, 0, 245, 212, 0.68);
+  canvas.drawAtlasText('N', northTip[0] - 4, northTip[1] - 16, 11.5, 165, 243, 252, { alpha: 0.84 });
 
-  // 4. Decode up to 4 compact PNG thumbnails for non-voxel sculptures in matched lands
+  // 4. Decode up to 8 stored PNG or baseline JPEG thumbnails (sculpture render preferred, land capture fallback)
   const decodedThumbs = new Map();
-  let thumbBudget = 4;
-  for (const landEntry of shownLands) {
-    if (thumbBudget <= 0) break;
-    for (const obj of (landEntry.keyObjects || []).slice(0, 2)) {
-      if (thumbBudget <= 0) break;
-      if (Array.isArray(obj.voxels) && obj.voxels.length > 0) continue;
-      const rawUrl = String(obj.ogPreviewUrl || obj.previewDataUrl || '').trim();
-      if (!rawUrl || !rawUrl.startsWith('data:image/png')) continue;
-      try {
-        const dec = decodeOgImageDataUrl(rawUrl, { maxBytes: 450000 });
-        if (dec?.bytes?.length) {
-          const rgba = await decodePngToRgba(dec.bytes, { maxDim: 220 });
-          if (rgba?.width > 0 && rgba?.height > 0) {
-            decodedThumbs.set(obj.id, rgba);
-            thumbBudget -= 1;
-          }
-        }
-      } catch {
-        // Fall back to faceted 3D monument on unsupported/corrupt PNG
+  const decodedLandThumbs = new Map();
+  const extractSupportedBytes = (provided, ...candidateUrls) => {
+    if (provided instanceof Uint8Array && provided.byteLength >= 16) return provided;
+    for (const raw of candidateUrls) {
+      const clean = String(raw || '').trim();
+      if (!clean.startsWith('data:image/')) continue;
+      const dec = decodeOgImageDataUrl(clean, { maxBytes: 450000 });
+      const mime = String(dec?.mime || '').toLowerCase();
+      if (dec?.bytes?.length && (mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/jpg')) {
+        return dec.bytes;
       }
     }
+    return null;
+  };
+  let thumbBudget = 8;
+  const decodeJobs = [];
+  for (const landEntry of shownLands) {
+    if (thumbBudget <= 0) break;
+    const keyObjs = (landEntry.keyObjects || []).slice(0, 2);
+    const hasInlineVoxelHero = keyObjs.some((o) => Array.isArray(o?.voxels) && o.voxels.length > 0);
+    if (hasInlineVoxelHero) continue;
+
+    let queued = false;
+    for (const obj of keyObjs) {
+      if (!obj?.id) continue;
+      const bytes = extractSupportedBytes(
+        previewImagesById ? previewImagesById[obj.id] : null,
+        obj.previewDataUrl,
+        obj.ogPreviewUrl
+      );
+      if (bytes) {
+        thumbBudget -= 1;
+        queued = true;
+        decodeJobs.push(
+          decodeRasterImageToRgba(bytes, { maxDim: 280 })
+            .then((sprite) => {
+              if (sprite?.width > 0 && sprite?.height > 0) {
+                decodedThumbs.set(obj.id, cropRegionThumbSprite(sprite));
+              }
+            })
+            .catch(() => null)
+        );
+        break;
+      }
+    }
+    if (!queued && thumbBudget > 0) {
+      const p = landEntry.parcel || {};
+      const pMode = normalizeLandOgImageMode(p.ogImageMode);
+      if (pMode !== 'logo') {
+        const lBytes = extractSupportedBytes(
+          landPreviewImagesById ? landPreviewImagesById[landEntry.parcelId] : null,
+          pMode === 'custom' ? p.ogCustomImageUrl : p.ogPreviewImageUrl
+        );
+        if (lBytes) {
+          thumbBudget -= 1;
+          decodeJobs.push(
+            decodeRasterImageToRgba(lBytes, { maxDim: 280 })
+              .then((sprite) => {
+                if (sprite?.width > 0 && sprite?.height > 0) {
+                  decodedLandThumbs.set(landEntry.parcelId, cropRegionThumbSprite(sprite));
+                }
+              })
+              .catch(() => null)
+          );
+        }
+      }
+    }
+  }
+  if (decodeJobs.length > 0) {
+    await Promise.all(decodeJobs);
   }
 
   // 5. Place lands & key objects in isometric 3D space
@@ -4119,9 +4412,13 @@ export async function renderRegionOgPng({
       .sort((a, b) => b.depth - a.depth);
 
     const maxVoxPerObj = Math.max(36, Math.min(130, Math.floor(420 / Math.max(1, sortedNodes.length))));
+    const placedThumbCards = [];
+    const deferredThumbDraws = [];
 
     for (const { node, origIdx, rgb } of sortedNodes) {
       const { entry, x, z, halfW, halfD, height } = node;
+      const landFallbackThumb = decodedLandThumbs.get(entry.parcelId) || null;
+      let nodeThumbAnchor = null;
       const basePts = [
         [x - halfW, 0.04, z - halfD],
         [x + halfW, 0.04, z - halfD],
@@ -4147,7 +4444,7 @@ export async function renderRegionOgPng({
       canvas.drawLine(midN[0], midN[1], midS[0], midS[1], 0.9, rgb[0], rgb[1], rgb[2], 0.28);
       canvas.drawLine(midW[0], midW[1], midE[0], midE[1], 0.9, rgb[0], rgb[1], rgb[2], 0.28);
 
-      // Back translucent walls (facing away from azimuth 34 deg)
+      // Back translucent walls (facing away from azimuth 32 deg)
       for (const [a, b] of [
         [0, 1],
         [3, 0]
@@ -4157,6 +4454,77 @@ export async function renderRegionOgPng({
         canvas.drawLine(t2[a][0], t2[a][1], t2[b][0], t2[b][1], 1.1, rgb[0], rgb[1], rgb[2], 0.32);
       }
       canvas.drawLine(b2[0][0], b2[0][1], t2[0][0], t2[0][1], 1.15, rgb[0], rgb[1], rgb[2], 0.36);
+
+      const queueFloatingThumb = (sprite, wx, wz, targetH, cardRgb) => {
+        const [gx, gy] = cam.project(wx, 0.08, wz);
+        const cardH = nodes.length === 1 ? 128 : nodes.length <= 3 ? 90 : nodes.length <= 6 ? 72 : 62;
+        const cardW = Math.round(cardH * Math.max(0.88, Math.min(1.45, sprite.width / sprite.height)));
+        const anchorPt = cam.project2d(wx, targetH * 0.78, wz);
+        const baseX = anchorPt[0] - cardW / 2;
+        const baseY = Math.min(gy - cardH - 12, anchorPt[1] - cardH * 0.58);
+        const offsets = [
+          [0, 0],
+          [0, -24],
+          [-38, -16],
+          [38, -16],
+          [0, 30],
+          [-46, 28],
+          [46, 28],
+          [-72, -16],
+          [72, -16],
+          [0, -52],
+          [-78, 34],
+          [78, 34],
+          [-108, 0],
+          [108, 0],
+          [-106, -34],
+          [106, -34],
+          [-108, 42],
+          [108, 42],
+          [0, 66],
+          [0, -80],
+          [-142, -14],
+          [142, -14],
+          [-142, 32],
+          [142, 32]
+        ];
+        const minX = 54;
+        const maxX = OG_WIDTH - 54 - cardW;
+        const minY = OG_SAFE_ZONES.stageTopY + 14;
+        const maxY = OG_SAFE_ZONES.stageBottomY - cardH - 14;
+        let cx = Math.max(minX, Math.min(maxX, baseX));
+        let cy = Math.max(minY, Math.min(maxY, baseY));
+        let bestOverlapArea = Infinity;
+        for (const [ox, oy] of offsets) {
+          const tx = Math.max(minX, Math.min(maxX, baseX + ox));
+          const ty = Math.max(minY, Math.min(maxY, baseY + oy));
+          let overlapArea = 0;
+          for (const r of placedThumbCards) {
+            const ix = Math.max(0, Math.min(tx + cardW + 10, r.x1) - Math.max(tx - 10, r.x0));
+            const iy = Math.max(0, Math.min(ty + cardH + 8, r.y1) - Math.max(ty - 8, r.y0));
+            overlapArea += ix * iy;
+          }
+          if (overlapArea === 0) {
+            cx = tx;
+            cy = ty;
+            break;
+          }
+          if (overlapArea < bestOverlapArea) {
+            bestOverlapArea = overlapArea;
+            cx = tx;
+            cy = ty;
+          }
+        }
+        const rect = { x0: cx, y0: cy, x1: cx + cardW, y1: cy + cardH };
+        placedThumbCards.push(rect);
+        avoidBoxes.push(rect);
+        deferredThumbDraws.push({ sprite, gx, gy, cx, cy, cardW, cardH, rgb: cardRgb });
+        // Anchor small pedestal glow directly on the prism floor beneath the pin
+        canvas.strokeEllipse(gx, gy, Math.max(9, halfW * fScale * 0.42), Math.max(4, halfW * fScale * 0.16), 1.3, cardRgb[0], cardRgb[1], cardRgb[2], 0.8);
+        if (!nodeThumbAnchor) {
+          nodeThumbAnchor = [cx + cardW / 2, cy];
+        }
+      };
 
       // Render key objects anchored right inside the land prism
       const keyObjs = (entry.keyObjects || []).slice(0, nodes.length <= 4 ? 3 : 2);
@@ -4174,6 +4542,7 @@ export async function renderRegionOgPng({
               [halfW * 0.42, halfD * 0.3]
             ];
 
+      let usedLandThumb = false;
       if (keyObjs.length > 0) {
         const objDrawList = keyObjs
           .map((obj, oi) => {
@@ -4237,17 +4606,10 @@ export async function renderRegionOgPng({
               });
             }
           } else if (thumb) {
-            const [gx, gy] = cam.project(item.wx, 0.08, item.wz);
-            const cardH = nodes.length === 1 ? 104 : nodes.length <= 3 ? 72 : 54;
-            const cardW = Math.round(cardH * Math.max(0.85, Math.min(1.45, thumb.width / thumb.height)));
-            const anchorPt = cam.project2d(item.wx, targetH * 0.62, item.wz);
-            const cx = Math.max(46, Math.min(OG_WIDTH - 46 - cardW, anchorPt[0] - cardW / 2));
-            const cy = Math.max(OG_SAFE_ZONES.stageTopY + 12, Math.min(gy - cardH - 8, anchorPt[1] - cardH * 0.55));
-            canvas.drawLine(gx, gy, cx + cardW / 2, cy + cardH, 1.5, item.objRgb[0], item.objRgb[1], item.objRgb[2], 0.8);
-            canvas.fillRoundedRect(cx, cy, cardW, cardH, 8, 8, 15, 30, 0.95);
-            canvas.drawRgbaSprite(thumb, cx + 2, cy + 2, cardW - 4, cardH - 4, { alpha: 1, clipRadius: 6 });
-            canvas.strokeRoundedRect(cx, cy, cardW, cardH, 8, 1.6, item.objRgb[0], item.objRgb[1], item.objRgb[2], 0.9);
-            avoidBoxes.push({ x0: cx, y0: cy, x1: cx + cardW, y1: cy + cardH });
+            queueFloatingThumb(thumb, item.wx, item.wz, targetH, item.objRgb);
+          } else if (landFallbackThumb && !usedLandThumb && item.oi === 0) {
+            usedLandThumb = true;
+            queueFloatingThumb(landFallbackThumb, x, z, height * 0.72, rgb);
           } else {
             drawFaceted3dMonument(canvas, cam, {
               x: item.wx,
@@ -4261,6 +4623,8 @@ export async function renderRegionOgPng({
             });
           }
         }
+      } else if (landFallbackThumb) {
+        queueFloatingThumb(landFallbackThumb, x, z, height * 0.72, rgb);
       } else {
         // Open claimed parcel beacon
         drawFaceted3dMonument(canvas, cam, {
@@ -4299,7 +4663,7 @@ export async function renderRegionOgPng({
         y1: Math.max(...ys)
       });
       if (origIdx < 6) {
-        const apex = cam.project2d(x, height, z);
+        const apex = nodeThumbAnchor || cam.project2d(x, height, z);
         const shortLand = truncateCleanText(entry.displayName || entry.parcelId, 22);
         const firstObj = entry.keyObjectTitles?.[0]
           ? truncateCleanText(entry.keyObjectTitles[0], 18)
@@ -4316,6 +4680,20 @@ export async function renderRegionOgPng({
           rgb
         });
       }
+    }
+
+    // Paint floating cropped 3D thumbnail tiles cleanly above front prism wireframes (back-to-front)
+    for (const card of deferredThumbDraws) {
+      const [r, g, b] = card.rgb;
+      canvas.drawLine(card.gx, card.gy, card.cx + card.cardW / 2, card.cy + card.cardH, 1.8, r, g, b, 0.85);
+      canvas.fillCircle(card.gx, card.gy, 3.2, 255, 255, 255, 0.96);
+      canvas.fillRoundedRect(card.cx - 2, card.cy + 3, card.cardW + 4, card.cardH + 4, 11, 2, 5, 14, 0.62);
+      canvas.fillRoundedRect(card.cx, card.cy, card.cardW, card.cardH, 9, 7, 13, 28, 0.96);
+      canvas.drawRgbaSprite(card.sprite, card.cx + 2, card.cy + 2, card.cardW - 4, card.cardH - 4, {
+        alpha: 1,
+        clipRadius: 7
+      });
+      canvas.strokeRoundedRect(card.cx, card.cy, card.cardW, card.cardH, 9, 1.8, r, g, b, 0.92);
     }
   } else {
     // No claimed lands in this region yet: draw central glowing beacon inviting creators
@@ -4338,12 +4716,15 @@ export async function renderRegionOgPng({
   }
 
   drawNonOverlappingNameplates(canvas, nameplateQueue, {
-    minX: OG_SAFE_ZONES.stageLeftX,
-    maxX: OG_SAFE_ZONES.stageRightX,
-    minY: OG_SAFE_ZONES.stageTopY + 4,
-    maxY: OG_SAFE_ZONES.stageBottomY - 10,
+    minX: OG_SAFE_ZONES.stageLeftX - 10,
+    maxX: OG_SAFE_ZONES.stageRightX + 10,
+    minY: OG_SAFE_ZONES.stageTopY + 2,
+    maxY: OG_SAFE_ZONES.stageBottomY - 6,
     avoidBoxes,
-    maxLabelWidth: 320
+    maxLabelWidth: 300,
+    avoidPadX: 10,
+    avoidPadY: 8,
+    extraSpread: true
   });
 
   // 6. Organized top header with region title, kind/geography/land count chips & official SPRAY.LAND lockup
