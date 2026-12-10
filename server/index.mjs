@@ -86,6 +86,8 @@ import {
 import {
   buildLandSharePageHtml,
   buildRangeAwareResponsePayload,
+  buildRegionOgMetadata,
+  buildRegionSharePageHtml,
   buildSculptureSharePageHtml,
   canServeStaleRealLandPreview,
   computeLandOgContentSig,
@@ -94,8 +96,13 @@ import {
   normalizeLandOgImageMode,
   renderBrandLogoOgPng,
   renderLandOgPng,
+  renderRegionOgPng,
   renderSculptureOgPng
 } from '../shared/landOgImage.mjs';
+import {
+  loadRegionLandsAndSculpturesFromDb,
+  parseRegionFromSearchParams
+} from '../shared/regionShare.mjs';
 import {
   buildObjectFittedLandVolume,
   centerVoxelsHorizontally,
@@ -2963,6 +2970,76 @@ export function createAppServer(serverOptions = {}) {
     }
     return res.status(payload.status).send(Buffer.from(payload.body));
   };
+
+  const handleRegionOgImage = async (req, res) => {
+    try {
+      const regionSpec = parseRegionFromSearchParams(req.query || {});
+      if (!regionSpec) {
+        return res.status(400).json({ error: 'Valid region name and coordinates or bbox are required' });
+      }
+      const loaded = await loadRegionLandsAndSculpturesFromDb(chatDb, regionSpec, {
+        includeGeometry: true,
+        maxLands: 8,
+        maxObjectsPerLand: 3
+      });
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const meta = buildRegionOgMetadata({
+        region: regionSpec,
+        matched: loaded.matched,
+        apiOrigin: origin,
+        publicUrl: process.env.PUBLIC_URL || origin
+      });
+      const outBytes = await renderRegionOgPng({
+        region: regionSpec,
+        matched: loaded.matched
+      });
+      return sendRangeAwareOgResponse(req, res, {
+        bytes: outBytes,
+        contentType: 'image/png',
+        headers: {
+          'Cache-Control': req.query?.v ? 'public, max-age=300' : 'public, max-age=60, must-revalidate',
+          'X-Content-Type-Options': 'nosniff',
+          'X-OG-Source': 'dynamic-region-isometric',
+          'X-OG-Content-Sig': meta?.contentSig || '',
+          'X-OG-Region-Lands': String(loaded.matched?.totalLands ?? 0)
+        }
+      });
+    } catch (err) {
+      return res.status(500).json({ error: err?.message || 'Failed to render region OG image' });
+    }
+  };
+  app.get('/api/og/region', handleRegionOgImage);
+  app.get('/api/og/region.png', handleRegionOgImage);
+
+  app.get('/share/region', async (req, res) => {
+    try {
+      const regionSpec = parseRegionFromSearchParams(req.query || {});
+      if (!regionSpec) {
+        return res.status(400).send('Valid region name and coordinates or bbox are required');
+      }
+      const loaded = await loadRegionLandsAndSculpturesFromDb(chatDb, regionSpec, {
+        includeGeometry: false,
+        maxLands: 12,
+        maxObjectsPerLand: 4
+      });
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const html = buildRegionSharePageHtml({
+        region: regionSpec,
+        matched: loaded.matched,
+        apiOrigin: origin,
+        publicUrl: process.env.PUBLIC_URL || origin
+      });
+      return sendRangeAwareOgResponse(req, res, {
+        bytes: Buffer.from(html, 'utf8'),
+        contentType: 'text/html; charset=utf-8',
+        headers: {
+          'Cache-Control': 'public, max-age=30, must-revalidate'
+        }
+      });
+    } catch (err) {
+      return res.status(500).send(err?.message || 'Failed to build region share page');
+    }
+  });
 
   app.get('/api/og/land/:parcelId', async (req, res) => {
     try {

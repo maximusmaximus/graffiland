@@ -6451,7 +6451,7 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .map3d-search-results {
-  max-height: 220px;
+  max-height: 296px;
   overflow-y: auto;
   border-radius: 11px;
   border: 1px solid var(--border);
@@ -6460,6 +6460,223 @@ html.publish-modal-open .webgl-overlay {
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6);
   display: flex;
   flex-direction: column;
+}
+
+.map3d-search-item-row {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.map3d-search-item-row:last-child {
+  border-bottom: none;
+}
+
+.map3d-search-item-row .map3d-search-item {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: none;
+}
+
+.map3d-search-item-row.is-area-result {
+  background: rgba(0, 245, 212, 0.05);
+  border-left: 2px solid rgba(0, 245, 212, 0.65);
+}
+
+.map3d-search-item-row.is-area-result:hover,
+.map3d-search-item-row.is-area-result.is-active {
+  background: rgba(0, 245, 212, 0.13);
+}
+
+.map3d-search-share-btn {
+  flex: 0 0 auto;
+  width: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(148, 226, 255, 0.86);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.map3d-search-share-btn:hover,
+.map3d-search-share-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.22);
+  color: #00f5d4;
+  outline: none;
+}
+
+.map3d-search-area-count {
+  font-size: 10.5px;
+  color: rgba(186, 204, 228, 0.78);
+}
+
+.map3d-search-area-count.has-lands {
+  color: #ffd166;
+  font-weight: 600;
+}
+
+.badge.region-badge {
+  color: #a7ffef;
+  border-color: rgba(0, 245, 212, 0.56);
+  background: rgba(0, 245, 212, 0.16);
+}
+
+.map3d-active-region-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(0, 245, 212, 0.38);
+  background: rgba(8, 13, 25, 0.92);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.52);
+  color: var(--text);
+}
+
+.map3d-active-region-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.map3d-active-region-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.map3d-active-region-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.map3d-active-region-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f4f8ff;
+  line-height: 1.25;
+}
+
+.map3d-active-region-meta {
+  font-size: 10.5px;
+  color: rgba(196, 214, 236, 0.84);
+  line-height: 1.3;
+}
+
+.map3d-active-region-close {
+  flex-shrink: 0;
+  padding: 2px 5px;
+}
+
+.map3d-active-region-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.map3d-active-region-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.map3d-active-region-lands {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 138px;
+  overflow-y: auto;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.map3d-active-region-land-chip {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 209, 102, 0.28);
+  background: rgba(255, 209, 102, 0.07);
+  color: #f4f8ff;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.map3d-active-region-land-chip:hover {
+  background: rgba(255, 209, 102, 0.16);
+  border-color: rgba(255, 209, 102, 0.56);
+}
+
+.map3d-active-region-land-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map3d-active-region-land-objs {
+  font-size: 10px;
+  color: rgba(203, 218, 238, 0.82);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-active-region-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin: 0 8px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 245, 212, 0.36);
+  background: rgba(8, 13, 25, 0.9);
+  color: #f4f8ff;
+}
+
+.mobile-active-region-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.mobile-active-region-copy strong {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-active-region-copy span {
+  font-size: 10px;
+  color: rgba(196, 214, 236, 0.84);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-active-region-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .map3d-search-item {

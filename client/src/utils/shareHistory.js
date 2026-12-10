@@ -1,4 +1,9 @@
 import { isGenericLandLabel, resolveLandDisplayName } from '../../../shared/landVolume.mjs';
+import {
+  buildRegionOgImageUrl,
+  buildRegionOgShareUrl,
+  formatLocationCategoryBadge
+} from '../../../shared/regionShare.mjs';
 import { API_BASE, api } from './api.js';
 import {
   buildLandOgShareUrl,
@@ -12,7 +17,7 @@ export const SHARE_HISTORY_UPDATED_EVENT = 'sprayland:share-history-updated';
 export const SHARE_HUB_OPEN_EVENT = 'sprayland:open-share-hub';
 export const MAX_SHARE_HISTORY_ITEMS = 18;
 
-const VALID_KINDS = new Set(['land', 'sculpture', 'profile', 'snapshot', 'page']);
+const VALID_KINDS = new Set(['land', 'sculpture', 'profile', 'snapshot', 'region', 'page']);
 
 function getStorage() {
   try {
@@ -40,6 +45,7 @@ export function resolveSharePreviewImageUrl({
   kind = 'page',
   parcelId = '',
   sculptureId = '',
+  region = null,
   previewImageUrl = '',
   version = '',
   apiBase = API_BASE
@@ -58,6 +64,10 @@ export function resolveSharePreviewImageUrl({
   const qs = cleanV ? `?v=${encodeURIComponent(cleanV)}` : '';
   const cleanSc = String(sculptureId || '').trim();
   const cleanPid = String(parcelId || '').trim().toUpperCase();
+  if (kind === 'region' && region) {
+    const regionImg = buildRegionOgImageUrl(region, { apiOrigin: base, version: cleanV });
+    if (regionImg) return regionImg;
+  }
   if (kind === 'sculpture' && cleanSc) {
     return `${base}/api/og/sculpture/${encodeURIComponent(cleanSc)}.png${qs}`;
   }
@@ -79,10 +89,23 @@ export function buildDefaultShareCaption({
   landName = '',
   parcelName = '',
   username = '',
-  isOwnLand = false
+  isOwnLand = false,
+  landCount = null,
+  artworkCount = null
 } = {}) {
   const cleanTitle = String(title || '').trim() || 'SPRAY.LAND';
   const cleanHandle = String(username || '').trim().replace(/^@+/, '');
+
+  if (kind === 'region') {
+    const lc = Number(landCount);
+    const ac = Number(artworkCount);
+    if (Number.isFinite(lc) && lc > 0) {
+      const landText = `${lc} 3D ${lc === 1 ? 'land' : 'lands'}`;
+      const artText = Number.isFinite(ac) && ac > 0 ? ` & ${ac} ${ac === 1 ? 'artwork' : 'artworks'}` : '';
+      return `Explore ${landText}${artText} in ${cleanTitle} on SPRAY.LAND — view the isometric area map, visit a land, or add your own 3D art:`;
+    }
+    return `Explore ${cleanTitle} in 3D isometric view on SPRAY.LAND — claim the first land or drop 3D AR art here:`;
+  }
 
   if (kind === 'land') {
     if (isOwnLand) {
@@ -144,9 +167,26 @@ export function normalizeShareHubPayload(raw = {}) {
   const version = String(raw.version || '').trim();
   const apiBase = raw.apiBase || API_BASE;
 
+  const region = raw.region && typeof raw.region === 'object' ? raw.region : null;
+  const areaLabel = String(
+    raw.areaLabel || (region?.kind ? formatLocationCategoryBadge(region.kind) : '')
+  ).trim();
+  const landCount = Number.isFinite(Number(raw.landCount)) ? Number(raw.landCount) : null;
+  const artworkCount = Number.isFinite(Number(raw.artworkCount)) ? Number(raw.artworkCount) : null;
+
   let shareUrl = String(raw.shareUrl || raw.url || '').trim();
   if (!shareUrl) {
-    if (kind === 'sculpture' && sculptureId) {
+    if (kind === 'region' && region) {
+      const fallbackOrigin =
+        typeof window !== 'undefined' && window.location?.origin
+          ? window.location.origin
+          : 'https://spray.land';
+      shareUrl =
+        buildRegionOgShareUrl(region, {
+          apiOrigin: String(apiBase || fallbackOrigin).replace(/\/+$/, ''),
+          version
+        }) || fallbackOrigin;
+    } else if (kind === 'sculpture' && sculptureId) {
       shareUrl =
         buildSculptureOgShareUrl({ sculptureId, version, apiBase }) ||
         buildSculptureShareUrl(sculptureId);
@@ -168,6 +208,7 @@ export function normalizeShareHubPayload(raw = {}) {
   const title =
     String(
       raw.title ||
+        region?.name ||
         raw.modelTitle ||
         raw.sculpture?.title ||
         landName ||
@@ -177,7 +218,9 @@ export function normalizeShareHubPayload(raw = {}) {
 
   const subtitle = String(
     raw.subtitle ||
-      (kind === 'sculpture' && landName
+      (kind === 'region' && region?.subtitle
+        ? region.subtitle
+        : kind === 'sculpture' && landName
         ? landName
         : kind === 'land' && parcelId
         ? parcelId
@@ -197,7 +240,9 @@ export function normalizeShareHubPayload(raw = {}) {
         landName,
         parcelName,
         username: raw.username || '',
-        isOwnLand: Boolean(raw.isOwnLand)
+        isOwnLand: Boolean(raw.isOwnLand),
+        landCount,
+        artworkCount
       })
   ).trim();
 
@@ -205,6 +250,7 @@ export function normalizeShareHubPayload(raw = {}) {
     kind,
     parcelId,
     sculptureId,
+    region,
     previewImageUrl: raw.previewImageUrl || '',
     version,
     apiBase
@@ -217,6 +263,10 @@ export function normalizeShareHubPayload(raw = {}) {
     kind,
     title,
     subtitle,
+    areaLabel,
+    landCount,
+    artworkCount,
+    region,
     landName: landName || (kind === 'land' ? title : ''),
     parcelId,
     sculptureId,

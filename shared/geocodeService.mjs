@@ -1,4 +1,20 @@
 import { decodeGeohashBounds, encodeGeohash, haversineMeters } from '../server/services/pol.mjs';
+import {
+  annotateLocationResultWithRegionStats,
+  buildLocalRegionSearchCandidates,
+  buildRegionDisplayTitle,
+  dedupeLocationSubtitle,
+  expandAreaSearchQuery,
+  formatLocationCategoryBadge,
+  isAreaLikeSearchQuery,
+  isAreaSearchCategory,
+  matchesSearchToken,
+  normalizeNominatimBoundingBox,
+  normalizePhotonExtent,
+  normalizeRegionViewport,
+  resolveUsStateInfo,
+  synthesizeFallbackViewport
+} from './regionShare.mjs';
 
 const GOOGLE_PLACES_TEXT_SEARCH_URL = 'https://places.googleapis.com/v1/places:searchText';
 const GOOGLE_PLACES_AUTOCOMPLETE_URL = 'https://places.googleapis.com/v1/places:autocomplete';
@@ -6,9 +22,9 @@ const GOOGLE_PLACES_DETAILS_BASE_URL = 'https://places.googleapis.com/v1/places/
 const GOOGLE_GEOCODE_URL = 'https://maps.googleapis.com/maps/api/geocode/json';
 
 const GOOGLE_PLACES_FIELD_MASK =
-  'places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.types,places.primaryType,places.viewport';
+  'places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.types,places.primaryType,places.viewport,places.addressComponents';
 const GOOGLE_PLACE_DETAIL_FIELD_MASK =
-  'id,displayName,formattedAddress,shortFormattedAddress,location,types,primaryType,viewport';
+  'id,displayName,formattedAddress,shortFormattedAddress,location,types,primaryType,viewport,addressComponents';
 
 function normalizeCoordinateQuery(q) {
   const m = String(q || '')
@@ -27,10 +43,95 @@ function looksLikeIntersection(q) {
   return /\s(&|and|\/|at|@)\s/i.test(String(q || '')) || /&/.test(String(q || ''));
 }
 
-function classifyOsmType(category = '', type = '', label = '') {
-  const hay = `${category} ${type} ${label}`.toLowerCase();
+function extractGoogleAddressParts(components = []) {
+  if (!Array.isArray(components) || components.length === 0) {
+    return { city: '', county: '', state: '', stateCode: '', country: '' };
+  }
+  const pick = (...types) =>
+    components.find((c) => Array.isArray(c?.types) && types.some((t) => c.types.includes(t))) || null;
+  const longOf = (c) => String(c?.longText ?? c?.long_name ?? '').trim();
+  const shortOf = (c) => String(c?.shortText ?? c?.short_name ?? '').trim();
+  const cityComp = pick('locality', 'postal_town', 'administrative_area_level_3');
+  const countyComp = pick('administrative_area_level_2');
+  const stateComp = pick('administrative_area_level_1');
+  const countryComp = pick('country');
+  const state = longOf(stateComp) || shortOf(stateComp);
+  const stateCode = shortOf(stateComp) || resolveUsStateInfo(state)?.abbr || '';
+  return {
+    city: longOf(cityComp),
+    county: longOf(countyComp),
+    state,
+    stateCode,
+    country: longOf(countryComp)
+  };
+}
+
+function classifyOsmType(category = '', type = '', label = '', extraType = '') {
+  const catLower = String(category || '').trim().toLowerCase();
+  const typeLower = String(type || '').trim().toLowerCase();
+  const extraLower = String(extraType || '').trim().toLowerCase();
+  const typeHay = `${catLower} ${typeLower} ${extraLower}`.trim();
+  const hay = `${typeHay} ${String(label || '').toLowerCase()}`;
   if (/streetint|intersection|junction|crossing/.test(hay) || (looksLikeIntersection(label) && !/deli|market|pizza|cafe|bar|shop/.test(hay))) {
     return 'intersection';
+  }
+  if (
+    /^(country|countryname)$/.test(typeLower) ||
+    /^(country|countryname)$/.test(extraLower) ||
+    catLower === 'countryname' ||
+    (catLower === 'boundary' && typeLower === 'country')
+  ) {
+    return 'country';
+  }
+  if (
+    /^(state|province|region|territory|admin|state_district)$/.test(typeLower) ||
+    /^(state|province|region|territory|admin)$/.test(extraLower) ||
+    catLower === 'region' ||
+    (catLower === 'subaddress' ? false : catLower === 'admin')
+  ) {
+    return 'state';
+  }
+  if (
+    /^(county|subregion|subadmin|parish|borough|district_county)$/.test(typeLower) ||
+    /^(county|subregion|subadmin|parish)$/.test(extraLower) ||
+    catLower === 'subregion' ||
+    catLower === 'subadmin' ||
+    /\b(county|subregion|subadmin)\b/.test(typeHay)
+  ) {
+    return 'county';
+  }
+  if (
+    /^(postal|postalcode|postcode|postalext|postal_code|zip)$/.test(catLower) ||
+    /^(postal|postalcode|postcode|zip|zone improvement plan)$/.test(typeLower) ||
+    /^(postcode|postal_code)$/.test(extraLower)
+  ) {
+    return 'postal';
+  }
+  if (
+    /^(neighborhood|neighbourhood|suburb|quarter|sublocality|district|block)$/.test(typeLower) ||
+    /^(neighborhood|neighbourhood|suburb|quarter|sublocality)$/.test(extraLower) ||
+    catLower === 'neighborhood'
+  ) {
+    return 'neighborhood';
+  }
+  if (
+    /^(town|village|hamlet|unincorporated|cdp|isolated_dwelling)$/.test(typeLower) ||
+    /^(town|village|hamlet)$/.test(extraLower)
+  ) {
+    return 'town';
+  }
+  if (
+    /^(city|locality|municipality|populated place|populatedplace|urban|metropolis|metro)$/.test(typeLower) ||
+    /^(city|locality|municipality)$/.test(extraLower) ||
+    catLower === 'locality' ||
+    catLower === 'popplace' ||
+    (catLower === 'place' && !/house|building|plot|island|farm/.test(typeLower))
+  ) {
+    return 'city';
+  }
+  if (catLower === 'boundary' && typeLower === 'administrative') {
+    if (/\b(county|parish)\b/i.test(String(label || ''))) return 'county';
+    return 'region';
   }
   if (
     /poi|amenity|shop|restaurant|cafe|coffee|bar|bank|hotel|mall|office|store|company|cinema|theatre|museum|studio|pharmacy|supermarket|food|retail/.test(
@@ -57,20 +158,32 @@ function classifyGooglePlaceTypes(types = [], primaryType = '', label = '') {
   ) {
     return 'intersection';
   }
+  if (primary === 'country' || (arr.includes('country') && !arr.includes('locality') && !arr.includes('administrative_area_level_1') && !arr.includes('administrative_area_level_2'))) {
+    return 'country';
+  }
+  if (primary === 'administrative_area_level_1' || (arr.includes('administrative_area_level_1') && !arr.includes('locality') && !arr.includes('administrative_area_level_2'))) {
+    return 'state';
+  }
+  if (primary === 'administrative_area_level_2' || (arr.includes('administrative_area_level_2') && !arr.includes('locality'))) {
+    return 'county';
+  }
   if (
+    primary === 'locality' ||
+    primary === 'postal_town' ||
+    primary === 'administrative_area_level_3' ||
     arr.includes('locality') ||
-    arr.includes('administrative_area_level_1') ||
-    arr.includes('administrative_area_level_2') ||
-    arr.includes('country') ||
-    primary === 'locality'
+    arr.includes('postal_town') ||
+    arr.includes('administrative_area_level_3')
   ) {
     return 'city';
+  }
+  if (primary === 'postal_code' || arr.includes('postal_code')) {
+    return 'postal';
   }
   if (
     arr.includes('neighborhood') ||
     arr.includes('sublocality') ||
-    arr.includes('sublocality_level_1') ||
-    arr.includes('postal_code')
+    arr.includes('sublocality_level_1')
   ) {
     return 'neighborhood';
   }
@@ -278,6 +391,7 @@ export function searchVirtualLandsList(lands = [], { query = '', lat = null, lng
     const nameLower = displayName.toLowerCase();
     const pidLower = parcelId.toLowerCase();
     const descLower = description.toLowerCase();
+    const placeLower = String(land.placeName || land.place_name || '').trim().toLowerCase();
     const ownerLower = ownerHandle.toLowerCase();
     const ownerBare = ownerLower.replace(/^@+/, '');
     const scTitlesLower = sculptureTitles.join(' · ').toLowerCase();
@@ -294,15 +408,24 @@ export function searchVirtualLandsList(lands = [], { query = '', lat = null, lng
     else if (descLower && descLower.includes(qLower)) matchScore = 104;
     else if (pidLower.includes(qLower)) matchScore = 112;
     else if (tokens.length > 0) {
-      const hay = `${nameLower} ${pidLower} ${ownerBare} ${descLower} ${scTitlesLower}`;
+      const hay = `${nameLower} ${pidLower} ${ownerBare} ${placeLower} ${descLower} ${scTitlesLower}`;
       let hits = 0;
       for (const tok of tokens) {
-        if (hay.includes(tok)) hits += 1;
+        const stateInfo = tok.length === 2 ? resolveUsStateInfo(tok) : null;
+        if (
+          matchesSearchToken(hay, tok) ||
+          (stateInfo && placeLower && matchesSearchToken(placeLower, stateInfo.name.toLowerCase()))
+        ) {
+          hits += 1;
+        }
       }
       if (hits === tokens.length) {
         matchScore = 108 + Math.min(18, hits * 4);
-      } else if (hits > 0 && hits / tokens.length >= 0.6) {
+      } else if (hits > 0 && tokens.length >= 3 && hits / tokens.length >= 0.6) {
         matchScore = 88 + (hits / tokens.length) * 16;
+      } else if (hits > 0 && tokens.length === 2 && matchesSearchToken(nameLower, tokens[0]) && isAreaLikeSearchQuery(q)) {
+        // Still allow a land whose own title directly names the searched town (e.g. "OH DEER, MINERAL" for "mineral,ca")
+        matchScore = 94;
       }
     }
 
@@ -355,14 +478,8 @@ export function searchVirtualLandsList(lands = [], { query = '', lat = null, lng
   return scored.slice(0, maxResults);
 }
 
-/**
- * Fast, privacy-safe single-pass Virtual Land search across D1 / SQLite (`land_parcels`,
- * `parcel_curations`, `land_volumes`, public `users.username`, and visible `sculptures`).
- */
-export async function searchVirtualLandsInDb(db, { query = '', lat = null, lng = null, limit = 6 } = {}) {
-  const q = String(query || '').trim();
-  if (!db || typeof db.all !== 'function' || q.length < 2) return [];
-
+async function fetchVirtualLandSearchRows(db) {
+  if (!db || typeof db.all !== 'function') return [];
   try {
     const rows = await db.all(
       `SELECT
@@ -393,10 +510,21 @@ export async function searchVirtualLandsInDb(db, { query = '', lat = null, lng =
        ORDER BY lp.updated_at DESC
        LIMIT 400`
     );
-    return searchVirtualLandsList(rows || [], { query: q, lat, lng, limit });
+    return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
   }
+}
+
+/**
+ * Fast, privacy-safe single-pass Virtual Land search across D1 / SQLite (`land_parcels`,
+ * `parcel_curations`, `land_volumes`, public `users.username`, and visible `sculptures`).
+ */
+export async function searchVirtualLandsInDb(db, { query = '', lat = null, lng = null, limit = 6 } = {}) {
+  const q = String(query || '').trim();
+  if (!db || typeof db.all !== 'function' || q.length < 2) return [];
+  const rows = await fetchVirtualLandSearchRows(db);
+  return searchVirtualLandsList(rows, { query: q, lat, lng, limit });
 }
 
 function scoreCandidate(cand, query, biasLat, biasLng, hasBias) {
@@ -406,9 +534,29 @@ function scoreCandidate(cand, query, biasLat, biasLng, hasBias) {
   const fullLower = `${labelLower} ${String(cand.subtitle || '').toLowerCase()}`;
 
   // Exact or prefix match boost
+  const expanded = expandAreaSearchQuery(qLower);
+  const placePartLower = expanded.placePart.toLowerCase();
   if (labelLower === qLower) score += 40;
+  else if (expanded.hasCommaState && labelLower === placePartLower) score += 44;
   else if (labelLower.startsWith(qLower)) score += 22;
+  else if (expanded.hasCommaState && placePartLower.length >= 2 && labelLower.startsWith(placePartLower)) score += 24;
   else if (fullLower.includes(qLower)) score += 12;
+
+  // Area queries strongly boost city / town / county / state / region results over street addresses
+  if (isAreaLikeSearchQuery(qLower)) {
+    if (expanded.isCountyQuery && cand.category === 'county') score += 52;
+    else if (expanded.isExactState && cand.category === 'state') score += 58;
+    else if (expanded.isPostalQuery && cand.category === 'postal') score += 52;
+    else if (isAreaSearchCategory(cand.category)) score += 38;
+    else score -= 12;
+
+    if (expanded.stateAbbr) {
+      const candStateCode = String(cand.stateCode || resolveUsStateInfo(cand.state || '')?.abbr || '').toUpperCase();
+      if (candStateCode === expanded.stateAbbr) score += 28;
+      else if (candStateCode && candStateCode !== expanded.stateAbbr) score -= 24;
+    }
+    if (cand.county) score += 4;
+  }
 
   // Intersection query strongly prefers actual street intersections over businesses containing "&"
   if (looksLikeIntersection(qLower)) {
@@ -466,6 +614,7 @@ async function searchGooglePlacesAndGeocode({
 
   const shouldAlsoGeocode =
     looksLikeIntersection(query) ||
+    isAreaLikeSearchQuery(query) ||
     /\d/.test(query) ||
     query.includes(',');
 
@@ -510,19 +659,50 @@ async function searchGooglePlacesAndGeocode({
       const label = String(
         place?.displayName?.text || place?.shortFormattedAddress || place?.formattedAddress || query
       ).trim();
-      const subtitle = String(
+      const addrParts = extractGoogleAddressParts(place.addressComponents);
+      const category = classifyGooglePlaceTypes(place.types, place.primaryType, label);
+      const isArea = isAreaSearchCategory(category);
+      const rawSub = String(
         place?.shortFormattedAddress || place?.formattedAddress || `GLAND-${gh.toUpperCase()}`
       ).trim();
+      const hasStructuredArea = Boolean(
+        (category !== 'county' && category !== 'state' && addrParts.county) ||
+        (category !== 'state' && addrParts.state) ||
+        (category === 'state' && addrParts.country)
+      );
+      const subtitle = isArea
+        ? dedupeLocationSubtitle(
+            [
+              category !== 'county' && category !== 'state' ? addrParts.county : '',
+              category !== 'state' ? addrParts.state : '',
+              category === 'state' || !hasStructuredArea ? addrParts.country : '',
+              !hasStructuredArea ? place?.formattedAddress : ''
+            ],
+            { label, fallback: rawSub, maxParts: 3 }
+          )
+        : rawSub === label
+        ? dedupeLocationSubtitle([place?.formattedAddress], { label, fallback: `GLAND-${gh.toUpperCase()}`, maxParts: 3 })
+        : rawSub;
+      const viewport =
+        normalizeGoogleViewport(place.viewport) ||
+        (isArea ? synthesizeFallbackViewport(rLat, rLng, category) : null);
       candidates.push({
         id: `gplace-${place.id || `${rLat.toFixed(5)},${rLng.toFixed(5)}`}`,
         placeId: place.id || '',
         label,
-        subtitle: subtitle === label ? place?.formattedAddress || `GLAND-${gh.toUpperCase()}` : subtitle,
-        category: classifyGooglePlaceTypes(place.types, place.primaryType, label),
+        subtitle,
+        category,
+        areaLabel: formatLocationCategoryBadge(category),
+        isRegion: isArea || undefined,
+        city: addrParts.city || undefined,
+        county: addrParts.county || undefined,
+        state: addrParts.state || undefined,
+        stateCode: addrParts.stateCode || undefined,
+        country: addrParts.country || undefined,
         lat: Number(rLat.toFixed(6)),
         lng: Number(rLng.toFixed(6)),
         parcelId: `GLAND-${gh.toUpperCase()}`,
-        viewport: normalizeGoogleViewport(place.viewport),
+        viewport,
         distanceMeters: hasBias ? Math.round(haversineMeters(biasLat, biasLng, rLat, rLng)) : null,
         source: 'google-places',
         _providerScore: Math.max(82, 108 - idx * 3)
@@ -541,17 +721,33 @@ async function searchGooglePlacesAndGeocode({
       const formatted = String(item.formatted_address || query).trim();
       const parts = formatted.split(',').map((s) => s.trim()).filter(Boolean);
       const label = parts[0] || formatted;
-      const subtitle = parts.slice(1).join(', ') || `GLAND-${gh.toUpperCase()}`;
+      const addrParts = extractGoogleAddressParts(item.address_components);
+      const category = classifyGooglePlaceTypes(item.types, '', label);
+      const isArea = isAreaSearchCategory(category);
+      const subtitle = dedupeLocationSubtitle(
+        isArea ? [addrParts.county, addrParts.state, parts.slice(1).join(', ')] : [parts.slice(1).join(', ')],
+        { label, fallback: `GLAND-${gh.toUpperCase()}`, maxParts: 3 }
+      );
+      const viewport =
+        normalizeGoogleViewport(item?.geometry?.bounds || item?.geometry?.viewport) ||
+        (isArea ? synthesizeFallbackViewport(rLat, rLng, category) : null);
       candidates.push({
         id: `ggeo-${item.place_id || `${rLat.toFixed(5)},${rLng.toFixed(5)}`}`,
         placeId: item.place_id || '',
         label,
         subtitle,
-        category: classifyGooglePlaceTypes(item.types, '', label),
+        category,
+        areaLabel: formatLocationCategoryBadge(category),
+        isRegion: isArea || undefined,
+        city: addrParts.city || undefined,
+        county: addrParts.county || undefined,
+        state: addrParts.state || undefined,
+        stateCode: addrParts.stateCode || undefined,
+        country: addrParts.country || undefined,
         lat: Number(rLat.toFixed(6)),
         lng: Number(rLng.toFixed(6)),
         parcelId: `GLAND-${gh.toUpperCase()}`,
-        viewport: normalizeGoogleViewport(item?.geometry?.viewport),
+        viewport,
         distanceMeters: hasBias ? Math.round(haversineMeters(biasLat, biasLng, rLat, rLng)) : null,
         source: 'google-geocode',
         _providerScore: Math.max(78, 100 - idx * 3)
@@ -695,20 +891,40 @@ export async function resolveGooglePlaceDetails({
     const label = String(
       place?.displayName?.text || place?.shortFormattedAddress || place?.formattedAddress || 'Selected Place'
     ).trim();
-    const subtitle = String(
+    const addrParts = extractGoogleAddressParts(place.addressComponents);
+    const category = classifyGooglePlaceTypes(place.types, place.primaryType, label);
+    const isArea = isAreaSearchCategory(category);
+    const rawSub = String(
       place?.shortFormattedAddress || place?.formattedAddress || `GLAND-${gh.toUpperCase()}`
     ).trim();
+    const subtitle = isArea
+      ? dedupeLocationSubtitle(
+          [addrParts.county, addrParts.state, place?.formattedAddress],
+          { label, fallback: rawSub, maxParts: 3 }
+        )
+      : rawSub === label
+      ? dedupeLocationSubtitle([place?.formattedAddress], { label, fallback: `GLAND-${gh.toUpperCase()}`, maxParts: 3 })
+      : rawSub;
     return {
       result: {
         id: `gplace-${place.id || cleanId}`,
         placeId: place.id || cleanId,
         label,
-        subtitle: subtitle === label ? place?.formattedAddress || `GLAND-${gh.toUpperCase()}` : subtitle,
-        category: classifyGooglePlaceTypes(place.types, place.primaryType, label),
+        subtitle,
+        category,
+        areaLabel: formatLocationCategoryBadge(category),
+        isRegion: isArea || undefined,
+        city: addrParts.city || undefined,
+        county: addrParts.county || undefined,
+        state: addrParts.state || undefined,
+        stateCode: addrParts.stateCode || undefined,
+        country: addrParts.country || undefined,
         lat: Number(rLat.toFixed(6)),
         lng: Number(rLng.toFixed(6)),
         parcelId: `GLAND-${gh.toUpperCase()}`,
-        viewport: normalizeGoogleViewport(place.viewport),
+        viewport:
+          normalizeGoogleViewport(place.viewport) ||
+          (isArea ? synthesizeFallbackViewport(rLat, rLng, category) : null),
         distanceMeters: hasBias ? Math.round(haversineMeters(bLat, bLng, rLat, rLng)) : null,
         source: 'google-places'
       }
@@ -843,31 +1059,21 @@ export async function searchLocations({
     };
   }
 
-  // 3. Search Virtual Lands in parallel with Google Maps APIs (or fallback geocoders)
+  // 3. Search Virtual Lands & local region clusters in parallel with Google Maps APIs (or fallback geocoders)
+  const expandedQuery = expandAreaSearchQuery(q);
+  const remoteQuery = expandedQuery.normalizedQuery || q;
   const biasLatOrNull = hasBias ? bLat : null;
   const biasLngOrNull = hasBias ? bLng : null;
-  const landSearchPromise = Array.isArray(lands)
-    ? Promise.resolve(
-        searchVirtualLandsList(lands, {
-          query: q,
-          lat: biasLatOrNull,
-          lng: biasLngOrNull,
-          limit: Math.min(5, maxResults)
-        })
-      )
+  const landRowsPromise = Array.isArray(lands)
+    ? Promise.resolve(lands)
     : db
-    ? searchVirtualLandsInDb(db, {
-        query: q,
-        lat: biasLatOrNull,
-        lng: biasLngOrNull,
-        limit: Math.min(5, maxResults)
-      })
+    ? fetchVirtualLandSearchRows(db)
     : Promise.resolve([]);
 
   const hasGoogleKey = Boolean(String(googleMapsApiKey || '').trim());
   const googlePromise = hasGoogleKey
     ? searchGooglePlacesAndGeocode({
-        query: q,
+        query: remoteQuery,
         biasLat: bLat,
         biasLng: bLng,
         hasBias,
@@ -877,16 +1083,27 @@ export async function searchLocations({
       })
     : Promise.resolve({ candidates: [], usedGoogle: false });
 
-  const [landMatches, googleOut] = await Promise.all([landSearchPromise, googlePromise]);
+  const [landRows, googleOut] = await Promise.all([landRowsPromise, googlePromise]);
+  const landMatches = searchVirtualLandsList(landRows, {
+    query: q,
+    lat: biasLatOrNull,
+    lng: biasLngOrNull,
+    limit: Math.min(5, maxResults)
+  });
+  const localRegionCandidates = buildLocalRegionSearchCandidates(landRows, [], {
+    query: q,
+    bias: hasBias ? { lat: bLat, lng: bLng } : null,
+    limit: Math.min(4, maxResults)
+  });
 
-  let placeCandidates = googleOut.candidates;
+  let placeCandidates = [...googleOut.candidates];
   let usedGoogle = googleOut.usedGoogle && placeCandidates.length > 0;
 
   // 4. Automatic fallback to ArcGIS + Photon + Nominatim whenever Google Maps key is unset or yielded zero hits
   if (!usedGoogle) {
     const arcgisUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&SingleLine=${encodeURIComponent(
-      q
-    )}&outFields=Match_addr,Addr_type,Type,PlaceName,City,Region&maxLocations=${maxResults}${
+      remoteQuery
+    )}&outFields=Match_addr,Addr_type,Type,PlaceName,City,Subregion,Region,RegionAbbr,CntryName,Postal&maxLocations=${maxResults}${
       hasBias ? `&location=${encodeURIComponent(`${bLng},${bLat}`)}` : ''
     }`;
 
@@ -896,10 +1113,10 @@ export async function searchLocations({
         )}&bounded=0`
       : '';
     const nominatimUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=${maxResults}&q=${encodeURIComponent(
-      q
+      remoteQuery
     )}${viewboxParam}`;
 
-    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=${maxResults}${
+    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(remoteQuery)}&limit=${maxResults}${
       hasBias ? `&lat=${encodeURIComponent(String(bLat))}&lon=${encodeURIComponent(String(bLng))}` : ''
     }`;
 
@@ -930,24 +1147,56 @@ export async function searchLocations({
         const placeType = String(attrs.Type || '');
         const rawAddr = String(attrs.Match_addr || c.address || q);
         const label = String(attrs.PlaceName || rawAddr.split(',')[0] || q).trim();
-        const subParts = [
-          attrs.PlaceName && rawAddr !== attrs.PlaceName ? rawAddr.split(',').slice(0, 2).join(',').trim() : '',
-          attrs.City,
-          attrs.Region
-        ].filter(Boolean);
-        const subtitle =
-          subParts.length > 0
-            ? Array.from(new Set(subParts)).slice(0, 3).join(', ')
-            : rawAddr.split(',').slice(1, 3).join(',').trim() || `GLAND-${gh.toUpperCase()}`;
+        const category = classifyOsmType(addrType, placeType, `${label} ${addrType}`);
+        const isArea = isAreaSearchCategory(category);
+        const city = String(attrs.City || '').trim();
+        const countyRaw = String(attrs.Subregion || '').trim();
+        const county =
+          countyRaw && !/\b(county|parish|borough)\b/i.test(countyRaw) && String(attrs.CntryName || '').toLowerCase().includes('united states')
+            ? `${countyRaw} County`
+            : countyRaw;
+        const state = String(attrs.Region || '').trim();
+        const stateCode = String(attrs.RegionAbbr || resolveUsStateInfo(state)?.abbr || '').trim();
+        const country = String(attrs.CntryName || '').trim();
+        const streetLead =
+          !isArea && attrs.PlaceName && rawAddr !== attrs.PlaceName
+            ? rawAddr.split(',').slice(0, 2).join(',').trim()
+            : '';
+        const subtitle = isArea
+          ? dedupeLocationSubtitle(
+              [
+                category === 'neighborhood' || category === 'postal' ? city : '',
+                category !== 'county' && category !== 'state' && category !== 'country' ? county : '',
+                category !== 'state' && category !== 'country' ? state : '',
+                category === 'state' || category === 'country' || !state ? country : '',
+                rawAddr.split(',').slice(1).join(',')
+              ],
+              { label, fallback: country || `GLAND-${gh.toUpperCase()}`, maxParts: 3 }
+            )
+          : dedupeLocationSubtitle(
+              [streetLead, city, county, stateCode || state, rawAddr.split(',').slice(1, 3).join(',')],
+              { label, fallback: `GLAND-${gh.toUpperCase()}`, maxParts: 3 }
+            );
+        const viewport =
+          normalizeRegionViewport(c.extent) ||
+          (isArea ? synthesizeFallbackViewport(rLat, rLng, category) : null);
 
         fallbackList.push({
           id: `arc-${rLat.toFixed(5)},${rLng.toFixed(5)}-${label.slice(0, 16)}`,
           label,
           subtitle,
-          category: classifyOsmType(addrType, placeType, `${label} ${addrType}`),
+          category,
+          areaLabel: formatLocationCategoryBadge(category),
+          isRegion: isArea || undefined,
+          city: city || undefined,
+          county: county || undefined,
+          state: state || undefined,
+          stateCode: stateCode || undefined,
+          country: country || undefined,
           lat: Number(rLat.toFixed(6)),
           lng: Number(rLng.toFixed(6)),
           parcelId: `GLAND-${gh.toUpperCase()}`,
+          viewport,
           distanceMeters: hasBias ? Math.round(haversineMeters(bLat, bLng, rLat, rLng)) : null,
           source: 'arcgis',
           _providerScore: Math.min(95, Number(c.score || 75))
@@ -968,19 +1217,45 @@ export async function searchLocations({
           props.name,
           props.street && props.housenumber ? `${props.housenumber} ${props.street}` : props.street
         ].filter(Boolean);
-        const subParts = [props.city || props.town || props.state, props.country].filter(Boolean);
-        const label = nameParts[0] || subParts[0] || q;
+        const label = String(nameParts[0] || props.city || props.town || props.county || props.state || q).trim();
+        const category = classifyOsmType(props.osm_key, props.osm_value, `${q} ${label}`, props.type);
+        const isArea = isAreaSearchCategory(category);
+        const city = String(props.city || props.town || props.village || '').trim();
+        const county = String(props.county || '').trim();
+        const state = String(props.state || '').trim();
+        const stateCode = resolveUsStateInfo(state)?.abbr || '';
+        const country = String(props.country || '').trim();
+        const subtitle = dedupeLocationSubtitle(
+          [
+            category !== 'city' && category !== 'town' ? city : '',
+            category !== 'county' && category !== 'state' ? county : '',
+            category !== 'state' ? state : '',
+            category === 'state' || !state ? country : ''
+          ],
+          { label, fallback: country || `GLAND-${gh.toUpperCase()}`, maxParts: 3 }
+        );
+        const viewport =
+          normalizePhotonExtent(props.extent) ||
+          (isArea ? synthesizeFallbackViewport(rLat, rLng, category) : null);
         fallbackList.push({
           id: `ph-${props.osm_id || `${rLat},${rLng}`}`,
           label,
-          subtitle: subParts.join(', ') || `GLAND-${gh.toUpperCase()}`,
-          category: classifyOsmType(props.osm_key, props.osm_value, `${q} ${label}`),
+          subtitle,
+          category,
+          areaLabel: formatLocationCategoryBadge(category),
+          isRegion: isArea || undefined,
+          city: city || undefined,
+          county: county || undefined,
+          state: state || undefined,
+          stateCode: stateCode || undefined,
+          country: country || undefined,
           lat: Number(rLat.toFixed(6)),
           lng: Number(rLng.toFixed(6)),
           parcelId: `GLAND-${gh.toUpperCase()}`,
+          viewport,
           distanceMeters: hasBias ? Math.round(haversineMeters(bLat, bLng, rLat, rLng)) : null,
           source: 'photon',
-          _providerScore: 68
+          _providerScore: county ? 72 : 68
         });
       }
     }
@@ -991,23 +1266,55 @@ export async function searchLocations({
         const rLng = Number(item.lon);
         if (!Number.isFinite(rLat) || !Number.isFinite(rLng)) continue;
         const gh = encodeGeohash(rLat, rLng, 8);
+        const addr = item.address && typeof item.address === 'object' ? item.address : {};
         const label = String(item.name || item.display_name || q).split(',')[0].trim();
-        const subtitle = String(item.display_name || '')
-          .split(',')
-          .slice(1, 4)
-          .join(',')
-          .trim();
+        const category = classifyOsmType(
+          item.category || item.class,
+          item.type,
+          `${q} ${label}`,
+          item.addresstype
+        );
+        const isArea = isAreaSearchCategory(category);
+        const city = String(addr.city || addr.town || addr.village || addr.hamlet || '').trim();
+        const county = String(addr.county || addr.state_district || '').trim();
+        const state = String(addr.state || addr.region || '').trim();
+        const stateCode = resolveUsStateInfo(state)?.abbr || '';
+        const country = String(addr.country || '').trim();
+        const displayTail = String(item.display_name || '').split(',').slice(1, 5).join(',');
+        const subtitle = dedupeLocationSubtitle(
+          isArea
+            ? [
+                category !== 'city' && category !== 'town' ? city : '',
+                category !== 'county' && category !== 'state' ? county : '',
+                category !== 'state' ? state : '',
+                category === 'state' || !state ? country : '',
+                displayTail
+              ]
+            : [displayTail],
+          { label, fallback: country || `GLAND-${gh.toUpperCase()}`, maxParts: 3 }
+        );
+        const viewport =
+          normalizeNominatimBoundingBox(item.boundingbox) ||
+          (isArea ? synthesizeFallbackViewport(rLat, rLng, category) : null);
         fallbackList.push({
           id: `nom-${item.place_id || `${rLat},${rLng}`}`,
           label: label || q,
-          subtitle: subtitle || `GLAND-${gh.toUpperCase()}`,
-          category: classifyOsmType(item.category, item.type, `${q} ${item.display_name || ''}`),
+          subtitle,
+          category,
+          areaLabel: formatLocationCategoryBadge(category),
+          isRegion: isArea || undefined,
+          city: city || undefined,
+          county: county || undefined,
+          state: state || undefined,
+          stateCode: stateCode || undefined,
+          country: country || undefined,
           lat: Number(rLat.toFixed(6)),
           lng: Number(rLng.toFixed(6)),
           parcelId: `GLAND-${gh.toUpperCase()}`,
+          viewport,
           distanceMeters: hasBias ? Math.round(haversineMeters(bLat, bLng, rLat, rLng)) : null,
           source: 'nominatim',
-          _providerScore: 62
+          _providerScore: county ? 70 : 62
         });
       }
     }
@@ -1015,47 +1322,134 @@ export async function searchLocations({
     placeCandidates = fallbackList;
   }
 
+  if (localRegionCandidates.length > 0) {
+    placeCandidates = [...placeCandidates, ...localRegionCandidates];
+  }
+
   // Rank place candidates by match quality + local proximity to current map center
   const rankedPlaces = placeCandidates
     .map((cand) => ({ ...cand, _rank: scoreCandidate(cand, q, bLat, bLng, hasBias) }))
     .sort((a, b) => b._rank - a._rank);
 
-  // Deduplicate place candidates within 40m (or same placeId)
+  const areaFamily = (cat = '') => {
+    const c = String(cat || '').toLowerCase();
+    return c === 'town' ? 'city' : c;
+  };
+
+  // Deduplicate place candidates within 40m (or same placeId, or same area label+kind within 22km),
+  // merging richer county/viewport/landCount metadata into the winning entry.
   const dedupedPlaces = [];
   for (const cand of rankedPlaces) {
-    const dup = dedupedPlaces.some((kept) => {
+    const dupIdx = dedupedPlaces.findIndex((kept) => {
       if (cand.placeId && kept.placeId && cand.placeId === kept.placeId) return true;
+      const sameLabel = String(kept.label || '').trim().toLowerCase() === String(cand.label || '').trim().toLowerCase();
       if (
         Number.isFinite(cand.lat) &&
         Number.isFinite(cand.lng) &&
         Number.isFinite(kept.lat) &&
         Number.isFinite(kept.lng)
       ) {
-        return haversineMeters(kept.lat, kept.lng, cand.lat, cand.lng) < 40;
+        const distM = haversineMeters(kept.lat, kept.lng, cand.lat, cand.lng);
+        if (distM < 40) return true;
+        if (
+          sameLabel &&
+          isAreaSearchCategory(kept.category) &&
+          isAreaSearchCategory(cand.category) &&
+          areaFamily(kept.category) === areaFamily(cand.category) &&
+          distM < (kept.category === 'state' ? 350000 : kept.category === 'county' ? 80000 : 22000)
+        ) {
+          return true;
+        }
+        return false;
       }
-      return String(kept.label || '').toLowerCase() === String(cand.label || '').toLowerCase();
+      return sameLabel && areaFamily(kept.category) === areaFamily(cand.category);
     });
-    if (!dup) {
-      dedupedPlaces.push({
-        id: cand.id,
-        placeId: cand.placeId || undefined,
-        label: cand.label,
-        subtitle: cand.subtitle,
-        category: cand.category,
-        lat: cand.lat,
-        lng: cand.lng,
-        parcelId: cand.parcelId,
-        geohash: cand.geohash,
-        viewport: cand.viewport || undefined,
-        requiresResolve: cand.requiresResolve ? true : undefined,
-        source: cand.source || undefined,
-        distanceMeters: cand.distanceMeters
-      });
+    if (dupIdx >= 0) {
+      const kept = dedupedPlaces[dupIdx];
+      const mergedCounty = kept.county || cand.county || undefined;
+      const mergedState = kept.state || cand.state || undefined;
+      const mergedStateCode = kept.stateCode || cand.stateCode || undefined;
+      const mergedCountry = kept.country || cand.country || undefined;
+      const mergedCity = kept.city || cand.city || undefined;
+      const enrichedSub =
+        isAreaSearchCategory(kept.category) && mergedCounty && !String(kept.subtitle || '').toLowerCase().includes(mergedCounty.toLowerCase())
+          ? dedupeLocationSubtitle([mergedCounty, mergedState, kept.subtitle], {
+              label: kept.label,
+              fallback: kept.subtitle,
+              maxParts: 3
+            })
+          : kept.subtitle;
+      dedupedPlaces[dupIdx] = {
+        ...kept,
+        source:
+          kept.source === 'sprayland-region' && cand.source && cand.source !== 'sprayland-region' && cand.viewport
+            ? cand.source
+            : kept.source,
+        subtitle: enrichedSub,
+        city: mergedCity,
+        county: mergedCounty,
+        state: mergedState,
+        stateCode: mergedStateCode,
+        country: mergedCountry,
+        viewport:
+          (kept.source !== 'sprayland-region' ? kept.viewport : null) ||
+          cand.viewport ||
+          kept.viewport ||
+          undefined,
+        landCount: Number.isFinite(Number(kept.landCount))
+          ? kept.landCount
+          : Number.isFinite(Number(cand.landCount))
+          ? cand.landCount
+          : undefined,
+        sculptureCount: Number.isFinite(Number(kept.sculptureCount))
+          ? kept.sculptureCount
+          : Number.isFinite(Number(cand.sculptureCount))
+          ? cand.sculptureCount
+          : undefined
+      };
+      continue;
     }
+    const baseEntry = {
+      id: cand.id,
+      placeId: cand.placeId || undefined,
+      label: cand.label,
+      displayTitle:
+        cand.displayTitle ||
+        buildRegionDisplayTitle({
+          label: cand.label,
+          kind: cand.category,
+          state: cand.state,
+          stateCode: cand.stateCode,
+          subtitle: cand.subtitle
+        }),
+      subtitle: cand.subtitle,
+      category: cand.category,
+      areaLabel: cand.areaLabel || formatLocationCategoryBadge(cand.category),
+      isRegion: cand.isRegion || isAreaSearchCategory(cand.category) || undefined,
+      city: cand.city || undefined,
+      county: cand.county || undefined,
+      state: cand.state || undefined,
+      stateCode: cand.stateCode || undefined,
+      country: cand.country || undefined,
+      lat: cand.lat,
+      lng: cand.lng,
+      parcelId: cand.parcelId,
+      geohash: cand.geohash,
+      viewport: cand.viewport || undefined,
+      landCount: Number.isFinite(Number(cand.landCount)) ? cand.landCount : undefined,
+      sculptureCount: Number.isFinite(Number(cand.sculptureCount)) ? cand.sculptureCount : undefined,
+      requiresResolve: cand.requiresResolve ? true : undefined,
+      source: cand.source || undefined,
+      distanceMeters: cand.distanceMeters
+    };
+    dedupedPlaces.push(
+      landRows.length > 0 && baseEntry.isRegion
+        ? annotateLocationResultWithRegionStats(baseEntry, landRows, [])
+        : baseEntry
+    );
     if (dedupedPlaces.length >= maxResults) break;
   }
 
-  // Always reserve top slots for strong Virtual Land matches so land searches never get buried
   const formattedLands = landMatches.slice(0, Math.min(4, maxResults)).map((l) => ({
     id: l.id,
     label: l.label,
@@ -1072,8 +1466,19 @@ export async function searchLocations({
     distanceMeters: l.distanceMeters
   }));
 
-  const remainingPlaceSlots = Math.max(0, maxResults - formattedLands.length);
-  const merged = [...formattedLands, ...dedupedPlaces.slice(0, remainingPlaceSlots)];
+  // When the query explicitly targets a city/state/county/ZIP area (e.g. "mineral,ca",
+  // "tehama county", "california"), surface top matching area results first so users can
+  // inspect or share the whole isometric region right away, followed by matching lands.
+  let merged;
+  if (isAreaLikeSearchQuery(q)) {
+    const areaPlaces = dedupedPlaces.filter((p) => isAreaSearchCategory(p.category));
+    const otherPlaces = dedupedPlaces.filter((p) => !isAreaSearchCategory(p.category));
+    const topAreas = areaPlaces.slice(0, Math.min(3, maxResults));
+    merged = [...topAreas, ...formattedLands, ...areaPlaces.slice(topAreas.length), ...otherPlaces].slice(0, maxResults);
+  } else {
+    const remainingPlaceSlots = Math.max(0, maxResults - formattedLands.length);
+    merged = [...formattedLands, ...dedupedPlaces.slice(0, remainingPlaceSlots)];
+  }
 
   const provider = usedGoogle
     ? formattedLands.length > 0

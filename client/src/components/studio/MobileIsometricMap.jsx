@@ -3621,7 +3621,17 @@ export default function MobileIsometricMap({
       Number.isFinite(vp.swLat) &&
       Number.isFinite(vp.neLng) &&
       Number.isFinite(vp.neLat) &&
-      ['city', 'neighborhood', 'landmark'].includes(String(searchFocusLocation.category || '').toLowerCase()) &&
+      [
+        'city',
+        'town',
+        'county',
+        'state',
+        'region',
+        'country',
+        'postal',
+        'neighborhood',
+        'landmark'
+      ].includes(String(searchFocusLocation.category || '').toLowerCase()) &&
       typeof map.fitBounds === 'function'
     ) {
       map.fitBounds(
@@ -3629,12 +3639,13 @@ export default function MobileIsometricMap({
           [vp.swLng, vp.swLat],
           [vp.neLng, vp.neLat]
         ],
-        { padding: 36, maxZoom: 17.5, duration: 750 }
+        { padding: 40, maxZoom: 17.5, pitch: 52, bearing: -26, duration: 750 }
       );
     } else if (typeof map.flyTo === 'function') {
       map.flyTo({
         center: [lng, lat],
         zoom: resolveZoomForSearchCategory(searchFocusLocation.category),
+        pitch: 52,
         duration: 750
       });
     }
