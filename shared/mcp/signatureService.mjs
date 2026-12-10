@@ -37,6 +37,7 @@ import {
   applySetSculptureVisibility,
   applyUpdateParcel,
   applyUpdateSculpture,
+  findAlreadyPublishedDuplicateSculpture,
   preflightCreateSculptureOnLand,
   preflightUpdateSculpture,
   supersedePendingRequestsForDeletedSculptures,
@@ -844,7 +845,8 @@ export async function executeValidatedSignatureRow(
       payload,
       pinSculptureFn,
       mintSculptureFn,
-      proofSignature: signature
+      proofSignature: signature,
+      excludeRequestId: reqRow.id
     });
   } else if (reqRow.action === 'transfer_land_deed') {
     result = await transferLandDeed(db, {
@@ -876,9 +878,13 @@ export async function executeValidatedSignatureRow(
   );
   const compactedResultJson = JSON.stringify(compactSignatureResult(result));
   const createdSculptureId = String(result?.sculpture?.id || reqRow.sculpture_id || '').trim();
+  const resolvedParcelId = String(
+    result?.sculpture?.parcelId || result?.parcelId || reqRow.parcel_id || ''
+  ).trim();
   await db.run(
     `UPDATE land_signature_requests
      SET status = 'executed',
+         parcel_id = COALESCE(NULLIF(?, ''), parcel_id),
          sculpture_id = COALESCE(NULLIF(sculpture_id, ''), ?),
          payload_json = ?,
          payload_hash = ?,
@@ -891,6 +897,7 @@ export async function executeValidatedSignatureRow(
          updated_at = ?
      WHERE id = ? AND status = 'pending'`,
     [
+      resolvedParcelId,
       createdSculptureId,
       compactedPayloadJson,
       reqRow.payload_hash,
@@ -917,11 +924,13 @@ export async function executeValidatedSignatureRow(
     [reqRow.id]
   );
   const formattedRequest = formatSignatureRequestRow(updatedRow);
-  const executedNotification = await notifyLandApprovalExecuted(db, {
-    userSub: ownerUser?.id || reqRow.owner_sub,
-    request: formattedRequest,
-    result
-  }).catch(() => null);
+  const executedNotification = result?.alreadyPublished
+    ? null
+    : await notifyLandApprovalExecuted(db, {
+        userSub: ownerUser?.id || reqRow.owner_sub,
+        request: formattedRequest,
+        result
+      }).catch(() => null);
   if (guestProposerSub && guestProposerSub !== (ownerUser?.id || reqRow.owner_sub)) {
     await notifyLandApprovalExecuted(db, {
       userSub: guestProposerSub,
@@ -1098,6 +1107,37 @@ export async function listPendingSignaturesForUser(
   const partitionAndSupersedeOrphans = async (rows) => {
     const orphanIds = [];
     const keptRows = [];
+    const hasPendingPublish = (rows || []).some(
+      (r) =>
+        r?.status === 'pending' &&
+        r.action === 'publish_sculpture' &&
+        !(new Date(r.expires_at).getTime() < Date.now())
+    );
+    let ownerSculptureCandidates = null;
+    if (hasPendingPublish && typeof db.all === 'function') {
+      const clauses = [];
+      const params = [];
+      if (user?.id) {
+        clauses.push('creator_sub = ?');
+        params.push(user.id);
+      }
+      if (wallets.length > 0) {
+        clauses.push(`LOWER(recipient_address) IN (${wallets.map(() => '?').join(', ')})`);
+        params.push(...wallets);
+      }
+      if (clauses.length > 0) {
+        ownerSculptureCandidates = await db
+          .all(
+            `SELECT id, title, parcel_id, voxel_count, proof_hash, lat, lng, creator_sub, recipient_address
+             FROM sculptures
+             WHERE hidden = 0 AND (${clauses.join(' OR ')})
+             ORDER BY created_at DESC
+             LIMIT 40`,
+            params
+          )
+          .catch(() => []);
+      }
+    }
     for (const r of rows || []) {
       const isPendingRow = r?.status === 'pending' && !(new Date(r.expires_at).getTime() < Date.now());
       const hasJoinMeta = r && Object.prototype.hasOwnProperty.call(r, 'sculpture_hidden');
@@ -1117,7 +1157,18 @@ export async function listPendingSignaturesForUser(
           !r.live_parcel_id &&
           Number(r.hidden_parcel_sculptures || 0) > 0
       );
-      if (isOrphanDelete || isOrphanErase) {
+      const isOrphanDuplicatePublish = Boolean(
+        isPendingRow &&
+          r.action === 'publish_sculpture' &&
+          Array.isArray(ownerSculptureCandidates) &&
+          ownerSculptureCandidates.length > 0 &&
+          (await findAlreadyPublishedDuplicateSculpture(db, {
+            parcelId: r.parcel_id || '',
+            payload: r.payload_json,
+            candidateRows: ownerSculptureCandidates
+          }))
+      );
+      if (isOrphanDelete || isOrphanErase || isOrphanDuplicatePublish) {
         orphanIds.push(String(r.id));
         keptRows.push({ ...r, status: 'superseded', updated_at: nowIso });
       } else {
@@ -1365,6 +1416,7 @@ export async function signRequestByMobile(
     signature = '',
     autoFitScale = false,
     overrideScale = null,
+    targetParcelId = '',
     decryptEmbeddedPrivateKey,
     pinSculptureFn,
     mintSculptureFn,
@@ -1504,6 +1556,67 @@ export async function signRequestByMobile(
       };
       appliedAutoFitScale = nextScale;
     }
+  }
+
+  const cleanRetargetParcelId = targetParcelId ? normalizeParcelId(targetParcelId) : '';
+  if (cleanRetargetParcelId && row.action === 'publish_sculpture') {
+    if (finalSig) {
+      throw new McpServiceError(
+        'Adding to an existing land requires embedded wallet signing so the updated request can be freshly signed.',
+        400
+      );
+    }
+    const access = await resolveParcelPlacementAccess(db, {
+      parcelId: cleanRetargetParcelId,
+      user,
+      signerAddress: row.owner_address
+    });
+    if (access.mode === 'guest_requires_owner_approval') {
+      throw new McpServiceError(
+        'This land requires the owner approval before adding art to it.',
+        403,
+        { code: 'owner_approval_required' }
+      );
+    }
+    const rawParsedPayload = JSON.parse(effectiveRow.payload_json || '{}');
+    const parsedPayload = await hydrateSignaturePayload(rawParsedPayload, stagedBlobStore);
+    const prevLoc =
+      parsedPayload.locationBundle && typeof parsedPayload.locationBundle === 'object'
+        ? parsedPayload.locationBundle
+        : {};
+    const nextGeohash = access.parcelCtx?.geohash || prevLoc.geohash || '';
+    const retargetedPayload = {
+      ...parsedPayload,
+      targetParcelId: cleanRetargetParcelId,
+      preferNewLand: false,
+      locationBundle: {
+        ...prevLoc,
+        parcelId: cleanRetargetParcelId,
+        geohash: nextGeohash,
+        parcelBytes32: ethers.keccak256(ethers.toUtf8Bytes(cleanRetargetParcelId)),
+        parcelBounds: access.parcelCtx?.bounds || prevLoc.parcelBounds
+      }
+    };
+    const nextPayloadHash = hashPayloadCanonical(retargetedPayload);
+    const nextCanonicalMessage = buildPublishOnBehalfMessage({
+      requestId: row.id,
+      ownerAddress: row.owner_address,
+      parcelId: cleanRetargetParcelId,
+      title: retargetedPayload.title || 'Sculpture',
+      payloadHash: nextPayloadHash,
+      nonce: row.nonce,
+      expiresAt: row.expires_at
+    });
+    effectiveRow = {
+      ...effectiveRow,
+      parcel_id: cleanRetargetParcelId,
+      payload_json: JSON.stringify(retargetedPayload),
+      payload_hash: nextPayloadHash,
+      canonical_message: nextCanonicalMessage,
+      _cleanupStagedBlobKey: String(
+        rawParsedPayload?._stagedBlobKey || effectiveRow._cleanupStagedBlobKey || ''
+      ).trim()
+    };
   }
 
   if (finalSig) {

@@ -111,6 +111,17 @@ export default function ArTrackingSettings({
     );
   };
 
+  const handleToggleWalkWhilePainting = () => {
+    const nextVal = !settings.allowWalkWhilePainting;
+    updateSettings({ allowWalkWhilePainting: nextVal });
+    flashSaved(
+      nextVal ? 'Walk Paint ON' : 'Area Locked',
+      nextVal
+        ? 'Walk While Painting turned ON for standard (non-WebXR) AR.'
+        : 'Painting area locked in place during standard (non-WebXR) AR.'
+    );
+  };
+
   const supportLabel = webxrActive
     ? '6-DoF ARCore Active'
     : detectedSupport
@@ -124,6 +135,7 @@ export default function ArTrackingSettings({
       data-webxr-enabled={settings.useWebXr6Dof ? 'true' : 'false'}
       data-webxr-prompt={settings.autoPreCalibrationPrompt ? 'true' : 'false'}
       data-haptics-enabled={settings.hapticsEnabled ? 'true' : 'false'}
+      data-walk-paint-enabled={settings.allowWalkWhilePainting ? 'true' : 'false'}
       data-webxr-supported={detectedSupport ? 'true' : 'false'}
     >
       <div className="unit-setting-head">
@@ -222,6 +234,29 @@ export default function ArTrackingSettings({
             onClick={handleToggleHaptics}
           >
             {settings.hapticsEnabled ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <div className="ar-settings-toggle-row">
+          <div className="ar-settings-toggle-copy">
+            <strong>Walk While Painting (Standard AR)</strong>
+            <span>
+              Off by default so your painting area stays locked. Turn on to track movement with
+              camera motion when 6-DoF ARCore isn&apos;t active.
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.allowWalkWhilePainting}
+            aria-label="Toggle Walk While Painting"
+            data-testid="setting-toggle-walk-while-painting"
+            className={`btn btn-xs ar-setting-switch-btn ${
+              settings.allowWalkWhilePainting ? 'btn-primary is-on' : ''
+            }`}
+            onClick={handleToggleWalkWhilePainting}
+          >
+            {settings.allowWalkWhilePainting ? 'ON' : 'OFF'}
           </button>
         </div>
       </div>

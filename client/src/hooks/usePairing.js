@@ -653,6 +653,7 @@ export function usePairing({
       if (!reqItem?.id) return;
       const autoFitScale = Boolean(options?.autoFitScale);
       const overrideScale = options?.overrideScale ?? null;
+      const retargetParcelId = String(options?.targetParcelId || '').trim();
       setPendingSigBusyId(reqItem.id);
       setPendingSigBusyAction('approve');
       setPendingSigSlowId('');
@@ -667,6 +668,7 @@ export function usePairing({
         if (
           !autoFitScale &&
           !overrideScale &&
+          !retargetParcelId &&
           user?.walletAddress &&
           reqItem.ownerAddress &&
           user.walletAddress.toLowerCase() !== reqItem.ownerAddress.toLowerCase() &&
@@ -681,7 +683,8 @@ export function usePairing({
         const payload = {
           ...(extSig ? { signature: extSig } : {}),
           ...(autoFitScale ? { autoFitScale: true } : {}),
-          ...(overrideScale ? { overrideScale } : {})
+          ...(overrideScale ? { overrideScale } : {}),
+          ...(retargetParcelId ? { targetParcelId: retargetParcelId } : {})
         };
         const res = await api.mobileSignRequest(reqItem.id, payload);
         if (res?.notification?.id && typeof api.markNotificationsRead === 'function') {
@@ -732,10 +735,13 @@ export function usePairing({
         const alreadyRemoved = Boolean(
           res?.result?.alreadyDeleted || res?.result?.alreadyErased
         );
+        const alreadyPublished = Boolean(res?.result?.alreadyPublished);
         const msg = isDeleteOrErase
           ? alreadyRemoved
             ? `Already removed — cleared ${label} on ${landLabel}.`
             : `Approved ${label} on ${landLabel}!`
+          : alreadyPublished
+          ? `Already published — cleared duplicate alert for ${label} on ${landLabel}.`
           : isMintAction
           ? `Approved & minted ${label}${fitSuffix} on ${landLabel}!`
           : `Approved ${label}${fitSuffix} on ${landLabel}!`;
@@ -743,6 +749,8 @@ export function usePairing({
           ? resolvedAction === 'erase_land'
             ? 'Land Erased'
             : 'Artwork Removed'
+          : alreadyPublished
+          ? 'Duplicate Alert Cleared'
           : isMintAction
           ? 'Model Approved & Live'
           : 'Request Approved';
@@ -814,7 +822,9 @@ export function usePairing({
           [reqItem.id]: {
             message: errMsg,
             code: String(err?.data?.code || ''),
-            maxSafeScale: Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null
+            maxSafeScale: Number.isFinite(maxSafe) && maxSafe > 0 ? maxSafe : null,
+            conflictingParcelId: String(err?.data?.conflictingParcelId || '').trim() || null,
+            conflictingLandName: String(err?.data?.conflictingLandName || '').trim() || null
           }
         }));
         notifySettingsSaved(`⚠️ ${errMsg}`, { tone: 'error', durationMs: 6500 });

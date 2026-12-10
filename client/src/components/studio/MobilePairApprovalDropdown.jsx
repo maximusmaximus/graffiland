@@ -785,6 +785,27 @@ export default function MobilePairApprovalDropdown({
                               `📐 Auto-Fit (${itemError.maxSafeScale}×) & Approve`
                             )}
                           </button>
+                        ) : (itemError.code === 'new_land_overlaps_existing' ||
+                            itemError.code === 'footprint_overlap') &&
+                          itemError.conflictingParcelId &&
+                          String(item?.action || '').trim().toLowerCase() === 'publish_sculpture' ? (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary"
+                            data-testid="mobile-retarget-approve-btn"
+                            disabled={busy}
+                            onClick={() =>
+                              handleApproveAndTrack(item, {
+                                targetParcelId: itemError.conflictingParcelId
+                              })
+                            }
+                          >
+                            {busy ? (
+                              <SprayCanPendingLoader size={14} label="Adding to land…" testId="mobile-retarget-spray-loader" />
+                            ) : (
+                              `📍 Add to "${itemError.conflictingLandName || itemError.conflictingParcelId}"`
+                            )}
+                          </button>
                         ) : null}
                       </div>
                       );

@@ -84,7 +84,11 @@ import {
   useArSettings
 } from '../utils/arSettings.js';
 import { resolveNightViewCalibrationAction } from '../utils/arCalibrationManager.js';
-import { captureInitialArtPose, resolveInitialPublishPose } from '../utils/arPaintAnchorLock.js';
+import {
+  buildPlinthSurfaceAnchor,
+  captureInitialArtPose,
+  resolveInitialPublishPose
+} from '../utils/arPaintAnchorLock.js';
 import { captureIsolatedDraftSnapshot } from '../utils/publishArtPreview.js';
 import { resolvePublishEdgeLandState } from '../utils/publishFitFormatting.js';
 import { useARPreview } from '../hooks/useARPreview.js';
@@ -1454,14 +1458,11 @@ export default function MobileStudio({
         offsetZ: Number(slot.dz || 0),
         rotYDeg: Math.round(((Number(slot.yaw || 0) * 180) / Math.PI) * 10) / 10
       }));
-      brush.setSurfaceAnchor({
-        label: slot.label || 'AI Plinth',
-        depthM: 1.5,
-        point: new THREE.Vector3(Number(slot.dx || 0), Number(slot.dy || 0), Number(slot.dz || 0)),
-        normal: new THREE.Vector3(0, 1, 0),
-        locked: true,
-        autoDetected: false
-      });
+      const nextPlinthAnchor = buildPlinthSurfaceAnchor(slot);
+      if (brush.surfaceAnchorRef) {
+        brush.surfaceAnchorRef.current = nextPlinthAnchor;
+      }
+      brush.setSurfaceAnchor(nextPlinthAnchor);
       showTemporaryHint(`Snapped canvas onto plinth "${slot.label}"! Draw & publish 3+ voxels.`);
     },
     [brush, showTemporaryHint]
@@ -4906,6 +4907,7 @@ export default function MobileStudio({
         reachMeters={brush.reachMeters}
         surfaceAnchor={brush.surfaceAnchor}
         painting={brush.painting}
+        allowWalkWhilePainting={Boolean(arSettings.allowWalkWhilePainting)}
         voxelsRef={brush.voxelsRef}
         paintingRef={brush.paintingRef}
         sidePeekRef={brush.sidePeekRef}

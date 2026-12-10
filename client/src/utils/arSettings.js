@@ -9,7 +9,9 @@ export const DEFAULT_AR_SETTINGS = Object.freeze({
   /** Show the Fullscreen Enhanced AR (6-DoF) prompt right after standard calibration completes. */
   autoPreCalibrationPrompt: true,
   /** Play subtle tactile vibration on undo, redo, brush start, and confirmation actions. */
-  hapticsEnabled: true
+  hapticsEnabled: true,
+  /** Opt-in monocular optical-flow walking translation during non-WebXR AR painting (off locks the canvas in place). */
+  allowWalkWhilePainting: false
 });
 
 function normalizeArSettings(raw) {
@@ -24,7 +26,11 @@ function normalizeArSettings(raw) {
     hapticsEnabled:
       typeof src.hapticsEnabled === 'boolean'
         ? src.hapticsEnabled
-        : DEFAULT_AR_SETTINGS.hapticsEnabled
+        : DEFAULT_AR_SETTINGS.hapticsEnabled,
+    allowWalkWhilePainting:
+      typeof src.allowWalkWhilePainting === 'boolean'
+        ? src.allowWalkWhilePainting
+        : DEFAULT_AR_SETTINGS.allowWalkWhilePainting
   };
 }
 
