@@ -590,4 +590,120 @@ describe('Center Tool & Block-Diameter Reticle Circle (Brush & Pencil)', () => {
       cleanup();
     }
   });
+
+  test('6. Brush/non-pencil reticle matches XL (2x) palette badge cap, lock dot defaults clear of right rail, and caption names the active tool', async () => {
+    const { normalizeBlockScaleForTool } = await import('../shared/voxelStroke.mjs');
+    const { computeCenterToolReticleMetrics, computeReticleBadgeCorner } = await import(
+      '../client/src/utils/toolReticleSizing.js'
+    );
+    const { default: ToolCenterReticle } = await loadJsxModule(
+      'client/src/components/studio/ToolCenterReticle.jsx'
+    );
+    const { default: StudioDockDrawer } = await loadJsxModule(
+      'client/src/components/studio/StudioDockDrawer.jsx'
+    );
+
+    assert.equal(normalizeBlockScaleForTool(10, 'brush'), 2);
+    assert.equal(normalizeBlockScaleForTool(10, 'stack'), 2);
+    assert.equal(normalizeBlockScaleForTool(10, 'pencil'), 10);
+    assert.equal(normalizeBlockScaleForTool(10, 'pen'), 10);
+
+    const brush10 = computeCenterToolReticleMetrics({ tool: 'brush', blockSize: 10 });
+    const brush2 = computeCenterToolReticleMetrics({ tool: 'brush', blockSize: 2 });
+    assert.equal(brush10.blockScale, 2);
+    assert.equal(brush10.sizePresetLabel, 'XL');
+    assert.equal(brush10.diameterPx, brush2.diameterPx);
+    assert.equal(brush10.blockDiameterPx, brush2.blockDiameterPx);
+
+    const pencil10 = computeCenterToolReticleMetrics({ tool: 'pencil', blockSize: 10 });
+    assert.equal(pencil10.blockScale, 10);
+    assert.equal(pencil10.sizePresetLabel, '10×');
+
+    // Brush with stored blockSize=10 shows XL on BOTH reticle and palette FAB
+    const brushView = RTL.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(ToolCenterReticle, { tool: 'brush', blockSize: 10 }),
+        React.createElement(StudioDockDrawer, {
+          dockOpen: false,
+          onToggleDock: () => {},
+          tool: 'brush',
+          blockSize: 10,
+          color: '#00f5d4',
+          material: 'matte',
+          reachMeters: 1.8
+        })
+      )
+    );
+    assert.equal(brushView.getByTestId('tool-center-reticle').getAttribute('data-size-label'), 'XL');
+    assert.equal(brushView.container.querySelector('.palette-fab-size-tag')?.textContent, 'XL');
+    assert.match(brushView.getByTestId('tool-reticle-caption').textContent, /^Brush · XL · Hold to lock & draw$/);
+    cleanup();
+
+    // Switching back to Pencil preserves 10x across BOTH reticle and palette FAB
+    const pencilView = RTL.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(ToolCenterReticle, {
+          tool: 'pencil',
+          blockSize: 10,
+          surfaceAnchor: { locked: true, label: 'Wall', depthM: 1.8 }
+        }),
+        React.createElement(StudioDockDrawer, {
+          dockOpen: false,
+          onToggleDock: () => {},
+          tool: 'pencil',
+          blockSize: 10,
+          color: '#00f5d4',
+          material: 'matte',
+          reachMeters: 1.8
+        })
+      )
+    );
+    assert.equal(pencilView.getByTestId('tool-center-reticle').getAttribute('data-size-label'), '10×');
+    assert.equal(pencilView.container.querySelector('.palette-fab-size-tag')?.textContent, '10×');
+    assert.match(pencilView.getByTestId('tool-reticle-caption').textContent, /^Pencil · 10× · Wall · /);
+    assert.equal(pencilView.getByTestId('tool-reticle-lock-dot').getAttribute('data-corner'), 'top-left');
+    cleanup();
+
+    // Tool display prefixes for pen, spraycan, erase, and stack
+    const toolExpectations = [
+      { props: { tool: 'pen', blockSize: 10 }, pattern: /^Pen · 10× · / },
+      { props: { tool: 'spraycan', spraycanStartPx: 2, spraycanEndPx: 8 }, pattern: /^Spraycan · EXP · 2→8px · / },
+      { props: { tool: 'erase', blockSize: 10 }, pattern: /^Eraser · / },
+      { props: { tool: 'stack', blockSize: 10 }, pattern: /^Stack · XL · / }
+    ];
+    for (const { props, pattern } of toolExpectations) {
+      const v = RTL.render(React.createElement(ToolCenterReticle, props));
+      assert.match(v.getByTestId('tool-reticle-caption').textContent, pattern);
+      cleanup();
+    }
+
+    // Lock badge picks top-left on 360px phone (clear of right mode rail), and flips when top-left is blocked
+    const ring360 = { left: 76, top: 217, right: 283, bottom: 424 };
+    const vp360 = { left: 0, top: 0, right: 360, bottom: 640 };
+    const rightRail = { left: 278, top: 150, right: 350, bottom: 356 };
+    assert.equal(
+      computeReticleBadgeCorner({ ringRect: ring360, viewportRect: vp360, obstacles: [rightRail] }),
+      'top-left'
+    );
+    const topLeftBlocker = { left: 86, top: 228, right: 132, bottom: 268 };
+    const flipped = computeReticleBadgeCorner({
+      ringRect: ring360,
+      viewportRect: vp360,
+      obstacles: [topLeftBlocker]
+    });
+    assert.equal(flipped, 'top-right');
+    const topRightBlocker = { left: 232, top: 228, right: 278, bottom: 268 };
+    assert.equal(
+      computeReticleBadgeCorner({
+        ringRect: ring360,
+        viewportRect: vp360,
+        obstacles: [topLeftBlocker, topRightBlocker]
+      }),
+      'bottom-left'
+    );
+  });
 });

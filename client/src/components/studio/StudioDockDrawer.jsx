@@ -4,7 +4,7 @@ import {
   getBlockSizePresetsForTool,
   MAX_SPRAYCAN_PX,
   MIN_SPRAYCAN_PX,
-  normalizeBlockScale,
+  normalizeBlockScaleForTool,
   normalizeSpraycanSizes,
   SPRAYCAN_PIXEL_PRESETS,
   STANDARD_COLOR_PRESETS
@@ -89,8 +89,7 @@ export default function StudioDockDrawer({
   const isPencilLike = tool === 'pencil' || tool === 'pen';
   const isSpraycan = tool === 'spraycan';
   const sizePresets = getBlockSizePresetsForTool(tool);
-  const rawScale = normalizeBlockScale(blockSize);
-  const activeScale = isPencilLike ? rawScale : Math.min(2, rawScale);
+  const activeScale = normalizeBlockScaleForTool(blockSize, tool);
   const activeSizePreset = sizePresets.find((p) => Math.abs(p.scale - activeScale) < 0.05) || {
     id: 'custom',
     label: formatBlockSizeLabel(activeScale),

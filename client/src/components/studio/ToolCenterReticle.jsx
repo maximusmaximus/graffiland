@@ -3,6 +3,7 @@ import { triggerHaptic } from '../../utils/haptics.js';
 import {
   collectReticleCaptionObstacles,
   computeCenterToolReticleMetrics,
+  computeReticleBadgeCorner,
   computeReticleCaptionPlacement,
   DRAW_TOOL_TARGET_VIEWPORT_WIDTH_VW,
   isInteractiveDrawTool
@@ -48,6 +49,7 @@ export default function ToolCenterReticle({
   );
 
   const [captionPlacement, setCaptionPlacement] = useState(null);
+  const [badgeCorner, setBadgeCorner] = useState('top-left');
 
   const reticleRef = useRef(null);
   const ringRef = useRef(null);
@@ -132,6 +134,7 @@ export default function ToolCenterReticle({
       })
     : null;
 
+  const innerRingDiameterPx = metrics ? metrics.diameterPx : 0;
   const visualRingDiameterPx = metrics
     ? Math.max(metrics.diameterPx, isSpraycan ? metrics.endDiameterPx || 0 : 0)
     : 0;
@@ -141,23 +144,36 @@ export default function ToolCenterReticle({
     .replace(/\s*\/\s*Surface$/i, '')
     .trim();
 
+  const toolDisplayName =
+    normalizedTool === 'pen'
+      ? 'Pen'
+      : isPencil
+        ? 'Pencil'
+        : isSpraycan
+          ? 'Spraycan'
+          : normalizedTool === 'erase'
+            ? 'Eraser'
+            : normalizedTool === 'stack'
+              ? 'Stack'
+              : 'Brush';
+
   const captionText = !metrics
     ? ''
     : isSpraycan
       ? isSurfaceLocked
-        ? `EXP · ${metrics.sizePresetLabel} · Hold spray · Tap 🔒`
-        : `EXP · ${metrics.sizePresetLabel} · Hold to spray`
+        ? `${toolDisplayName} · EXP · ${metrics.sizePresetLabel} · Hold spray · Tap 🔒`
+        : `${toolDisplayName} · EXP · ${metrics.sizePresetLabel} · Hold to spray`
       : normalizedTool === 'erase'
-        ? 'Erase · Tap or hold block'
+        ? `${toolDisplayName} · Tap or hold block`
         : normalizedTool === 'stack'
-          ? `${metrics.sizePresetLabel} · Tap or hold to stack`
+          ? `${toolDisplayName} · ${metrics.sizePresetLabel} · Tap or hold`
           : isSurfaceLocked
             ? isPencil
-              ? `${metrics.sizePresetLabel} · ${planeShortLabel} · Hold draw · Tap 🔒`
-              : `${metrics.sizePresetLabel} · Hold draw · Tap to move`
+              ? `${toolDisplayName} · ${metrics.sizePresetLabel} · ${planeShortLabel} · Hold draw · Tap 🔒`
+              : `${toolDisplayName} · ${metrics.sizePresetLabel} · Hold draw · Tap to move`
             : isPencil
-              ? `${metrics.sizePresetLabel} · Tap face/surface to lock plane`
-              : `${metrics.sizePresetLabel} · Hold to lock & draw`;
+              ? `${toolDisplayName} · ${metrics.sizePresetLabel} · Tap face/surface to lock`
+              : `${toolDisplayName} · ${metrics.sizePresetLabel} · Hold to lock & draw`;
 
   const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -272,15 +288,18 @@ export default function ToolCenterReticle({
         excludeEls: [rEl, cEl]
       });
 
+      const relRingRect = {
+        left: aLeft - hostRect.left,
+        top: aTop - hostRect.top,
+        right: aRight - hostRect.left,
+        bottom: aBottom - hostRect.top
+      };
+      const relViewportRect = { left: vpLeft, top: vpTop, right: vpRight, bottom: vpBottom };
+
       const next = computeReticleCaptionPlacement({
-        anchorRect: {
-          left: aLeft - hostRect.left,
-          top: aTop - hostRect.top,
-          right: aRight - hostRect.left,
-          bottom: aBottom - hostRect.top
-        },
+        anchorRect: relRingRect,
         captionSize,
-        viewportRect: { left: vpLeft, top: vpTop, right: vpRight, bottom: vpBottom },
+        viewportRect: relViewportRect,
         obstacles,
         coreHeightPx: blockCoreDiameterPx,
         gap: 8,
@@ -288,6 +307,31 @@ export default function ToolCenterReticle({
         edgePad: 10
       });
 
+      const innerRingHalf = Math.max(innerRingDiameterPx * 0.5, (rawRing.right - rawRing.left) * 0.5);
+      const innerRingRect = {
+        left: cx - innerRingHalf - hostRect.left,
+        top: cy - innerRingHalf - hostRect.top,
+        right: cx + innerRingHalf - hostRect.left,
+        bottom: cy + innerRingHalf - hostRect.top
+      };
+      const captionEstW = next.compact ? next.maxWidth : Math.min(captionSize.width, next.maxWidth);
+      const captionEstH = next.compact ? Math.ceil(captionSize.height * 1.92) : captionSize.height;
+      const captionBox = {
+        left: next.left,
+        top: next.top,
+        right: next.left + captionEstW,
+        bottom: next.top + captionEstH
+      };
+      const nextCorner = computeReticleBadgeCorner({
+        ringRect: innerRingRect,
+        viewportRect: relViewportRect,
+        obstacles: [...obstacles, captionBox],
+        badgeSizePx: 20,
+        pad: 4,
+        edgePad: 6
+      });
+
+      setBadgeCorner((prev) => (prev === nextCorner ? prev : nextCorner));
       setCaptionPlacement((prev) => {
         if (
           prev &&
@@ -381,6 +425,7 @@ export default function ToolCenterReticle({
     isDrawTool,
     painting,
     captionText,
+    innerRingDiameterPx,
     visualRingDiameterPx,
     blockCoreDiameterPx,
     viewportSize.w,
@@ -626,8 +671,9 @@ export default function ToolCenterReticle({
           )}
           {!isDirectActionTool && isSurfaceLocked && (
             <span
-              className="tool-reticle-lock-dot"
+              className={`tool-reticle-lock-dot is-corner-${badgeCorner}`}
               data-testid="tool-reticle-lock-dot"
+              data-corner={badgeCorner}
               aria-hidden="true"
             >
               🔒
@@ -635,8 +681,9 @@ export default function ToolCenterReticle({
           )}
           {isPencil && !isSurfaceLocked && (
             <span
-              className="tool-reticle-unlock-dot"
+              className={`tool-reticle-unlock-dot is-corner-${badgeCorner}`}
               data-testid="tool-reticle-unlock-dot"
+              data-corner={badgeCorner}
               aria-hidden="true"
             >
               🔓

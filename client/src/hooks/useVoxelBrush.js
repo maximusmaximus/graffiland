@@ -33,6 +33,7 @@ import {
   getVoxelCellStep,
   measureVoxelHorizontalFootprint,
   normalizeBlockScale,
+  normalizeBlockScaleForTool,
   normalizeSpraycanSizes,
   roundCoord3,
   snapToVoxelLattice,
@@ -757,9 +758,7 @@ export function useVoxelBrush({
       const isSpraycan = toolRef.current === 'spraycan';
       const activeScale = isSpraycan
         ? SPRAYCAN_VOXEL_SCALE
-        : isPencilLike
-        ? normalizeBlockScale(blockSizeRef.current)
-        : normalizeBlockScale(blockSizeRef.current, { maxScale: 2 });
+        : normalizeBlockScaleForTool(blockSizeRef.current, toolRef.current);
       const cellStep = getVoxelCellStep(VOXEL_STEP, activeScale);
 
       let origin = cam.position.clone();

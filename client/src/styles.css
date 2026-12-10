@@ -937,8 +937,11 @@ body.webxr-ar-active::backdrop,
 
 .tool-reticle-lock-dot {
   position: absolute;
-  top: -7px;
-  right: -7px;
+  top: 14.64%;
+  left: 14.64%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -951,6 +954,24 @@ body.webxr-ar-active::backdrop,
   border: 1.5px solid var(--reticle-color, #00f5d4);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
   pointer-events: none;
+}
+
+.tool-reticle-lock-dot.is-corner-top-right,
+.tool-reticle-unlock-dot.is-corner-top-right {
+  top: 14.64%;
+  left: 85.36%;
+}
+
+.tool-reticle-lock-dot.is-corner-bottom-left,
+.tool-reticle-unlock-dot.is-corner-bottom-left {
+  top: 85.36%;
+  left: 14.64%;
+}
+
+.tool-reticle-lock-dot.is-corner-bottom-right,
+.tool-reticle-unlock-dot.is-corner-bottom-right {
+  top: 85.36%;
+  left: 85.36%;
 }
 
 .tool-reticle-caption {
@@ -38846,8 +38867,11 @@ body.is-whats-new-page {
 
 .tool-reticle-unlock-dot {
   position: absolute;
-  top: -7px;
-  right: -7px;
+  top: 14.64%;
+  left: 14.64%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
   width: 20px;
   height: 20px;
   border-radius: 50%;

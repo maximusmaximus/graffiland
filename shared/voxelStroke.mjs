@@ -5,7 +5,20 @@ import {
 } from './constants.mjs';
 
 export const MIN_BLOCK_SCALE = 0.25;
+export const DEFAULT_TOOL_MAX_BLOCK_SCALE = 2;
 export const MAX_BLOCK_SCALE = 10;
+
+export function getMaxBlockScaleForTool(tool = 'brush') {
+  const clean = String(tool || '').trim().toLowerCase();
+  if (clean === 'pencil' || clean === 'pen') {
+    return MAX_BLOCK_SCALE;
+  }
+  return DEFAULT_TOOL_MAX_BLOCK_SCALE;
+}
+
+export function normalizeBlockScaleForTool(rawScale = 1, tool = 'brush') {
+  return normalizeBlockScale(rawScale, { maxScale: getMaxBlockScaleForTool(tool) });
+}
 
 export const BLOCK_SIZE_PRESETS = Object.freeze([
   { id: 's', label: 'S', scale: 0.5, hint: 'Fine · 0.5×' },
