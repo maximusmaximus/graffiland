@@ -1791,7 +1791,7 @@ export default function PlotVisitView({
           w: Math.round(halfPad * 2),
           h: pillHeight,
           fromX: Math.round(clampedX),
-          fromY: Math.round(placeBelow ? labelY : labelY + pillHeight),
+          fromY: Math.round(placeBelow ? labelY + 2 : labelY + pillHeight - 2),
           toX: Math.round(topCenterX),
           toY: Math.round(placeBelow ? bottomCenterY : topCenterY),
           placement: placeBelow ? 'south' : 'north',

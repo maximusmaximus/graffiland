@@ -279,5 +279,17 @@ describe('Unified Share Hub, Land Label Layout, Combined 2D/3D Land View & Share
     assert.ok(css.includes('.map3d-land-label-share-btn'));
     assert.ok(css.includes('.share-hub-backdrop'));
     assert.ok(css.includes('.share-hub-history'));
+
+    // Regression guard: wrapping .plot-iso-land-label-pill in .map3d-land-label-pill-anchor
+    // must keep the pill in-flow (position: relative), otherwise the anchor collapses to 0x0,
+    // hides the land label pill, and leaves the corner (+) badge floating above a broken stem.
+    const basePillBlock = css.match(/^\.plot-iso-land-label-pill\s*\{[^}]+\}/m);
+    assert.ok(basePillBlock, 'Expected base .plot-iso-land-label-pill CSS rule');
+    assert.match(basePillBlock[0], /position:\s*relative\s*;/);
+    assert.doesNotMatch(basePillBlock[0], /position:\s*absolute\s*;/);
+    assert.match(
+      css,
+      /\.map3d-land-label-pill-anchor\s*>\s*\.plot-iso-land-label-pill\s*\{[^}]*position:\s*relative\s*;[^}]*max-width:\s*100%\s*;/
+    );
   });
 });

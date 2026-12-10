@@ -9967,7 +9967,9 @@ html.publish-modal-open .webgl-overlay {
   gap: 6px;
 }
 
-.plot-iso-land-label-stack > .plot-iso-land-label-pill {
+.plot-iso-land-label-stack > .plot-iso-land-label-pill,
+.plot-iso-land-label-stack > .map3d-land-label-pill-anchor,
+.map3d-land-label-pill-anchor > .plot-iso-land-label-pill {
   position: relative;
   max-width: 100%;
 }
@@ -10181,7 +10183,7 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .plot-iso-land-label-pill {
-  position: absolute;
+  position: relative;
   pointer-events: auto;
   display: inline-flex;
   align-items: stretch;
@@ -36481,6 +36483,7 @@ body.is-whats-new-page {
   position: relative;
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   pointer-events: none;
 }
 
