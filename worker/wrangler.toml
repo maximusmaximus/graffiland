@@ -74,3 +74,16 @@ new_sqlite_classes = ["PairCoordinator"]
 
 [triggers]
 crons = ["*/30 * * * *"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.25

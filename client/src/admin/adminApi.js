@@ -350,5 +350,61 @@ export const adminApi = {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  },
+  previewInboxUxPromotion: (messageId) =>
+    adminFetch(`/api/admin/v2/inbox/messages/${encodeURIComponent(messageId)}/promote-ux-cluster`),
+  promoteInboxToUxCluster: (messageId, payload) =>
+    adminFetch(`/api/admin/v2/inbox/messages/${encodeURIComponent(messageId)}/promote-ux-cluster`, {
+      method: 'POST',
+      body: payload
+    }),
+  listUxAgents: ({ q = '', status = 'all', role = 'all', env = 'all' } = {}) => {
+    const p = new URLSearchParams();
+    if (q) p.set('q', q);
+    if (status && status !== 'all') p.set('status', status);
+    if (role && role !== 'all') p.set('role', role);
+    if (env && env !== 'all') p.set('env', env);
+    return adminFetch(`/api/admin/v2/ux-agents?${p.toString()}`);
+  },
+  exportUxAgentsCsv: () =>
+    adminDownloadCsv('/api/admin/v2/ux-agents?format=csv', `sprayland-ux-agents-${Date.now()}.csv`),
+  getUxAgentDetail: (agentId) => adminFetch(`/api/admin/v2/ux-agents/${encodeURIComponent(agentId)}`),
+  registerUxAgent: (payload) => adminFetch('/api/admin/v2/ux-agents', { method: 'POST', body: payload }),
+  updateUxAgentGrant: (agentId, payload) =>
+    adminFetch(`/api/admin/v2/ux-agents/${encodeURIComponent(agentId)}/grant`, { method: 'PATCH', body: payload }),
+  setUxAgentStatus: (agentId, payload) =>
+    adminFetch(`/api/admin/v2/ux-agents/${encodeURIComponent(agentId)}/status`, { method: 'POST', body: payload }),
+  transferUxAgentOwner: (agentId, ownerUserId) =>
+    adminFetch(`/api/admin/v2/ux-agents/${encodeURIComponent(agentId)}/owner`, {
+      method: 'POST',
+      body: { ownerUserId }
+    }),
+  addUxAgentCredential: (agentId, payload) =>
+    adminFetch(`/api/admin/v2/ux-agents/${encodeURIComponent(agentId)}/credentials`, { method: 'POST', body: payload }),
+  revokeUxAgentCredential: (agentId, credId, reason = '') =>
+    adminFetch(
+      `/api/admin/v2/ux-agents/${encodeURIComponent(agentId)}/credentials/${encodeURIComponent(credId)}?reason=${encodeURIComponent(reason)}`,
+      { method: 'DELETE' }
+    ),
+  terminateUxAgentSession: (agentId, sessionId) =>
+    adminFetch(
+      `/api/admin/v2/ux-agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE' }
+    ),
+  getUxAgentReviews: () => adminFetch('/api/admin/v2/ux-agents/reviews'),
+  listUxAgentRequests: (status = 'pending') =>
+    adminFetch(`/api/admin/v2/ux-agents/requests?status=${encodeURIComponent(status)}`),
+  reviewUxAgentRequest: (requestId, payload) =>
+    adminFetch(`/api/admin/v2/ux-agents/requests/${encodeURIComponent(requestId)}/review`, {
+      method: 'POST',
+      body: payload
+    }),
+  listUxFeedbackClusters: ({ kind = 'all', status = 'open' } = {}) =>
+    adminFetch(`/api/admin/v2/ux-agents/clusters?kind=${encodeURIComponent(kind)}&status=${encodeURIComponent(status)}`),
+  syncUxGitHubIssues: () => adminFetch('/api/admin/v2/ux-agents/clusters/sync-github', { method: 'POST' }),
+  updateUxAgentGuardrails: (payload) =>
+    adminFetch('/api/admin/v2/ux-agents/guardrails', { method: 'PATCH', body: payload }),
+  setGlobalUxAgentPause: (paused, reason = '') =>
+    adminFetch('/api/admin/v2/ux-agents/global-pause', { method: 'POST', body: { paused, reason } }),
+  testUxAgentPath: (payload) => adminFetch('/api/admin/v2/ux-agents/test-path', { method: 'POST', body: payload })
 };

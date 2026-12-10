@@ -65,6 +65,8 @@ export default function AdminEmailInboxTab({
   const [composeSubject, setComposeSubject] = useState('');
   const [composeBody, setComposeBody] = useState('');
   const [sendingCompose, setSendingCompose] = useState(false);
+  const [promoteDraft, setPromoteDraft] = useState(null);
+  const [promotingBusy, setPromotingBusy] = useState(false);
   const pollInFlightRef = useRef(false);
   const selectedThreadIdRef = useRef('');
   const selectedLatestMsgIdRef = useRef('');
@@ -624,6 +626,37 @@ export default function AdminEmailInboxTab({
                         </div>
                         <div className="adm-mail-msg-right">
                           <span className="adm-mail-time mono">{fmtTime(m.createdAt)}</span>
+                          {canSend && m.direction === 'inbound' && (
+                            <button
+                              type="button"
+                              className="adm-btn sm"
+                              disabled={promotingBusy}
+                              onClick={async () => {
+                                setPromotingBusy(true);
+                                try {
+                                  const prev = await adminApi.previewInboxUxPromotion(m.id);
+                                  setPromoteDraft({
+                                    messageId: m.id,
+                                    opaqueRef: prev.opaqueRef,
+                                    title: prev.titleRedacted,
+                                    summary: prev.summaryRedacted,
+                                    kind: prev.suggestedKind,
+                                    severity: prev.suggestedSeverity,
+                                    routes: '',
+                                    mergeClusterId: '',
+                                    injectionFlagDetected: prev.injectionFlagDetected,
+                                    matchedSignals: prev.matchedSignals || []
+                                  });
+                                } catch (err) {
+                                  flash?.(err?.message || 'Could not build redacted UX preview.', 'err');
+                                } finally {
+                                  setPromotingBusy(false);
+                                }
+                              }}
+                            >
+                              Promote to UX Cluster
+                            </button>
+                          )}
                           {m.hasHtml && (
                             <button
                               type="button"
@@ -646,6 +679,110 @@ export default function AdminEmailInboxTab({
                         />
                       ) : (
                         <pre className="adm-mail-body">{m.bodyText || m.snippet || '(empty body)'}</pre>
+                      )}
+
+                      {promoteDraft && promoteDraft.messageId === m.id && (
+                        <form
+                          className="adm-card"
+                          style={{ marginTop: 10, borderColor: 'var(--border-strong)', display: 'grid', gap: 8 }}
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            setPromotingBusy(true);
+                            try {
+                              const out = await adminApi.promoteInboxToUxCluster(promoteDraft.messageId, {
+                                title: promoteDraft.title,
+                                summary: promoteDraft.summary,
+                                kind: promoteDraft.kind,
+                                severity: promoteDraft.severity,
+                                routes: promoteDraft.routes
+                                  .split(',')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean),
+                                mergeClusterId: promoteDraft.mergeClusterId.trim()
+                              });
+                              flash?.(
+                                out.merged
+                                  ? `Merged redacted email summary into cluster ${out.clusterId}.`
+                                  : `Promoted redacted summary as ${out.clusterId} (sender PII stripped).`,
+                                'ok'
+                              );
+                              setPromoteDraft(null);
+                            } catch (err) {
+                              flash?.(err?.message || 'Promotion failed.', 'err');
+                            } finally {
+                              setPromotingBusy(false);
+                            }
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 12 }}>
+                              Promote Redacted Summary → UX Feedback Cluster (<span className="mono">{promoteDraft.opaqueRef}</span>)
+                            </strong>
+                            <button type="button" className="adm-btn sm" onClick={() => setPromoteDraft(null)}>
+                              Cancel
+                            </button>
+                          </div>
+                          {promoteDraft.injectionFlagDetected && (
+                            <div className="adm-pill gold" style={{ fontSize: 11 }}>
+                              Warning: possible prompt-injection patterns detected ({promoteDraft.matchedSignals.join(', ')}) — tagged untrusted.
+                            </div>
+                          )}
+                          <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                            Sender name, email address, wallet strings, links, GPS coordinates, and headers are stripped automatically. Verify no personal info remains before saving.
+                          </div>
+                          <input
+                            className="adm-input"
+                            required
+                            value={promoteDraft.title}
+                            onChange={(e) => setPromoteDraft((d) => ({ ...d, title: e.target.value }))}
+                            placeholder="Redacted issue/feature title"
+                          />
+                          <textarea
+                            className="adm-input"
+                            rows={3}
+                            required
+                            value={promoteDraft.summary}
+                            onChange={(e) => setPromoteDraft((d) => ({ ...d, summary: e.target.value }))}
+                            placeholder="Redacted symptom or feature desire"
+                          />
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 6 }}>
+                            <select
+                              className="adm-input"
+                              value={promoteDraft.kind}
+                              onChange={(e) => setPromoteDraft((d) => ({ ...d, kind: e.target.value }))}
+                            >
+                              <option value="bug">bug</option>
+                              <option value="feature_request">feature_request</option>
+                            </select>
+                            <select
+                              className="adm-input"
+                              value={promoteDraft.severity}
+                              onChange={(e) => setPromoteDraft((d) => ({ ...d, severity: e.target.value }))}
+                            >
+                              <option value="blocker">blocker</option>
+                              <option value="major">major</option>
+                              <option value="minor">minor</option>
+                              <option value="enhancement">enhancement</option>
+                            </select>
+                            <input
+                              className="adm-input mono"
+                              value={promoteDraft.routes}
+                              onChange={(e) => setPromoteDraft((d) => ({ ...d, routes: e.target.value }))}
+                              placeholder="tags: ar, mobile"
+                            />
+                            <input
+                              className="adm-input mono"
+                              value={promoteDraft.mergeClusterId}
+                              onChange={(e) => setPromoteDraft((d) => ({ ...d, mergeClusterId: e.target.value }))}
+                              placeholder="merge into clst_… (opt)"
+                            />
+                          </div>
+                          <div>
+                            <button type="submit" className="adm-btn sm primary" disabled={promotingBusy}>
+                              {promotingBusy ? 'Saving…' : 'Save Redacted Cluster'}
+                            </button>
+                          </div>
+                        </form>
                       )}
 
                       {Array.isArray(m.attachments) && m.attachments.length > 0 && (

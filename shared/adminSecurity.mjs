@@ -48,6 +48,8 @@ export const ADMIN_ROLE_DEFINITIONS = Object.freeze({
       'admin:queue:rescue',
       'admin:media:offload',
       'admin:agents:read',
+      'admin:ux_agents:read',
+      'admin:ux_agents:kill_switch',
       'admin:actions:read',
       'admin:schema:read',
       'admin:audit:read',
@@ -81,6 +83,7 @@ export const ADMIN_ROLE_DEFINITIONS = Object.freeze({
       'admin:lands:write',
       'admin:moderate',
       'admin:agents:read',
+      'admin:ux_agents:read',
       'admin:actions:read',
       'admin:audit:read'
     ])
@@ -96,6 +99,7 @@ export const ADMIN_ROLE_DEFINITIONS = Object.freeze({
       'admin:users:read_redacted',
       'admin:lands:read',
       'admin:agents:read',
+      'admin:ux_agents:read',
       'admin:actions:read',
       'admin:schema:read',
       'admin:ops_mcp:read'
@@ -162,7 +166,8 @@ const FORBIDDEN_COL_SUBSTRINGS = [
   'client_secret',
   'oauth_token',
   'refresh_token',
-  'token_hash'
+  'token_hash',
+  'secret_hash'
 ];
 
 /**

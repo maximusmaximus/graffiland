@@ -7,6 +7,7 @@ import {
   setAdminSessionToken
 } from './adminApi.js';
 import AdminEmailInboxTab from './AdminEmailInboxTab.jsx';
+import AdminUxAgentsTab from './AdminUxAgentsTab.jsx';
 
 const NAV_ITEMS = [
   { id: 'overview', icon: '⚡', label: 'Overview & Pulse' },
@@ -79,6 +80,7 @@ export default function AdminPortalApp() {
   const [abuseReport, setAbuseReport] = useState(null);
   const [reasonDraft, setReasonDraft] = useState('');
 
+  const [agentsSubtab, setAgentsSubtab] = useState('ux_agents'); // ux_agents | ops_mcp | stewards
   const [agentsData, setAgentsData] = useState({ accounts: [], pairings: [] });
   const [agentQuery, setAgentQuery] = useState('');
 
@@ -1445,6 +1447,44 @@ export default function AdminPortalApp() {
           {/* 4. AI AGENTS & OPS MCP */}
           {tab === 'agents' && (
             <>
+              <div className="adm-toolbar" style={{ flexWrap: 'wrap' }}>
+                {[
+                  ['ux_agents', '🛡️ UX Evolution Agents'],
+                  ['ops_mcp', '🔌 Read-Only Ops MCP'],
+                  ['stewards', '🤖 Paired Agents & Stewards']
+                ].map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`adm-btn sm ${agentsSubtab === id ? 'primary' : ''}`}
+                    onClick={() => setAgentsSubtab(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {agentsSubtab === 'ux_agents' && (
+                <AdminUxAgentsTab
+                  canWrite={can('admin:ux_agents:write')}
+                  canKill={can('admin:ux_agents:kill_switch')}
+                  currentUserEmail={me.user?.email || ''}
+                  flash={flash}
+                  onStepUpRequired={async () => {
+                    try {
+                      const res = await performPasskeyStepUp();
+                      if (res?.remainingSec) setStepUpRem(Number(res.remainingSec));
+                      flash('Passkey step-up verified.', 'ok');
+                      return true;
+                    } catch (err) {
+                      flash(err?.message || 'Passkey step-up cancelled or unavailable.', 'err');
+                      return false;
+                    }
+                  }}
+                />
+              )}
+
+              {agentsSubtab === 'ops_mcp' && (
               <section className="adm-card">
                 <div className="adm-card-head">
                   <h2 className="adm-card-title">🔌 Read-Only Ops MCP Server</h2>
@@ -1469,10 +1509,17 @@ export default function AdminPortalApp() {
                   ))}
                 </div>
               </section>
+              )}
 
+              {agentsSubtab === 'stewards' && (
               <section className="adm-card">
                 <div className="adm-card-head">
-                  <h2 className="adm-card-title">🤖 Paired Agents &amp; Autonomous Stewards</h2>
+                  <div>
+                    <h2 className="adm-card-title">🤖 Paired Agents &amp; Autonomous Stewards</h2>
+                    <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                      External EIP-191 land stewards — isolated from `/api/ux-agent/mcp` and platform telemetry.
+                    </span>
+                  </div>
                   <input
                     className="adm-input"
                     placeholder="Filter agents, framework, @owner…"
@@ -1516,6 +1563,7 @@ export default function AdminPortalApp() {
                   </table>
                 </div>
               </section>
+              )}
             </>
           )}
 
