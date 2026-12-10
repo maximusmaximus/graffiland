@@ -394,7 +394,10 @@ export default function MobileMapSheet({
     unitSystem
   ]);
   const showFallbackBanner = Boolean(
-    !bannerDismissed && (fallbackReason === 'too_dark' || fallbackReason === 'calibration_stuck')
+    !bannerDismissed &&
+      (fallbackReason === 'too_dark' ||
+        fallbackReason === 'calibration_stuck' ||
+        fallbackReason === 'moving_too_fast')
   );
   const pendingPreviewSculptures = useMemo(
     () =>
@@ -1206,24 +1209,50 @@ export default function MobileMapSheet({
               role="status"
             >
               <div className="mobile-map-calibration-banner-copy">
-                <XeroIcon emoji={fallbackReason === 'too_dark' ? '🌙' : '📡'} size={14} />
+                <XeroIcon
+                  emoji={
+                    fallbackReason === 'moving_too_fast'
+                      ? '🚶'
+                      : fallbackReason === 'too_dark'
+                      ? '🌙'
+                      : '📡'
+                  }
+                  size={14}
+                />
                 <span>
-                  {fallbackReason === 'too_dark'
+                  {fallbackReason === 'moving_too_fast'
+                    ? 'Moving faster than walking — art placement is paused. Browse nearby lands here and slow to a walk to place art.'
+                    : fallbackReason === 'too_dark'
                     ? 'Night view detected (too dark) — tap any available existing land to place 3D objects now. Making art as a new land waits until daytime when well lit.'
                     : 'Calibration paused here — browse nearby objects below, or retry calibration anytime.'}
                 </span>
               </div>
               <div className="mobile-map-calibration-banner-actions">
-                {onRetryCalibration && (
+                {fallbackReason === 'moving_too_fast' ? (
                   <button
                     type="button"
                     className="btn btn-xs btn-primary"
-                    data-testid="mobile-map-retry-calibration-btn"
-                    onClick={() => onRetryCalibration()}
+                    data-testid="mobile-map-speed-back-btn"
+                    onClick={() => {
+                      setBannerDismissed(true);
+                      onDismissFallbackBanner?.();
+                      onClose?.();
+                    }}
                   >
-                    <XeroIcon emoji="🔄" size={11} />{' '}
-                    {fallbackReason === 'too_dark' ? 'Try in Daytime' : 'Retry Calibration'}
+                    Back to AR
                   </button>
+                ) : (
+                  onRetryCalibration && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      data-testid="mobile-map-retry-calibration-btn"
+                      onClick={() => onRetryCalibration()}
+                    >
+                      <XeroIcon emoji="🔄" size={11} />{' '}
+                      {fallbackReason === 'too_dark' ? 'Try in Daytime' : 'Retry Calibration'}
+                    </button>
+                  )
                 )}
                 <button
                   type="button"

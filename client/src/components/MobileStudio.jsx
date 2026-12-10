@@ -154,6 +154,17 @@ import {
   upsertDriftWarningNotification
 } from '../utils/driftWarningNotif.js';
 import {
+  buildWalkingSpeedBlockMessage,
+  createWalkingSpeedTracker,
+  dismissSpeedGuardNotification,
+  evaluateStaleWalkingSpeed,
+  getActiveSpeedGuardNotifications,
+  SPEED_NOTIFY_COOLDOWN_MS,
+  stepWalkingSpeedTracker,
+  upsertSpeedGuardNotification,
+  WALKING_SPEED_NOTIF_ID
+} from '../utils/walkingSpeedGuard.js';
+import {
   cancelRetryNotification,
   scheduleRetryNotification
 } from '../utils/retryReminder.js';
@@ -503,6 +514,16 @@ export default function MobileStudio({
   const openPairModalRef = useRef(null);
   const openAgentHandoffRef = useRef(null);
   const openPublishSheetRef = useRef(null);
+  const enforceMovingTooFastBlockRef = useRef(null);
+  const walkingSpeedTrackerRef = useRef(createWalkingSpeedTracker());
+  const lastSpeedToastAtRef = useRef(0);
+  const [movingTooFastState, setMovingTooFastState] = useState({
+    isTooFast: false,
+    speedMps: 0,
+    message: ''
+  });
+  const movingTooFastRef = useRef(movingTooFastState);
+  movingTooFastRef.current = movingTooFastState;
 
   // Brush & Canvas hook (receives AR + Chat bridges via refs initialized right below)
   const recenterAimCaller = useRef((...a) => recenterAimRef.current?.(...a));
@@ -511,6 +532,9 @@ export default function MobileStudio({
   const openPairCaller = useRef((...a) => openPairModalRef.current?.(...a));
   const openAgentCaller = useRef((...a) => openAgentHandoffRef.current?.(...a));
   const openPublishCaller = useRef((...a) => openPublishSheetRef.current?.(...a));
+  const movingTooFastBlockedCaller = useRef((...a) =>
+    enforceMovingTooFastBlockRef.current?.(...a)
+  );
   const dismissCameraFirstTools = useCallback(() => {
     setCameraFirstToolsSeen(true);
     saveBoolPreference(CAMERA_FIRST_TOOLS_SEEN_KEY, true);
@@ -629,6 +653,10 @@ export default function MobileStudio({
       'Calibrate AR space before adding art.',
     calibrationLoss: pol.calibrationLoss,
     calibrationReadiness: pol.calibrationReadiness,
+    movingTooFast: movingTooFastState.isTooFast,
+    movingTooFastReason: movingTooFastState.message,
+    movingSpeedMps: movingTooFastState.speedMps,
+    onMovingTooFastBlocked: () => movingTooFastBlockedCaller.current?.({ reason: 'attempt' }),
     onRequireCalibration: () => pol.setScanBoxCollapsed(false),
     polRef: pol.polRef,
     rawOrientationRef: pol.rawOrientationRef,
@@ -747,6 +775,10 @@ export default function MobileStudio({
   const handlePlaceMobileCatalogItem = useCallback(
     async (item) => {
       if (!item) return;
+      if (movingTooFastRef.current.isTooFast) {
+        enforceMovingTooFastBlockRef.current?.({ reason: 'attempt' });
+        return;
+      }
       // Strict separation: 3D models and drawn artwork cannot be combined into a single work
       if (brush.voxelsRef?.current && brush.voxelsRef.current.length > 0) {
         const separateMsg =
@@ -2309,6 +2341,166 @@ export default function MobileStudio({
     unitSystem
   ]);
 
+  const unitSystemRef = useRef(unitSystem);
+  unitSystemRef.current = unitSystem;
+  const speedRedirectContextRef = useRef({
+    inPassiveOverlay: false,
+    inActivePlacementOverlay: false
+  });
+  speedRedirectContextRef.current = {
+    inPassiveOverlay: Boolean(
+      isWelcomeOpen ||
+        pendingSkipToMap ||
+        profileHandle ||
+        ar.mapSelectedSculpture ||
+        parcelVisit ||
+        arViewSession ||
+        ar.mapOpen
+    ),
+    inActivePlacementOverlay: Boolean(
+      catalogSearchOpen || addItemParcelId || brush.mode === 'publish'
+    )
+  };
+
+  const openNearbyMapForSpeedGuard = useCallback(() => {
+    brush.stopBrushPainting?.();
+    if (brush.modeRef?.current === 'publish') {
+      brush.setMode('draw');
+    }
+    setDockOpen(false);
+    setCatalogSearchOpen(false);
+    setAddItemParcelId('');
+    setCalibrationLowLightNotice(null);
+    setNightViewPlacementNotice(null);
+    setArViewSession(null);
+    setParcelVisit(null);
+    ar.setArSelectedLandId?.('');
+    if (ar.mapOpen) {
+      ar.setMapFallbackReason('moving_too_fast');
+      ar.setAreaFilterMode?.('nearby');
+      return;
+    }
+    ar.openAreaMap({
+      initialListTab: 'lands',
+      fallbackReason: 'moving_too_fast'
+    });
+  }, [ar, brush]);
+
+  const enforceMovingTooFastBlock = useCallback(
+    ({ reason = 'attempt', speedMpsOverride = null } = {}) => {
+      const liveSpeed =
+        speedMpsOverride !== null && speedMpsOverride !== undefined
+          ? speedMpsOverride
+          : movingTooFastRef.current.speedMps ||
+            pol.locationRef.current?.rawSpeed ||
+            pol.locationRef.current?.speed ||
+            null;
+      const activeUnit = unitSystemRef.current;
+      const msg = buildWalkingSpeedBlockMessage({
+        speedMps: liveSpeed,
+        unitSystem: activeUnit,
+        redirected: true
+      });
+      brush.stopBrushPainting?.();
+      upsertSpeedGuardNotification({
+        speedMps: liveSpeed,
+        unitSystem: activeUnit,
+        redirected: true,
+        message: msg,
+        onOpenNearbyMap: openNearbyMapForSpeedGuard
+      });
+      const now = Date.now();
+      const toastCooldownMs = reason === 'attempt' ? 3500 : SPEED_NOTIFY_COOLDOWN_MS;
+      if (now - lastSpeedToastAtRef.current >= toastCooldownMs) {
+        lastSpeedToastAtRef.current = now;
+        notifySettingsSaved(`🚶 ${msg}`, {
+          tone: 'warning',
+          durationMs: 6500,
+          actionLabel: '🔔 Alerts',
+          onAction: () => {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new window.CustomEvent('sprayland:open-notifications', {
+                  detail: { tab: 'inbox' }
+                })
+              );
+            }
+          }
+        });
+      }
+      openNearbyMapForSpeedGuard();
+    },
+    [brush, openNearbyMapForSpeedGuard, pol.locationRef]
+  );
+  enforceMovingTooFastBlockRef.current = enforceMovingTooFastBlock;
+
+  const openNearbyMapForSpeedGuardRef = useRef(openNearbyMapForSpeedGuard);
+  openNearbyMapForSpeedGuardRef.current = openNearbyMapForSpeedGuard;
+
+  // Step walking-speed tracker once per real location fix (never re-count on UI re-renders).
+  useEffect(() => {
+    const loc = pol.location;
+    if (!loc) return;
+    const snap = stepWalkingSpeedTracker(walkingSpeedTrackerRef.current, loc, Date.now());
+    const activeUnit = unitSystemRef.current;
+    const nextMsg = snap.isTooFast
+      ? buildWalkingSpeedBlockMessage({
+          speedMps: snap.speedMps,
+          unitSystem: activeUnit,
+          redirected: false
+        })
+      : '';
+    setMovingTooFastState((prev) =>
+      prev.isTooFast === snap.isTooFast &&
+      prev.speedMps === snap.speedMps &&
+      prev.message === nextMsg
+        ? prev
+        : { isTooFast: snap.isTooFast, speedMps: snap.speedMps, message: nextMsg }
+    );
+    if (snap.justExceeded) {
+      const ctx = speedRedirectContextRef.current;
+      if (ctx.inActivePlacementOverlay || !ctx.inPassiveOverlay) {
+        enforceMovingTooFastBlockRef.current?.({
+          reason: 'speed_exceeded',
+          speedMpsOverride: snap.speedMps
+        });
+      }
+    } else if (snap.isTooFast) {
+      const hasExisting = getActiveSpeedGuardNotifications().some(
+        (n) => n.id === WALKING_SPEED_NOTIF_ID
+      );
+      if (hasExisting) {
+        upsertSpeedGuardNotification({
+          speedMps: snap.speedMps,
+          unitSystem: activeUnit,
+          redirected: true,
+          onOpenNearbyMap: () => openNearbyMapForSpeedGuardRef.current?.()
+        });
+      }
+    } else if (snap.justCleared) {
+      dismissSpeedGuardNotification();
+      ar.setMapFallbackReason((prev) => (prev === 'moving_too_fast' ? '' : prev));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pol.location]);
+
+  // Auto-release the speed lock if GPS goes silent after stopping (e.g. parking indoors).
+  useEffect(() => {
+    if (!movingTooFastState.isTooFast) return undefined;
+    const id = window.setInterval(() => {
+      const snap = evaluateStaleWalkingSpeed(walkingSpeedTrackerRef.current, Date.now());
+      if (snap.justCleared) {
+        setMovingTooFastState({ isTooFast: false, speedMps: 0, message: '' });
+        dismissSpeedGuardNotification();
+        ar.setMapFallbackReason((prev) => (prev === 'moving_too_fast' ? '' : prev));
+      }
+    }, 4000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [movingTooFastState.isTooFast]);
+
+  useEffect(() => () => dismissSpeedGuardNotification(), []);
+
   const activeInsideLandSculptures = useMemo(() => {
     if (!activeInsideLand?.parcelId) return [];
     const pid = activeInsideLand.parcelId;
@@ -2341,6 +2533,8 @@ export default function MobileStudio({
         originReason: brush.originStatus?.reason || '',
         targetLand: activeInsideLand,
         hasDrawnVoxels: brush.voxels.length > 0,
+        movingTooFast: movingTooFastState.isTooFast,
+        movingSpeedMps: movingTooFastState.speedMps,
         unitSystem
       }),
     [
@@ -2355,6 +2549,8 @@ export default function MobileStudio({
       brush.originStatus?.reason,
       activeInsideLand,
       brush.voxels.length,
+      movingTooFastState.isTooFast,
+      movingTooFastState.speedMps,
       unitSystem
     ]
   );
@@ -2367,6 +2563,7 @@ export default function MobileStudio({
         ...(brush.toolAvailability?.search || {}),
         usable: mobileModelPlacementGate.canPlace,
         reason: mobileModelPlacementGate.canPlace ? '' : mobileModelPlacementGate.message,
+        movingTooFast: mobileModelPlacementGate.code === 'moving_too_fast',
         needsCalibration: mobileModelPlacementGate.code === 'calibration_required',
         blockCode: mobileModelPlacementGate.code
       }
@@ -2375,6 +2572,10 @@ export default function MobileStudio({
   );
 
   const showPlacementBlockedGuidance = (gate, { targetLand = null, fromMap = false } = {}) => {
+    if (gate.actionType === 'open_nearby_map') {
+      enforceMovingTooFastBlock({ reason: 'attempt' });
+      return;
+    }
     showTemporaryHint(gate.message, 6000);
     notifySettingsSaved(gate.message, { tone: 'warning', durationMs: 5500 });
     if (gate.actionType === 'expand_calibration') {
@@ -2396,6 +2597,10 @@ export default function MobileStudio({
   };
 
   openCatalogSearchRef.current = () => {
+    if (movingTooFastRef.current.isTooFast) {
+      enforceMovingTooFastBlock({ reason: 'attempt' });
+      return false;
+    }
     if (pol.calibrationDismissedReason === 'too_dark') {
       const decision = resolveNightViewCalibrationAction({
         activeInsideLand: activeInsideLandRef.current,
@@ -2432,6 +2637,8 @@ export default function MobileStudio({
       targetLand: land,
       requireInsideTargetLand: true,
       hasDrawnVoxels: brush.voxels.length > 0,
+      movingTooFast: movingTooFastRef.current.isTooFast,
+      movingSpeedMps: movingTooFastRef.current.speedMps,
       unitSystem
     });
     if (!gate.canPlace) {
@@ -2450,6 +2657,10 @@ export default function MobileStudio({
       setCatalogPlaceError('');
       setCatalogSearchOpen(false);
       if (!gate) return;
+      if (gate.actionType === 'open_nearby_map') {
+        enforceMovingTooFastBlock({ reason: 'attempt' });
+        return;
+      }
       if (gate.actionType === 'clear_drawing') {
         brush.clearCanvas?.();
         showTemporaryHint('Drawing cleared — you can now place a 3D model!');
@@ -2470,7 +2681,7 @@ export default function MobileStudio({
         lands.setLandManageOpen(true);
       }
     },
-    [brush, lands, pol, showTemporaryHint]
+    [brush, enforceMovingTooFastBlock, lands, pol, showTemporaryHint]
   );
 
   const liveLandChats = useMemo(() => {
@@ -2500,6 +2711,10 @@ export default function MobileStudio({
 
   const openPublishSheet = useCallback(
     ({ skipVoxelCheck = false, userOverride = null, originModal = '' } = {}) => {
+      if (movingTooFastRef.current.isTooFast) {
+        enforceMovingTooFastBlockRef.current?.({ reason: 'attempt' });
+        return;
+      }
       const hasAnyArt = Boolean(
         (brush.voxelsRef.current && brush.voxelsRef.current.length > 0) ||
           placedCatalogItemRef.current
@@ -2741,6 +2956,10 @@ export default function MobileStudio({
                       actionType: 'add_3d_item',
                       testId: 'settings-toast-add-3d-item-btn',
                       onAction: () => {
+                        if (movingTooFastRef.current.isTooFast) {
+                          enforceMovingTooFastBlock({ reason: 'attempt' });
+                          return;
+                        }
                         setMintReceipt(null);
                         brush.setMode('draw');
                         setCatalogSearchOpen(true);
@@ -3117,6 +3336,10 @@ export default function MobileStudio({
   const openNightViewPlaceModelForLand = useCallback(
     (land, { autoRedirected = false } = {}) => {
       if (!land?.parcelId) return false;
+      if (movingTooFastRef.current.isTooFast) {
+        enforceMovingTooFastBlockRef.current?.({ reason: 'attempt' });
+        return false;
+      }
       const landName = resolveLandDisplayName(land);
       clearPendingChatAfterCalibration();
       setDockOpen(false);
@@ -3458,6 +3681,10 @@ export default function MobileStudio({
   );
 
   const executePublishFlow = async ({ autoFit = false } = {}) => {
+    if (movingTooFastRef.current.isTooFast) {
+      enforceMovingTooFastBlock({ reason: 'attempt' });
+      return;
+    }
     if (!user) {
       pendingPublishAfterLoginRef.current = { skipVoxelCheck: true };
       setPendingPublishAfterLogin(true);
@@ -4631,6 +4858,10 @@ export default function MobileStudio({
 
   const handleMobileNotificationAction = async (item) => {
     if (!item) return;
+    if (item.actionType === 'walking_speed_guard') {
+      openNearbyMapForSpeedGuard();
+      return;
+    }
     if (
       item.actionType === 'open_governance_proposal' ||
       item.actionType === 'open_governance_land'
@@ -5663,6 +5894,10 @@ export default function MobileStudio({
               if (nextLand?.parcelId) ar.selectArLand(nextLand, nextLand.sculptures || []);
             }}
             onDrawHere={(targetLand) => {
+              if (movingTooFastRef.current.isTooFast) {
+                enforceMovingTooFastBlock({ reason: 'attempt' });
+                return;
+              }
               const gate = evaluateArLandActionProximity(targetLand);
               if (!gate.canDrawAtLand) {
                 showTemporaryHint(
@@ -6096,6 +6331,10 @@ export default function MobileStudio({
             lands.setLandManageOpen(true);
           }}
           onOpenAddLandItem={(pid) => {
+            if (movingTooFastRef.current.isTooFast) {
+              enforceMovingTooFastBlock({ reason: 'attempt' });
+              return;
+            }
             const targetPid = String(pid || parcelVisit?.parcel?.parcelId || '').trim().toUpperCase();
             if (targetPid) setAddItemParcelId(targetPid);
           }}

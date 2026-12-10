@@ -69,6 +69,12 @@ import {
   getActiveDriftWarningNotifications,
   subscribeDriftWarningNotifications
 } from '../utils/driftWarningNotif.js';
+import {
+  clearAllSpeedGuardNotifications,
+  dismissSpeedGuardNotification,
+  getActiveSpeedGuardNotifications,
+  subscribeSpeedGuardNotifications
+} from '../utils/walkingSpeedGuard.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import { buildLandChatLockNoticeOptions } from '../utils/landChatHelpers.js';
 import {
@@ -507,6 +513,9 @@ function useNotificationEngine({
   const [driftWarningNotifs, setDriftWarningNotifs] = useState(() =>
     getActiveDriftWarningNotifications()
   );
+  const [speedGuardNotifs, setSpeedGuardNotifs] = useState(() =>
+    getActiveSpeedGuardNotifications()
+  );
 
   useEffect(() => {
     setRetryReminderNotifs(getActiveRetryNotifications());
@@ -516,6 +525,10 @@ function useNotificationEngine({
     setDriftWarningNotifs(getActiveDriftWarningNotifications());
     const unsubDrift = subscribeDriftWarningNotifications(() => {
       setDriftWarningNotifs(getActiveDriftWarningNotifications());
+    });
+    setSpeedGuardNotifs(getActiveSpeedGuardNotifications());
+    const unsubSpeedGuard = subscribeSpeedGuardNotifications(() => {
+      setSpeedGuardNotifs(getActiveSpeedGuardNotifications());
     });
     const onRetryReady = (ev) => {
       if (openRef.current) return;
@@ -539,6 +552,7 @@ function useNotificationEngine({
     return () => {
       unsubRetry();
       unsubDrift();
+      unsubSpeedGuard();
       if (typeof window !== 'undefined') {
         window.removeEventListener('sprayland:retry-reminder-ready', onRetryReady);
       }
@@ -1816,6 +1830,7 @@ function useNotificationEngine({
       !item.isSyntheticPending &&
       !item.isRetryReminder &&
       !item.isDriftWarning &&
+      !item.isSpeedGuard &&
       !item.isLiveLandChat &&
       !isStillPendingApproval &&
       !isStillPendingGovProposal
@@ -2867,6 +2882,13 @@ function useNotificationEngine({
       dismissDriftWarningNotification(id);
       return;
     }
+    const speedTarget = speedGuardNotifs.find((n) => n.id === id);
+    if (speedTarget) {
+      // Safe dismiss: hides ONLY this alert card — never resets draft artwork or lifts speed check
+      scheduleItemExit({ item: speedTarget, outcome: 'dismissed' });
+      dismissSpeedGuardNotification(id);
+      return;
+    }
     const target = rawNotifications.find((n) => n.id === id);
     if (target) {
       scheduleItemExit({ item: target, outcome: 'dismissed' });
@@ -2898,7 +2920,10 @@ function useNotificationEngine({
 
   const handleClearAllInbox = async (e) => {
     e?.stopPropagation?.();
-    const hasLocalOnly = retryReminderNotifs.length > 0 || driftWarningNotifs.length > 0;
+    const hasLocalOnly =
+      retryReminderNotifs.length > 0 ||
+      driftWarningNotifs.length > 0 ||
+      speedGuardNotifs.length > 0;
     if (clearingAll || (allNotifications.length === 0 && !hasLocalOnly)) return;
     setClearingAll(true);
     try {
@@ -2922,6 +2947,7 @@ function useNotificationEngine({
       // Clearing notifications clears ONLY alert items — never disrupts active drawing
       clearAllActiveRetryNotifications();
       clearAllDriftWarningNotifications();
+      clearAllSpeedGuardNotifications();
       notifySettingsSaved('Cleared notifications.');
     } catch {
       notifySettingsSaved('Could not clear notifications.', { tone: 'error' });
@@ -3249,6 +3275,7 @@ function useNotificationEngine({
   }, [exitingItems]);
 
   const baseDisplayNotifications = [
+    ...speedGuardNotifs,
     ...retryReminderNotifs,
     ...driftWarningNotifs,
     ...activeLiveLandChatNotifs,
@@ -3307,7 +3334,13 @@ function useNotificationEngine({
   const hasMultiplePendingApprovals = actionablePendingApprovals.length > 1;
 
   const hasClearableInboxAlerts = useMemo(() => {
-    if (retryReminderNotifs.length > 0 || driftWarningNotifs.length > 0) return true;
+    if (
+      retryReminderNotifs.length > 0 ||
+      driftWarningNotifs.length > 0 ||
+      speedGuardNotifs.length > 0
+    ) {
+      return true;
+    }
     return allNotifications.some((n) => {
       if (!n) return false;
       const reqId = n.actionType === 'open_land_approval' ? n.meta?.requestId : '';
@@ -3317,7 +3350,14 @@ function useNotificationEngine({
       if (propId && pendingGovById.has(propId)) return false;
       return true;
     });
-  }, [allNotifications, pendingById, pendingGovById, retryReminderNotifs.length, driftWarningNotifs.length]);
+  }, [
+    allNotifications,
+    pendingById,
+    pendingGovById,
+    retryReminderNotifs.length,
+    driftWarningNotifs.length,
+    speedGuardNotifs.length
+  ]);
 
   const unreadRegularCount = useMemo(() => {
     const visibleUnreadRegular = notifications.filter((n) => {
@@ -3364,6 +3404,7 @@ function useNotificationEngine({
     unseenLiveChatCount +
     retryReminderNotifs.length +
     driftWarningNotifs.length +
+    speedGuardNotifs.length +
     (hasSlowdown ? 1 : 0);
   const hasLiveChatAlerts = activeLiveLandChatNotifs.length > 0;
   const canShowBell = Boolean(
@@ -3371,6 +3412,7 @@ function useNotificationEngine({
       hasLiveChatAlerts ||
       retryReminderNotifs.length > 0 ||
       driftWarningNotifs.length > 0 ||
+      speedGuardNotifs.length > 0 ||
       hasSlowdown
   );
 
@@ -3388,6 +3430,7 @@ function useNotificationEngine({
         const isLiveLandChat = Boolean(item.isLiveLandChat);
         const isRetryReminder = Boolean(item.isRetryReminder || item.actionType === 'retry_scheduled_action');
         const isDriftWarning = Boolean(item.isDriftWarning || item.actionType === 'land_drift_warning');
+        const isSpeedGuard = Boolean(item.isSpeedGuard || item.actionType === 'walking_speed_guard');
         const isNearbyLandAlert = Boolean(item.category === 'nearby_land' || item.actionType === 'open_ar_land');
         const liveChatAvail = item.chatAvailability || {
           canChat: true,
@@ -3550,6 +3593,8 @@ function useNotificationEngine({
                 ? 'notif-retry-reminder-item'
                 : isDriftWarning
                 ? 'notif-drift-warning-item'
+                : isSpeedGuard
+                ? 'notif-speed-guard-item'
                 : isLiveLandChat
                 ? 'notif-live-land-chat-item'
                 : isGovProposal
@@ -3573,6 +3618,16 @@ function useNotificationEngine({
             data-exit-outcome={exitOutcome || undefined}
             onClick={() => {
               if (isExiting || isSnapshotOptIn || isDaoEligibilityPrompt || isDriftWarning) return;
+              if (isSpeedGuard) {
+                trackNotificationResponse(item.id, { popoverWillClose: true });
+                closePopover();
+                if (typeof item.onOpenNearbyMap === 'function') {
+                  item.onOpenNearbyMap();
+                } else {
+                  handleNotificationAction(item, { actionType: 'walking_speed_guard' });
+                }
+                return;
+              }
               if (isRetryReminder) {
                 trackNotificationResponse(item.id);
                 triggerRetryNotificationAction(item.id);
@@ -3609,6 +3664,8 @@ function useNotificationEngine({
                 '🔄'
               ) : isDriftWarning ? (
                 '⚠️'
+              ) : isSpeedGuard ? (
+                '🚶'
               ) : isLiveLandChat ? (
                 '💬'
               ) : isGovProposal ? (
@@ -3846,7 +3903,7 @@ function useNotificationEngine({
                 </div>
                 );
               })()}
-              {(item.actionLabel || isRetryReminder || isDriftWarning || isLiveLandChat || isGovProposal || isDaoEligibilityPrompt || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq) || Boolean(shareLinks.primary)) && (
+              {(item.actionLabel || isRetryReminder || isDriftWarning || isSpeedGuard || isLiveLandChat || isGovProposal || isDaoEligibilityPrompt || isLandLink || isArtLink || isSnapshotOptIn || isSnapshotReady || Boolean(effectiveReq) || Boolean(shareLinks.primary)) && (
                 <div className="notif-item-actions">
                   {isRetryReminder ? (
                     <button
@@ -3893,6 +3950,25 @@ function useNotificationEngine({
                         <XeroIcon emoji="🌱" size={16} /> Claim
                       </button>
                     </>
+                  ) : isSpeedGuard ? (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary notif-action-btn"
+                      data-testid="notif-speed-guard-map-btn"
+                      title="Open Nearby Map"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        trackNotificationResponse(item.id, { popoverWillClose: true });
+                        closePopover();
+                        if (typeof item.onOpenNearbyMap === 'function') {
+                          item.onOpenNearbyMap();
+                        } else {
+                          handleNotificationAction(item, { actionType: 'walking_speed_guard' });
+                        }
+                      }}
+                    >
+                      <XeroIcon emoji="🗺️" size={16} /> Nearby Map
+                    </button>
                   ) : isNearbyLandAlert ? (
                     <>
                       <button

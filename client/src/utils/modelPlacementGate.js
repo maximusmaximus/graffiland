@@ -6,6 +6,7 @@ import {
   describeCameraNeededAction,
   describeLocationNeededAction
 } from './permissionMessages.js';
+import { buildWalkingSpeedBlockMessage } from './walkingSpeedGuard.js';
 
 function hasValidLocationCoords(location) {
   if (!location || typeof location !== 'object') return false;
@@ -57,6 +58,8 @@ function resolveTargetLandEdgeDistanceMeters(targetLand, location) {
  *   targetLand?: any,
  *   requireInsideTargetLand?: boolean,
  *   hasDrawnVoxels?: boolean,
+ *   movingTooFast?: boolean,
+ *   movingSpeedMps?: number | null,
  *   unitSystem?: 'imperial' | 'metric',
  *   userAgent?: string
  * }} [options]
@@ -74,9 +77,28 @@ export function evaluateMobileModelPlacementGate({
   targetLand = null,
   requireInsideTargetLand = false,
   hasDrawnVoxels = false,
+  movingTooFast = false,
+  movingSpeedMps = null,
   unitSystem = 'imperial',
   userAgent
 } = {}) {
+  if (movingTooFast) {
+    return {
+      canPlace: false,
+      code: 'moving_too_fast',
+      title: 'Slow Down to Place Art',
+      message: buildWalkingSpeedBlockMessage({
+        speedMps: movingSpeedMps,
+        unitSystem,
+        redirected: false
+      }),
+      shortHint: 'Slow to a walk to place art',
+      actionLabel: 'Open Nearby Map',
+      actionType: 'open_nearby_map',
+      parcelId: targetLand?.parcelId || ''
+    };
+  }
+
   if (hasDrawnVoxels) {
     return {
       canPlace: false,

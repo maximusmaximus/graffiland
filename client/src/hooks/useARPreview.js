@@ -1744,7 +1744,9 @@ export function useARPreview({
       const initialMode = opts?.initialDimensionMode === '2d' ? '2d' : '3d';
       const initialListTab = opts?.initialListTab === 'objects' ? 'objects' : 'lands';
       const fallbackReason =
-        opts?.fallbackReason === 'too_dark' || opts?.fallbackReason === 'calibration_stuck'
+        opts?.fallbackReason === 'too_dark' ||
+        opts?.fallbackReason === 'calibration_stuck' ||
+        opts?.fallbackReason === 'moving_too_fast'
           ? opts.fallbackReason
           : '';
       const targetParcelId = String(opts?.focusParcelId || '').trim();

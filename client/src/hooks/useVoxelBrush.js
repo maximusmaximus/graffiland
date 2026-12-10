@@ -163,6 +163,10 @@ export function useVoxelBrush({
   calibrationReadiness = null,
   targetLand = null,
   unitSystem = 'imperial',
+  movingTooFast = false,
+  movingTooFastReason = '',
+  movingSpeedMps = null,
+  onMovingTooFastBlocked = null,
   onRequireCalibration = null,
   polRef,
   rawOrientationRef,
@@ -455,6 +459,10 @@ export function useVoxelBrush({
     calibrationBlockReason || 'Finish calibrating AR space before adding art.';
   const onRequireCalibrationRef = useRef(onRequireCalibration);
   onRequireCalibrationRef.current = onRequireCalibration;
+  const movingTooFastRef = useRef(Boolean(movingTooFast));
+  movingTooFastRef.current = Boolean(movingTooFast);
+  const onMovingTooFastBlockedRef = useRef(onMovingTooFastBlocked);
+  onMovingTooFastBlockedRef.current = onMovingTooFastBlocked;
 
   const hasVoxels = voxels.length > 0;
   const hasDraftArt = hasVoxels || Boolean(hasPlacedCatalogItem);
@@ -466,6 +474,10 @@ export function useVoxelBrush({
   onClearCatalogItemRef.current = onClearCatalogItem;
 
   const toolAvailability = useMemo(() => {
+    const speedBlocked = Boolean(movingTooFast);
+    const speedMsg =
+      movingTooFastReason ||
+      'Moving faster than walking speed — slow down to a walk to place art.';
     const originBlocked = Boolean(originStatus.originBlocked);
     const originMsg =
       originStatus.reason ||
@@ -480,7 +492,9 @@ export function useVoxelBrush({
 
     let publishReason = '';
     const publishNeedsAuth = hasDraftArt && !user;
-    if (!hasDraftArt) {
+    if (speedBlocked) {
+      publishReason = speedMsg;
+    } else if (!hasDraftArt) {
       publishReason = needBlocksMsg;
     } else if (!user) {
       // Allow tapping/selecting Publish when drawn & logged out so Google Sign-In pops up immediately
@@ -507,6 +521,8 @@ export function useVoxelBrush({
       originReason: originStatus.reason,
       targetLand,
       hasDrawnVoxels: hasVoxels,
+      movingTooFast: speedBlocked,
+      movingSpeedMps,
       unitSystem
     });
 
@@ -514,34 +530,41 @@ export function useVoxelBrush({
     const modelBlockedMsg =
       '3D models and drawn art must be separate works — publish or remove your staged 3D model before drawing blocks.';
 
+    const drawBlockedReason = speedBlocked
+      ? speedMsg
+      : modelBlocked
+      ? modelBlockedMsg
+      : calBlocked
+      ? calMsg
+      : originBlocked
+      ? originMsg
+      : '';
+    const drawUsable = !speedBlocked && !calBlocked && !originBlocked && !modelBlocked;
+
     return {
       brush: {
-        usable: !calBlocked && !originBlocked && !modelBlocked,
-        reason: modelBlocked ? modelBlockedMsg : calBlocked ? calMsg : originBlocked ? originMsg : '',
-        needsCalibration: !modelBlocked && calBlocked
+        usable: drawUsable,
+        reason: drawBlockedReason,
+        movingTooFast: speedBlocked,
+        needsCalibration: !speedBlocked && !modelBlocked && calBlocked
       },
       pencil: {
-        usable: !calBlocked && !originBlocked && !modelBlocked,
-        reason: modelBlocked ? modelBlockedMsg : calBlocked ? calMsg : originBlocked ? originMsg : '',
-        needsCalibration: !modelBlocked && calBlocked
+        usable: drawUsable,
+        reason: drawBlockedReason,
+        movingTooFast: speedBlocked,
+        needsCalibration: !speedBlocked && !modelBlocked && calBlocked
       },
       spraycan: {
-        usable: !calBlocked && !originBlocked && !modelBlocked,
-        reason: modelBlocked ? modelBlockedMsg : calBlocked ? calMsg : originBlocked ? originMsg : '',
-        needsCalibration: !modelBlocked && calBlocked
+        usable: drawUsable,
+        reason: drawBlockedReason,
+        movingTooFast: speedBlocked,
+        needsCalibration: !speedBlocked && !modelBlocked && calBlocked
       },
       stack: {
-        usable: !calBlocked && !originBlocked && !modelBlocked && hasVoxels,
-        reason: modelBlocked
-          ? modelBlockedMsg
-          : calBlocked
-          ? calMsg
-          : originBlocked
-          ? originMsg
-          : !hasVoxels
-          ? 'Draw at least 1 block first.'
-          : '',
-        needsCalibration: !modelBlocked && calBlocked
+        usable: drawUsable && hasVoxels,
+        reason: drawBlockedReason || (!hasVoxels ? 'Draw at least 1 block first.' : ''),
+        movingTooFast: speedBlocked,
+        needsCalibration: !speedBlocked && !modelBlocked && calBlocked
       },
       erase: {
         usable: true,
@@ -578,14 +601,16 @@ export function useVoxelBrush({
       publish: {
         usable: !publishReason,
         reason: publishReason,
-        needsAuth: publishNeedsAuth,
-        needsCalibration: Boolean(hasDraftArt && user && hasLoc && cameraReady && calBlocked)
+        movingTooFast: speedBlocked,
+        needsAuth: !speedBlocked && publishNeedsAuth,
+        needsCalibration: Boolean(!speedBlocked && hasDraftArt && user && hasLoc && cameraReady && calBlocked)
       },
       recenter: { usable: true, reason: '' },
       drafts: { usable: true, reason: '' },
       search: {
         usable: searchGate.canPlace,
         reason: searchGate.canPlace ? '' : searchGate.message,
+        movingTooFast: searchGate.code === 'moving_too_fast',
         needsCalibration: searchGate.code === 'calibration_required',
         blockCode: searchGate.code
       },
@@ -608,6 +633,9 @@ export function useVoxelBrush({
     sceneScan,
     targetLand,
     unitSystem,
+    movingTooFast,
+    movingTooFastReason,
+    movingSpeedMps,
     user,
     mode
   ]);
@@ -1249,6 +1277,12 @@ export function useVoxelBrush({
   const applyVoxelBatch = useCallback(
     (targets) => {
       if (!Array.isArray(targets) || targets.length === 0) return;
+      if (movingTooFastRef.current) {
+        paintingRef.current = false;
+        canvasSprayingRef.current = false;
+        onMovingTooFastBlockedRef.current?.();
+        return;
+      }
       if (hasPlacedCatalogRef.current) {
         showTemporaryHint(
           '3D models and drawn art must be separate works — publish or remove your staged 3D model before drawing.'
@@ -1600,6 +1634,12 @@ export function useVoxelBrush({
         return;
       }
       if (target.action === 'add' || target.action === 'replace') {
+        if (movingTooFastRef.current) {
+          paintingRef.current = false;
+          canvasSprayingRef.current = false;
+          onMovingTooFastBlockedRef.current?.();
+          return;
+        }
         if (!calibrationReadyRef.current) {
           onRequireCalibrationRef.current?.();
           showTemporaryHint(calibrationBlockReasonRef.current);
@@ -1786,16 +1826,26 @@ export function useVoxelBrush({
     }
   }, [draftGroupRef, transformBoxRef]);
 
-  // Immediately pause active spraying if calibration drops mid-stroke (preserving placed blocks!)
+  // Immediately pause active spraying if calibration drops or movement exceeds walking speed mid-stroke (preserving placed blocks!)
   useEffect(() => {
-    if (!effectiveCalibrationReady && (paintingRef.current || canvasSprayingRef.current)) {
+    if ((!effectiveCalibrationReady || movingTooFast) && (paintingRef.current || canvasSprayingRef.current)) {
       stopBrushPainting();
     }
-  }, [effectiveCalibrationReady, stopBrushPainting]);
+  }, [effectiveCalibrationReady, movingTooFast, stopBrushPainting]);
 
   const notifyToolUnavailable = useCallback(
     (toolId, reasonOverride = '') => {
       const info = toolAvailabilityRef.current?.[toolId];
+      if (info?.movingTooFast) {
+        const nowFast = Date.now();
+        const lastFast = lastPrereqNotifyRef.current;
+        if (lastFast.toolId === toolId && lastFast.msg === '__moving_too_fast__' && nowFast - lastFast.ts < 350) {
+          return;
+        }
+        lastPrereqNotifyRef.current = { toolId, msg: '__moving_too_fast__', ts: nowFast };
+        onMovingTooFastBlockedRef.current?.();
+        return;
+      }
       if (info?.needsCalibration) {
         onRequireCalibrationRef.current?.();
       }
@@ -2363,6 +2413,17 @@ export function useVoxelBrush({
   const startContinuousHoldTool = useCallback(
     (holdTool, opts = null) => {
       enterFullscreen();
+      if (
+        movingTooFastRef.current &&
+        (holdTool === 'brush' ||
+          holdTool === 'pencil' ||
+          holdTool === 'pen' ||
+          holdTool === 'spraycan' ||
+          holdTool === 'stack')
+      ) {
+        onMovingTooFastBlockedRef.current?.();
+        return;
+      }
       if (!ensureToolUsable(holdTool)) return;
       if (holdTool === 'brush' && onFirstBrushUseRef.current?.()) {
         return;
@@ -3110,6 +3171,10 @@ export function useVoxelBrush({
       rawTool === 'stack'
         ? rawTool
         : 'brush';
+    if (curTool !== 'erase' && movingTooFastRef.current) {
+      onMovingTooFastBlockedRef.current?.();
+      return false;
+    }
     if (!ensureToolUsable(curTool)) return false;
     if (curTool !== 'erase' && !assertOriginUnblockedForPaint()) return false;
     if (modeRef.current === 'transform') {
