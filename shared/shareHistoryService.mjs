@@ -6,7 +6,7 @@
 export const MAX_SHARE_HISTORY_ITEMS = 18;
 export const MAX_SHARE_HISTORY_BATCH = 20;
 
-const VALID_KINDS = new Set(['land', 'sculpture', 'profile', 'snapshot', 'page']);
+const VALID_KINDS = new Set(['land', 'sculpture', 'profile', 'snapshot', 'region', 'page']);
 const VALID_PLATFORMS = new Set([
   'x',
   'instagram',

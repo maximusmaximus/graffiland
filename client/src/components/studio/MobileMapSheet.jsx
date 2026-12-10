@@ -23,13 +23,24 @@ import {
   shouldAutoSwitchNearbyToAll
 } from '../../utils/landMapHelpers.js';
 import {
+  buildLocalRegionSearchCandidates,
+  buildRegionDisplayTitle,
+  buildRegionShareHubPayload,
+  filterParcelsAndObjectsInRegion,
+  formatLocationCategoryBadge,
+  formatRegionCountsLabel,
   formatSearchItemMetaSubtitle,
+  isAreaSearchCategory,
+  isShareableLocationResult,
   matchesLandFilterQuery,
   matchSculpturesLocally,
   matchVirtualLandsLocally,
   mergeLandAndLocationResults,
+  normalizeRegionSpec,
+  readInitialRegionDeepLink,
   resolveLandCreatorInfo,
-  resolveSculptureCreatorInfo
+  resolveSculptureCreatorInfo,
+  syncRegionUrlParams
 } from '../../utils/landSearchHelpers.js';
 import {
   formatDistance,
@@ -38,7 +49,7 @@ import {
 } from '../../utils/measurementUnits.js';
 import { isWithinDirectionsRange } from '../../utils/landDirectionsQr.js';
 import { buildPendingPreviewSculptures } from '../../utils/pendingApprovalPreview.js';
-import { openShareHub } from '../../utils/shareHistory.js';
+import { openShareHub, recordSharedItem } from '../../utils/shareHistory.js';
 import { EmojiInput } from '../EmojiField.jsx';
 import ShareIcon from '../ShareIcon.jsx';
 import LandCardBackground from '../LandCardBackground.jsx';
@@ -123,8 +134,11 @@ export default function MobileMapSheet({
   const mobileSearchInputRef = useRef(null);
   const mobileSearchSeqRef = useRef(0);
   const skipNextMobileAutoSearchRef = useRef(false);
+  const [activeRegion, setActiveRegion] = useState(() => readInitialRegionDeepLink());
+  const [regionLinkCopied, setRegionLinkCopied] = useState(false);
+  const initialRegionAppliedRef = useRef(false);
   const [searchPopupOpen, setSearchPopupOpen] = useState(false);
-  const [mobileSearchQuery, setMobileSearchQuery] = useState('');
+  const [mobileSearchQuery, setMobileSearchQuery] = useState(() => readInitialRegionDeepLink()?.name || '');
   const [mobileSearchBusy, setMobileSearchBusy] = useState(false);
   const [mobileSearchResults, setMobileSearchResults] = useState([]);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -577,6 +591,84 @@ export default function MobileMapSheet({
     });
   }, [grouped.displayedLands, isRecentMode]);
 
+  const activeRegionMatch = useMemo(() => {
+    if (!activeRegion) return null;
+    const ctx = mobileSearchContextRef.current;
+    return filterParcelsAndObjectsInRegion({
+      parcels: mapParcels?.length ? mapParcels : ctx?.parcels || [],
+      sculptures: displayedMapSculptures?.length ? displayedMapSculptures : ctx?.sculptures || [],
+      region: activeRegion,
+      maxFeaturedLands: 12,
+      maxObjectsPerLand: 3
+    });
+  }, [activeRegion, mapParcels, displayedMapSculptures]);
+
+  useEffect(() => {
+    if (!activeRegion || initialRegionAppliedRef.current) return;
+    if (!readInitialRegionDeepLink()) {
+      initialRegionAppliedRef.current = true;
+      return;
+    }
+    initialRegionAppliedRef.current = true;
+    skipNextMobileAutoSearchRef.current = true;
+    setLocalFilterMode('all');
+    setAreaFilterMode?.('all');
+    setMapDimensionMode('3d');
+    const targetVp =
+      activeRegionMatch && activeRegionMatch.totalLands > 0 && activeRegionMatch.fittedViewport
+        ? activeRegionMatch.fittedViewport
+        : activeRegion.viewport;
+    setSearchFocusLocation({
+      lat: activeRegion.lat,
+      lng: activeRegion.lng,
+      label: activeRegion.name,
+      category: activeRegion.kind || 'city',
+      viewport: targetVp || null,
+      ts: Date.now()
+    });
+  }, [activeRegion, activeRegionMatch, setAreaFilterMode]);
+
+  async function handleShareMobileLocation(rawItem) {
+    if (!rawItem) return;
+    let item = rawItem;
+    if (
+      (item.requiresResolve || !Number.isFinite(Number(item.lat)) || !Number.isFinite(Number(item.lng))) &&
+      item.placeId
+    ) {
+      setMobileSearchBusy(true);
+      try {
+        const bias = sharedFullViewportRef.current || location || fallbackParcelCoords || null;
+        const resolved = await api.resolvePlace(item.placeId, bias);
+        if (resolved?.result) item = { ...item, ...resolved.result };
+      } catch (err) {
+        setMobileSearchError(err?.message || 'Could not load place coordinates.');
+        return;
+      } finally {
+        setMobileSearchBusy(false);
+      }
+    }
+    const ctx = mobileSearchContextRef.current;
+    const built = buildRegionShareHubPayload(item, ctx.parcels || [], ctx.sculptures || []);
+    if (!built?.payload) return;
+    setActiveRegion(built.spec);
+    syncRegionUrlParams(built.spec);
+    setSearchPopupOpen(false);
+    setMobileSearchOpen(false);
+    setMapDimensionMode('3d');
+    setLocalFilterMode('all');
+    setAreaFilterMode?.('all');
+    const targetVp = built.match.totalLands > 0 ? built.match.fittedViewport : built.spec.viewport;
+    setSearchFocusLocation({
+      lat: built.spec.lat,
+      lng: built.spec.lng,
+      label: built.spec.name,
+      category: built.spec.kind,
+      viewport: targetVp || null,
+      ts: Date.now()
+    });
+    openShareHub(built.payload);
+  }
+
   useEffect(() => {
     if (skipNextMobileAutoSearchRef.current) {
       skipNextMobileAutoSearchRef.current = false;
@@ -593,19 +685,27 @@ export default function MobileMapSheet({
     }
     const ctx = mobileSearchContextRef.current;
     const bias = sharedFullViewportRef.current || ctx.location || ctx.fallbackParcelCoords || null;
-    const localLands = matchVirtualLandsLocally(ctx.parcels || [], {
+    const curParcels = ctx.parcels || [];
+    const curSculptures = ctx.sculptures || [];
+    const localLands = matchVirtualLandsLocally(curParcels, {
       query: q,
-      sculptures: ctx.sculptures || [],
+      sculptures: curSculptures,
       bias,
       limit: 4
     });
-    const localArts = matchSculpturesLocally(ctx.sculptures || [], {
+    const localArts = matchSculpturesLocally(curSculptures, {
       query: q,
-      parcels: ctx.parcels || [],
+      parcels: curParcels,
       bias,
       limit: 3
     });
-    const instantLocal = mergeLandAndLocationResults(localLands, [], 7, localArts);
+    const localRegions = buildLocalRegionSearchCandidates(curParcels, curSculptures, {
+      query: q,
+      bias,
+      limit: 3
+    });
+    const mergeOpts = { query: q, localRegions, parcels: curParcels, sculptures: curSculptures };
+    const instantLocal = mergeLandAndLocationResults(localLands, [], 7, localArts, mergeOpts);
     if (instantLocal.length > 0) {
       setMobileSearchResults(instantLocal);
       setMobileSearchOpen(true);
@@ -626,11 +726,11 @@ export default function MobileMapSheet({
       try {
         const res = await api.searchLocations(q, bias, 7);
         if (seq !== mobileSearchSeqRef.current) return;
-        const merged = mergeLandAndLocationResults(localLands, res?.results || [], 7, localArts);
+        const merged = mergeLandAndLocationResults(localLands, res?.results || [], 7, localArts, mergeOpts);
         setMobileSearchResults(merged);
         setMobileSearchOpen(true);
         if (merged.length === 0) {
-          setMobileSearchError('No matching land, art, or place found.');
+          setMobileSearchError('No matching land, city, county, state, art, or place found.');
         }
       } catch (err) {
         if (seq !== mobileSearchSeqRef.current) return;
@@ -740,14 +840,37 @@ export default function MobileMapSheet({
         setLocalFilterMode('all');
         setAreaFilterMode?.('all');
       }
-      setMobileSearchQuery(item.label || '');
+      const ctx = mobileSearchContextRef.current;
+      const spec = normalizeRegionSpec({
+        ...item,
+        name: item.displayTitle || buildRegionDisplayTitle(item) || item.label || ''
+      });
+      const regionMatch = spec
+        ? filterParcelsAndObjectsInRegion({
+            parcels: ctx.parcels || [],
+            sculptures: ctx.sculptures || [],
+            region: spec,
+            maxFeaturedLands: 12,
+            maxObjectsPerLand: 3
+          })
+        : null;
+      if (spec) {
+        setActiveRegion(spec);
+        setRegionLinkCopied(false);
+        syncRegionUrlParams(spec);
+        setMapDimensionMode('3d');
+      }
+      setMobileSearchQuery(spec?.name || item.label || '');
       setMobileSearchResults([]);
       setSearchFocusLocation({
         lat: targetLat,
         lng: targetLng,
-        label: item.label || '',
-        category: item.category || 'address',
-        viewport: item.viewport || null,
+        label: spec?.name || item.label || '',
+        category: spec?.kind || item.category || 'address',
+        viewport:
+          (regionMatch && regionMatch.totalLands > 0 ? regionMatch.fittedViewport : spec?.viewport) ||
+          item.viewport ||
+          null,
         ts: Date.now()
       });
     }
@@ -1236,6 +1359,8 @@ export default function MobileMapSheet({
                 {displayedSearchSuggestions.map((item, idx) => {
                   const isLand = Boolean(item.isVirtualLand || item.category === 'land');
                   const isArt = Boolean(!isLand && (item.isSculpture || item.category === 'art'));
+                  const isArea = Boolean(!isLand && !isArt && (item.isRegion || isAreaSearchCategory(item.category)));
+                  const canShareArea = isShareableLocationResult(item);
                   const isHighlighted = idx === activeSearchIdx;
                   const creator = isLand
                     ? resolveLandCreatorInfo(item)
@@ -1246,60 +1371,160 @@ export default function MobileMapSheet({
                     creator?.displayHandle
                       ? formatSearchItemMetaSubtitle(item.subtitle, creator.displayHandle)
                       : item.subtitle;
+                  const areaCountLabel =
+                    isArea && Number.isFinite(Number(item.landCount))
+                      ? formatRegionCountsLabel(item.landCount, item.sculptureCount)
+                      : '';
+                  const badgeText = isLand
+                    ? 'Land'
+                    : isArt
+                    ? 'Art'
+                    : item.areaLabel || formatLocationCategoryBadge(item.category);
                   return (
-                    <button
+                    <div
                       key={item.id}
-                      type="button"
-                      role="option"
-                      aria-selected={isHighlighted}
-                      data-search-kind={isLand ? 'land' : isArt ? 'art' : item.category || 'place'}
-                      className={`map3d-search-item ${
-                        isLand ? 'is-land-result' : isArt ? 'is-art-result' : ''
+                      className={`map3d-search-item-row ${
+                        isLand ? 'is-land-result' : isArt ? 'is-art-result' : isArea ? 'is-area-result' : ''
                       } ${isHighlighted ? 'is-active' : ''}`.trim()}
                       onMouseEnter={() => setActiveSearchIdx(idx)}
-                      onClick={() => handleSelectMobileSearchResult(item)}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
-                        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textAlign: 'left' }}>
-                          <XeroIcon emoji={isLand ? '🗺️' : isArt ? '🧊' : '📍'} size={12} />
-                          <span>{item.label}</span>
-                        </strong>
-                        <span
-                          className={`badge ${isLand ? 'gold' : isArt ? 'art-badge' : 'teal'}`}
-                          style={{ fontSize: 9.5, flexShrink: 0 }}
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={isHighlighted}
+                        data-search-kind={isLand ? 'land' : isArt ? 'art' : item.category || 'place'}
+                        className={`map3d-search-item ${
+                          isLand ? 'is-land-result' : isArt ? 'is-art-result' : isArea ? 'is-area-result' : ''
+                        } ${isHighlighted ? 'is-active' : ''}`.trim()}
+                        onClick={() => handleSelectMobileSearchResult(item)}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, width: '100%' }}>
+                          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textAlign: 'left' }}>
+                            <XeroIcon emoji={isLand ? '🗺️' : isArt ? '🧊' : '📍'} size={12} />
+                            <span>{item.label}</span>
+                          </strong>
+                          <span
+                            className={`badge ${isLand ? 'gold' : isArt ? 'art-badge' : isArea ? 'region-badge' : 'teal'}`}
+                            style={{ fontSize: 9.5, flexShrink: 0 }}
+                          >
+                            {badgeText}
+                          </span>
+                        </div>
+                        {(creator?.displayHandle || metaSubtitle || areaCountLabel) && (
+                          <span className="map3d-search-subrow is-compact">
+                            {creator?.displayHandle && (
+                              <UserHandleBadge
+                                username={creator.ownerUsername}
+                                avatarImage={creator.avatarImage}
+                                isAiPlaced={creator.isAiPlaced}
+                                showAgentName={creator.showAgentName}
+                                agentName={creator.agentName}
+                                showCollaboratorInfo={false}
+                                size="xs"
+                                className="map3d-search-creator-badge"
+                              />
+                            )}
+                            {creator?.displayHandle && metaSubtitle && (
+                              <span className="map3d-search-subsep" aria-hidden="true">·</span>
+                            )}
+                            {metaSubtitle && (
+                              <span className="mono map3d-search-subtext">{metaSubtitle}</span>
+                            )}
+                            {areaCountLabel && (
+                              <>
+                                {metaSubtitle && (
+                                  <span className="map3d-search-subsep" aria-hidden="true">·</span>
+                                )}
+                                <span
+                                  className={`mono map3d-search-area-count ${
+                                    Number(item.landCount) > 0 ? 'has-lands' : ''
+                                  }`.trim()}
+                                >
+                                  {areaCountLabel}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                        )}
+                      </button>
+                      {canShareArea && (
+                        <button
+                          type="button"
+                          className="map3d-search-share-btn"
+                          aria-label={`Share isometric view of ${item.label}`}
+                          title={`Share isometric region view for ${item.label}`}
+                          onClick={(ev) => {
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            handleShareMobileLocation(item);
+                          }}
                         >
-                          {isLand ? 'Land' : isArt ? 'Art' : item.category}
-                        </span>
-                      </div>
-                      {(creator?.displayHandle || metaSubtitle) && (
-                        <span className="map3d-search-subrow is-compact">
-                          {creator?.displayHandle && (
-                            <UserHandleBadge
-                              username={creator.ownerUsername}
-                              avatarImage={creator.avatarImage}
-                              isAiPlaced={creator.isAiPlaced}
-                              showAgentName={creator.showAgentName}
-                              agentName={creator.agentName}
-                              showCollaboratorInfo={false}
-                              size="xs"
-                              className="map3d-search-creator-badge"
-                            />
-                          )}
-                          {creator?.displayHandle && metaSubtitle && (
-                            <span className="map3d-search-subsep" aria-hidden="true">·</span>
-                          )}
-                          {metaSubtitle && (
-                            <span className="mono map3d-search-subtext">{metaSubtitle}</span>
-                          )}
-                        </span>
+                          <ShareIcon size={13} />
+                        </button>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
             )}
           </div>
         </>
+      )}
+
+      {activeRegion && activeRegionMatch && !searchPopupOpen && (
+        <div
+          className="mobile-active-region-banner"
+          data-testid="mobile-active-region-banner"
+          role="region"
+          aria-label={`Selected area: ${activeRegion.name}`}
+        >
+          <div className="mobile-active-region-copy">
+            <strong>{activeRegion.name}</strong>
+            <span className="mono">
+              {formatLocationCategoryBadge(activeRegion.kind)} ·{' '}
+              {formatRegionCountsLabel(activeRegionMatch.totalLands, activeRegionMatch.totalArtworks)}
+            </span>
+          </div>
+          <div className="mobile-active-region-actions">
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              onClick={() => handleShareMobileLocation(activeRegion)}
+              aria-label={`Share ${activeRegion.name}`}
+            >
+              <ShareIcon size={12} /> Share
+            </button>
+            <button
+              type="button"
+              className={`btn btn-xs ${regionLinkCopied ? 'btn-primary is-copy-confirmed' : ''}`}
+              onClick={async () => {
+                const ctx = mobileSearchContextRef.current;
+                const built = buildRegionShareHubPayload(activeRegion, ctx.parcels || [], ctx.sculptures || []);
+                if (!built?.payload?.shareUrl) return;
+                const ok = await copyToClipboard(built.payload.shareUrl);
+                if (ok) {
+                  recordSharedItem(built.payload, 'copy');
+                  setRegionLinkCopied(true);
+                  setTimeout(() => setRegionLinkCopied(false), 1600);
+                }
+              }}
+            >
+              {regionLinkCopied ? '✓' : 'Copy'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              aria-label={`Clear selected area ${activeRegion.name}`}
+              onClick={() => {
+                setActiveRegion(null);
+                syncRegionUrlParams(null);
+                setMobileSearchQuery('');
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
       )}
 
       <div

@@ -7,6 +7,7 @@ import {
   scaleVoxelsUniformly
 } from '../../../shared/sculpturePlacement.mjs';
 import { parseProfileParamFromLocation } from '../../../shared/profileRules.mjs';
+import { readInitialRegionDeepLink } from '../utils/landSearchHelpers.js';
 import {
   api,
   isTemporaryRetryableError,
@@ -2012,6 +2013,16 @@ export default function MobileStudio({
       // ignore invalid query strings
     }
   }, [snapshotEligible, brush]);
+
+  const autoOpenedRegionMapRef = useRef(false);
+  useEffect(() => {
+    if (autoOpenedRegionMapRef.current) return;
+    if (readInitialRegionDeepLink()) {
+      autoOpenedRegionMapRef.current = true;
+      ar.setMapOpen(true);
+      ar.loadPublicMapData?.();
+    }
+  }, [ar]);
 
   useEffect(() => {
     if (parcelVisit?.parcel?.parcelId) {

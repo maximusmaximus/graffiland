@@ -207,7 +207,17 @@ export default function MapView({
       Number.isFinite(vp.swLng) &&
       Number.isFinite(vp.neLat) &&
       Number.isFinite(vp.neLng) &&
-      ['city', 'neighborhood', 'landmark'].includes(String(searchFocusLocation.category || '').toLowerCase()) &&
+      [
+        'city',
+        'town',
+        'county',
+        'state',
+        'region',
+        'country',
+        'postal',
+        'neighborhood',
+        'landmark'
+      ].includes(String(searchFocusLocation.category || '').toLowerCase()) &&
       typeof map.fitBounds === 'function'
     ) {
       map.fitBounds(
@@ -218,7 +228,21 @@ export default function MapView({
         { padding: [24, 24], maxZoom: 17, animate: true }
       );
     } else if (typeof map.flyTo === 'function') {
-      const z = String(searchFocusLocation.category || '').toLowerCase() === 'city' ? 12 : 17;
+      const cat = String(searchFocusLocation.category || '').toLowerCase();
+      const z =
+        cat === 'country'
+          ? 4
+          : cat === 'state'
+          ? 6
+          : cat === 'region'
+          ? 8
+          : cat === 'county'
+          ? 10
+          : cat === 'city' || cat === 'town'
+          ? 12
+          : cat === 'neighborhood' || cat === 'postal'
+          ? 14
+          : 17;
       map.flyTo([lat, lng], z, { duration: 0.7 });
     }
   }, [searchFocusLocation, beginSuppressAutoView]);

@@ -31,10 +31,23 @@ import XeroIcon from './XeroIcon.jsx';
 const KIND_BADGE = {
   land: { emoji: '🗺️', label: 'Land' },
   sculpture: { emoji: '🧊', label: '3D Art' },
+  region: { emoji: '📍', label: 'Area' },
   profile: { emoji: '👤', label: 'Profile' },
   snapshot: { emoji: '📸', label: 'Snapshot' },
   page: { emoji: '✨', label: 'SPRAY.LAND' }
 };
+
+function stripVersionQueryParam(rawUrl = '') {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    parsed.searchParams.delete('v');
+    return parsed.toString().replace(/\/+$/, '').toLowerCase();
+  } catch {
+    return clean.replace(/([?&])v=[^&]*(&?)/gi, (_, p1, p2) => (p2 ? p1 : '')).toLowerCase();
+  }
+}
 
 function sanitizeFileBase(raw = 'sprayland-share') {
   return (
@@ -386,9 +399,9 @@ export default function ShareHubModal({
 
   const otherSharedItems = useMemo(() => {
     if (!history.length) return [];
-    const activeClean = String(shareUrl || '').split('?v=')[0].toLowerCase();
+    const activeClean = stripVersionQueryParam(shareUrl);
     return history
-      .filter((item) => String(item.shareUrl || '').split('?v=')[0].toLowerCase() !== activeClean)
+      .filter((item) => stripVersionQueryParam(item.shareUrl) !== activeClean)
       .slice(0, 6);
   }, [history, shareUrl]);
 
@@ -602,7 +615,10 @@ export default function ShareHubModal({
                   {activeTarget.title}
                 </strong>
                 <span className="badge teal share-hub-kind-badge">
-                  <XeroIcon emoji={badge.emoji} size={11} /> {badge.label}
+                  <XeroIcon emoji={badge.emoji} size={11} />{' '}
+                  {activeTarget.kind === 'region' && activeTarget.areaLabel
+                    ? activeTarget.areaLabel
+                    : badge.label}
                 </span>
               </div>
               {activeTarget.subtitle && (
@@ -998,7 +1014,7 @@ export default function ShareHubModal({
             </div>
           ) : (
             <p className="share-hub-history-empty" data-testid="share-hub-history-empty">
-              Other lands, models, and profiles you share show up here for quick re-sharing.
+              Other lands, models, areas, and profiles you share show up here for quick re-sharing.
             </p>
           )}
         </div>

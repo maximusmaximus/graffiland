@@ -1,8 +1,153 @@
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import {
+  annotateLocationResultWithRegionStats,
+  buildLocalRegionSearchCandidates,
+  buildRegionAppUrl,
+  buildRegionDisplayTitle,
+  buildRegionOgImageUrl,
+  buildRegionOgShareUrl,
+  buildRegionQueryString,
+  dedupeLocationSubtitle,
+  filterParcelsAndObjectsInRegion,
+  formatLocationCategoryBadge,
+  isAreaLikeSearchQuery,
+  isAreaSearchCategory,
+  isShareableLocationResult,
+  matchesSearchToken,
+  normalizeRegionSpec,
+  parseRegionFromSearchParams,
+  resolveUsStateInfo
+} from '../../../shared/regionShare.mjs';
+import { API_BASE } from './api.js';
+import {
   resolveActorAttribution,
   resolveSafeUserAvatar
 } from '../../../shared/userDisplay.mjs';
+
+export {
+  annotateLocationResultWithRegionStats,
+  buildLocalRegionSearchCandidates,
+  buildRegionDisplayTitle,
+  dedupeLocationSubtitle,
+  filterParcelsAndObjectsInRegion,
+  formatLocationCategoryBadge,
+  isAreaLikeSearchQuery,
+  isAreaSearchCategory,
+  isShareableLocationResult,
+  normalizeRegionSpec,
+  parseRegionFromSearchParams
+};
+
+/**
+ * Formats a concise availability counter string for a region/area search row or HUD card.
+ */
+export function formatRegionCountsLabel(landCount, artworkCount) {
+  const lc = Number(landCount);
+  const ac = Number(artworkCount);
+  if (!Number.isFinite(lc)) return '';
+  if (lc <= 0) return 'Open area · 0 lands yet';
+  const landPart = `${lc} ${lc === 1 ? 'land' : 'lands'}`;
+  const artPart = Number.isFinite(ac) && ac > 0 ? ` · ${ac} ${ac === 1 ? 'art' : 'arts'}` : '';
+  return `${landPart}${artPart}`;
+}
+
+/**
+ * Builds the canonical `ShareHubModal` payload for any searched or active geographic region
+ * (city, town, county, state, neighborhood, ZIP, or location), including its live isometric
+ * 1200x630 PNG OG preview URL, crawler `/share/region` URL, and region land/artwork stats.
+ */
+export function buildRegionShareHubPayload(rawItemOrSpec, parcels = [], sculptures = [], { apiBase = API_BASE } = {}) {
+  if (!rawItemOrSpec || typeof rawItemOrSpec !== 'object') return null;
+  const spec = normalizeRegionSpec({
+    ...rawItemOrSpec,
+    name: rawItemOrSpec.displayTitle || buildRegionDisplayTitle(rawItemOrSpec) || rawItemOrSpec.name || rawItemOrSpec.label
+  });
+  if (!spec) return null;
+  const match = filterParcelsAndObjectsInRegion({
+    parcels: Array.isArray(parcels) ? parcels : [],
+    sculptures: Array.isArray(sculptures) ? sculptures : [],
+    region: spec,
+    maxFeaturedLands: 12,
+    maxObjectsPerLand: 4
+  });
+  const fallbackOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://spray.land';
+  const cleanApi = String(apiBase || fallbackOrigin).replace(/\/+$/, '');
+  const version = match.contentSig;
+  const shareUrl = buildRegionOgShareUrl(spec, { apiOrigin: cleanApi, version });
+  const previewImageUrl = buildRegionOgImageUrl(spec, { apiOrigin: cleanApi, version });
+  const directUrl = buildRegionAppUrl(spec, { origin: fallbackOrigin, pathname: '/' });
+  const countsLabel = formatRegionCountsLabel(match.totalLands, match.totalArtworks);
+  const subtitle = [spec.subtitle, countsLabel].filter(Boolean).join(' · ');
+
+  return {
+    spec,
+    match,
+    payload: {
+      kind: 'region',
+      title: spec.name,
+      subtitle,
+      areaLabel: spec.areaLabel,
+      landCount: match.totalLands,
+      artworkCount: match.totalArtworks,
+      region: spec,
+      version,
+      shareUrl,
+      directUrl,
+      previewImageUrl
+    }
+  };
+}
+
+/**
+ * Softly updates `window.location.search` to mirror the active selected geographic region
+ * (or strips stale region parameters when cleared) without causing a navigation reload.
+ */
+export function syncRegionUrlParams(regionSpec = null) {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const u = new URL(window.location.href);
+    for (const k of ['region', 'area', 'kind', 'sub', 'subtitle', 'bbox']) {
+      u.searchParams.delete(k);
+    }
+    const norm = regionSpec ? normalizeRegionSpec(regionSpec) : null;
+    if (norm) {
+      for (const k of ['parcel', 'land', 'p', 'l', 'sculpture', 's', 'slug', 'lat', 'lng']) {
+        u.searchParams.delete(k);
+      }
+      const qs = new URLSearchParams(buildRegionQueryString(norm));
+      qs.forEach((v, k) => u.searchParams.set(k, v));
+    } else if (!u.searchParams.has('draft') && !u.searchParams.has('parcel')) {
+      u.searchParams.delete('lat');
+      u.searchParams.delete('lng');
+    }
+    window.history.replaceState(window.history.state, '', u.toString());
+  } catch {
+    // ignore restricted browser history states
+  }
+}
+
+export function readInitialRegionDeepLink() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const sp = new URLSearchParams(window.location.search || '');
+    if (
+      sp.get('parcel') ||
+      sp.get('land') ||
+      sp.get('p') ||
+      sp.get('l') ||
+      sp.get('sculpture') ||
+      sp.get('s')
+    ) {
+      return null;
+    }
+    return parseRegionFromSearchParams(sp);
+  } catch {
+    return null;
+  }
+}
 
 function haversineMetersClient(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -313,7 +458,13 @@ export function matchSculpturesLocally(
       const hay = `${titleLower} ${creatorTerms.join(' ')} ${landLower} ${placeLower} ${pidLower} ${descLower}`;
       let hits = 0;
       for (const tok of tokens) {
-        if (hay.includes(tok)) hits += 1;
+        const stateInfo = tok.length === 2 ? resolveUsStateInfo(tok) : null;
+        if (
+          matchesSearchToken(hay, tok) ||
+          (stateInfo && placeLower && matchesSearchToken(placeLower, stateInfo.name.toLowerCase()))
+        ) {
+          hits += 1;
+        }
       }
       if (hits === tokens.length) score = 106 + Math.min(16, hits * 3);
     }
@@ -414,16 +565,25 @@ export function matchVirtualLandsLocally(
   const bLat = hasBias ? Number(bias.lat) : NaN;
   const bLng = hasBias ? Number(bias.lng) : NaN;
 
-  // Build quick map of visible sculpture titles by parcelId
+  // Build quick map of visible sculpture titles & place names by parcelId
   const artTitlesByPid = new Map();
+  const placeHintsByPid = new Map();
   for (const sc of sculptures || []) {
     if (!sc || sc.hidden) continue;
     const pid = String(sc.parcelId || '').toUpperCase();
+    if (!pid) continue;
     const title = String(sc.title || '').trim();
-    if (!pid || !title) continue;
-    const arr = artTitlesByPid.get(pid) || [];
-    arr.push(title);
-    artTitlesByPid.set(pid, arr);
+    if (title) {
+      const arr = artTitlesByPid.get(pid) || [];
+      arr.push(title);
+      artTitlesByPid.set(pid, arr);
+    }
+    const pn = String(sc.placeName || sc.place_name || '').trim();
+    if (pn) {
+      const pArr = placeHintsByPid.get(pid) || [];
+      if (!pArr.includes(pn)) pArr.push(pn);
+      placeHintsByPid.set(pid, pArr);
+    }
   }
 
   const tokens = qLower
@@ -460,6 +620,10 @@ export function matchVirtualLandsLocally(
     const nameLower = displayName.toLowerCase();
     const pidLower = parcelId.toLowerCase();
     const descLower = description.toLowerCase();
+    const placeLower = [parcel.placeName || parcel.place_name || '', ...(placeHintsByPid.get(parcelId) || [])]
+      .filter(Boolean)
+      .join(' · ')
+      .toLowerCase();
     const ownerBare = creator.ownerUsername.toLowerCase();
     const claimantBare = creator.firstClaimantUsername.toLowerCase();
     const agentBare = creator.showAgentName ? creator.agentName.toLowerCase() : '';
@@ -479,14 +643,22 @@ export function matchVirtualLandsLocally(
     else if (pidLower.includes(qLower)) score = 112;
     else if (qNoAt.length >= 2 && ownerSearchTerms.some((t) => t.includes(qNoAt))) score = 106;
     else if (tokens.length > 0) {
-      const hay = `${nameLower} ${pidLower} ${ownerSearchTerms.join(' ')} ${descLower} ${artsLower}`;
+      const hay = `${nameLower} ${pidLower} ${ownerSearchTerms.join(' ')} ${placeLower} ${descLower} ${artsLower}`;
       let hits = 0;
       for (const tok of tokens) {
-        if (hay.includes(tok)) hits += 1;
+        const stateInfo = tok.length === 2 ? resolveUsStateInfo(tok) : null;
+        if (
+          matchesSearchToken(hay, tok) ||
+          (stateInfo && placeLower && matchesSearchToken(placeLower, stateInfo.name.toLowerCase()))
+        ) {
+          hits += 1;
+        }
       }
       if (hits === tokens.length) score = 108 + Math.min(18, hits * 4);
-      else if (hits > 0 && hits / tokens.length >= 0.6) {
+      else if (hits > 0 && tokens.length >= 3 && hits / tokens.length >= 0.6) {
         score = 88 + (hits / tokens.length) * 16;
+      } else if (hits > 0 && tokens.length === 2 && matchesSearchToken(nameLower, tokens[0]) && isAreaLikeSearchQuery(q)) {
+        score = 94;
       }
     }
 
@@ -551,15 +723,87 @@ export function mergeLandAndLocationResults(
   localLands = [],
   remoteResults = [],
   maxTotal = 8,
-  localSculptures = []
+  localSculptures = [],
+  options = {}
 ) {
+  const { query = '', localRegions = [], parcels = [], sculptures = [] } = options || {};
   const seenLandById = new Map();
   const seenArtById = new Map();
   const lands = [];
   const arts = [];
   const places = [];
+  const areaFamily = (cat = '') => (String(cat || '').toLowerCase() === 'town' ? 'city' : String(cat || '').toLowerCase());
 
-  for (const item of [...(localLands || []), ...(localSculptures || []), ...(remoteResults || [])]) {
+  const pushPlace = (rawItem) => {
+    const item =
+      parcels.length > 0 || isShareableLocationResult(rawItem)
+        ? annotateLocationResultWithRegionStats(rawItem, parcels, sculptures)
+        : rawItem;
+    const labelKey = String(item.label || '').trim().toLowerCase();
+    const fam = areaFamily(item.category);
+    const dupIdx = places.findIndex((kept) => {
+      if (item.placeId && kept.placeId && item.placeId === kept.placeId) return true;
+      if (item.id && kept.id && item.id === kept.id) return true;
+      if (!labelKey || String(kept.label || '').trim().toLowerCase() !== labelKey) return false;
+      if (isAreaSearchCategory(kept.category) && isAreaSearchCategory(item.category) && areaFamily(kept.category) === fam) {
+        const kLat = Number(kept.lat);
+        const kLng = Number(kept.lng);
+        const iLat = Number(item.lat);
+        const iLng = Number(item.lng);
+        if (Number.isFinite(kLat) && Number.isFinite(kLng) && Number.isFinite(iLat) && Number.isFinite(iLng)) {
+          const maxDist = kept.category === 'state' ? 350000 : kept.category === 'county' ? 80000 : 25000;
+          return haversineMetersClient(kLat, kLng, iLat, iLng) <= maxDist;
+        }
+        return true;
+      }
+      return false;
+    });
+    if (dupIdx >= 0) {
+      const kept = places[dupIdx];
+      const county = kept.county || item.county || '';
+      const state = kept.state || item.state || '';
+      const mergedSub =
+        county && !String(kept.subtitle || '').toLowerCase().includes(county.toLowerCase())
+          ? dedupeLocationSubtitle([county, state, kept.subtitle], {
+              label: kept.label,
+              fallback: kept.subtitle,
+              maxParts: 3
+            })
+          : kept.subtitle || item.subtitle || '';
+      places[dupIdx] = {
+        ...kept,
+        source:
+          kept.source === 'sprayland-region' && item.source && item.source !== 'sprayland-region' && item.viewport
+            ? item.source
+            : kept.source,
+        subtitle: mergedSub,
+        city: kept.city || item.city || undefined,
+        county: county || undefined,
+        state: state || undefined,
+        stateCode: kept.stateCode || item.stateCode || undefined,
+        country: kept.country || item.country || undefined,
+        viewport: (kept.source !== 'sprayland-region' ? kept.viewport : null) || item.viewport || kept.viewport || undefined,
+        landCount: Math.max(
+          Number.isFinite(Number(kept.landCount)) ? Number(kept.landCount) : -1,
+          Number.isFinite(Number(item.landCount)) ? Number(item.landCount) : -1
+        ) >= 0
+          ? Math.max(Number(kept.landCount) || 0, Number(item.landCount) || 0)
+          : null,
+        sculptureCount: Math.max(
+          Number.isFinite(Number(kept.sculptureCount)) ? Number(kept.sculptureCount) : -1,
+          Number.isFinite(Number(item.sculptureCount)) ? Number(item.sculptureCount) : -1
+        ) >= 0
+          ? Math.max(Number(kept.sculptureCount) || 0, Number(item.sculptureCount) || 0)
+          : null,
+        featuredLandNames:
+          kept.featuredLandNames?.length > 0 ? kept.featuredLandNames : item.featuredLandNames || []
+      };
+      return;
+    }
+    places.push(item);
+  };
+
+  for (const item of [...(localLands || []), ...(localSculptures || []), ...(remoteResults || []), ...(localRegions || [])]) {
     if (!item) continue;
     const isLand = Boolean(item.isVirtualLand || item.category === 'land');
     const isArt = Boolean(!isLand && (item.isSculpture || item.category === 'art'));
@@ -622,17 +866,29 @@ export function mergeLandAndLocationResults(
       if (sid) seenArtById.set(sid, arts.length);
       arts.push(item);
     } else {
-      places.push(item);
+      pushPlace(item);
     }
   }
 
   const keptLands = lands.slice(0, Math.min(arts.length > 0 ? 3 : 4, maxTotal));
   const keptArts = arts.slice(0, Math.min(3, maxTotal));
-  const combinedSpray = [...keptLands, ...keptArts]
-    .sort((a, b) => Number(b._score || b._rank || 0) - Number(a._score || a._rank || 0))
-    .slice(0, Math.min(places.length > 0 ? (arts.length > 0 ? 5 : 4) : maxTotal, maxTotal));
-  const remaining = Math.max(0, maxTotal - combinedSpray.length);
-  return [...combinedSpray, ...places.slice(0, remaining)];
+  const combinedSpray = [...keptLands, ...keptArts].sort(
+    (a, b) => Number(b._score || b._rank || 0) - Number(a._score || a._rank || 0)
+  );
+
+  if (query && isAreaLikeSearchQuery(query)) {
+    const areaHits = places.filter((p) => isAreaSearchCategory(p.category));
+    const otherPlaces = places.filter((p) => !isAreaSearchCategory(p.category));
+    const topAreas = areaHits.slice(0, Math.min(3, maxTotal));
+    return [...topAreas, ...combinedSpray, ...areaHits.slice(topAreas.length), ...otherPlaces].slice(0, maxTotal);
+  }
+
+  const spraySlice = combinedSpray.slice(
+    0,
+    Math.min(places.length > 0 ? (arts.length > 0 ? 5 : 4) : maxTotal, maxTotal)
+  );
+  const remaining = Math.max(0, maxTotal - spraySlice.length);
+  return [...spraySlice, ...places.slice(0, remaining)];
 }
 
 /**
@@ -650,6 +906,11 @@ export function matchesLandFilterQuery(land, rawQuery, liveName = '') {
     land?.curation?.customName,
     land?.parcelId,
     land?.geohash,
+    land?.placeName,
+    land?.place_name,
+    land?.city,
+    land?.county,
+    land?.state,
     land?.description,
     land?.curation?.curationNote,
     land?.ownerUsername,
@@ -703,7 +964,13 @@ export function matchesSculptureFilterQuery(sculpture, rawQuery, landName = '') 
  */
 export function resolveZoomForSearchCategory(category = '') {
   const c = String(category || '').toLowerCase();
+  if (c === 'country') return 4.2;
+  if (c === 'state') return 6.4;
+  if (c === 'region') return 8.2;
+  if (c === 'county') return 10.2;
   if (c === 'city') return 12.6;
+  if (c === 'town') return 13.2;
+  if (c === 'postal') return 13.6;
   if (c === 'neighborhood') return 15.2;
   if (c === 'landmark') return 16.8;
   if (c === 'land' || c === 'parcel') return 18.0;

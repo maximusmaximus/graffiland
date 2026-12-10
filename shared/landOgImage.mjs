@@ -1,5 +1,13 @@
 import { buildParcelShareUrl, resolveLandDisplayName, slugifyLandTitle } from './landVolume.mjs';
 import {
+  buildRegionAppUrl,
+  buildRegionOgImageUrl,
+  buildRegionOgShareUrl,
+  filterParcelsAndObjectsInRegion,
+  formatLocationCategoryBadge,
+  normalizeRegionSpec
+} from './regionShare.mjs';
+import {
   OG_BRAND_LOCKUP_DATA,
   OG_FONT_META_DATA,
   OG_FONT_TITLE_DATA
@@ -2187,7 +2195,7 @@ function drawFaceted3dMonument(canvas, cam, { x, y, z, radius, height, yawRad, r
 function drawNonOverlappingNameplates(
   canvas,
   entries,
-  { minX = 44, maxX = 1156, minY = 128, maxY = 508, avoidBoxes = [] } = {}
+  { minX = 44, maxX = 1156, minY = 128, maxY = 508, avoidBoxes = [], maxLabelWidth = 200 } = {}
 ) {
   if (!entries.length) return;
   const fontSize = 13;
@@ -2202,7 +2210,7 @@ function drawNonOverlappingNameplates(
 
   for (let idx = 0; idx < ordered.length; idx += 1) {
     const entry = ordered[idx];
-    const label = canvas.fitTextWithEllipsis(entry.title, fontSize, 200, 0.2);
+    const label = canvas.fitTextWithEllipsis(entry.title, fontSize, maxLabelWidth, 0.2);
     if (!label) continue;
     const tw = canvas.measureText(label, fontSize, 0.2);
     const pillW = Math.ceil(tw + padX * 2 + 12);
@@ -3557,4 +3565,838 @@ export function injectOgMetaIntoSpaHtml(indexHtml, meta = null) {
     return stripped.replace(/<\/head>/i, `${injectedBlock}\n  </head>`);
   }
   return `${injectedBlock}\n${stripped}`;
+}
+
+const REGION_PRISM_PALETTE = [
+  [0, 245, 212],   // electric cyan
+  [255, 209, 102], // solar gold
+  [255, 62, 148],  // neon magenta
+  [178, 120, 255], // ultraviolet
+  [56, 189, 248],  // laser sky
+  [52, 211, 153]   // spray emerald
+];
+
+function computeRegionVoxelBounds(voxels = []) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (const v of voxels) {
+    const x = Number(v?.x);
+    const y = Number(v?.y);
+    const z = Number(v?.z);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, minY, minZ, maxX, maxY, maxZ };
+}
+
+function drawDashedIsoPlotOutline(canvas, cam, cx, cz, halfW, halfD, rgb = [0, 245, 212], alpha = 0.22) {
+  const corners = [
+    cam.project2d(cx - halfW, 0.02, cz - halfD),
+    cam.project2d(cx + halfW, 0.02, cz - halfD),
+    cam.project2d(cx + halfW, 0.02, cz + halfD),
+    cam.project2d(cx - halfW, 0.02, cz + halfD)
+  ];
+  canvas.fillPolygon(corners, rgb[0], rgb[1], rgb[2], alpha * 0.16);
+  const segs = 5;
+  for (let side = 0; side < 4; side += 1) {
+    const a = corners[side];
+    const b = corners[(side + 1) % 4];
+    for (let s = 0; s < segs; s += 1) {
+      const t0 = s / segs;
+      const t1 = (s + 0.56) / segs;
+      canvas.drawLine(
+        a[0] + (b[0] - a[0]) * t0,
+        a[1] + (b[1] - a[1]) * t0,
+        a[0] + (b[0] - a[0]) * t1,
+        a[1] + (b[1] - a[1]) * t1,
+        1.2,
+        rgb[0],
+        rgb[1],
+        rgb[2],
+        alpha
+      );
+    }
+  }
+}
+
+function layoutRegionLandsOnSlab(lands = [], halfSlabX = 18, halfSlabZ = 14) {
+  const count = lands.length;
+  if (count === 0) return [];
+  const halfFoot = count === 1 ? 4.4 : count === 2 ? 3.5 : count <= 4 ? 2.9 : count <= 6 ? 2.45 : 2.1;
+  const baseH = count === 1 ? 5.6 : count === 2 ? 4.6 : count <= 4 ? 4.0 : 3.4;
+  const padX = halfFoot + 2.1;
+  const padZ = halfFoot + 1.8;
+  const usableX = Math.max(4, halfSlabX - padX);
+  const usableZ = Math.max(3, halfSlabZ - padZ);
+
+  if (count === 1) {
+    return [{ entry: lands[0], x: 0, z: 0, halfW: halfFoot, halfD: halfFoot, height: baseH }];
+  }
+
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (const l of lands) {
+    if (l.lat < minLat) minLat = l.lat;
+    if (l.lat > maxLat) maxLat = l.lat;
+    if (l.lng < minLng) minLng = l.lng;
+    if (l.lng > maxLng) maxLng = l.lng;
+  }
+  const spanLat = maxLat - minLat;
+  const spanLng = maxLng - minLng;
+  const collapsedGeo = spanLat < 0.00015 && spanLng < 0.00015;
+
+  const nodes = lands.map((entry, idx) => {
+    let x;
+    let z;
+    if (collapsedGeo) {
+      const ang = (idx / count) * Math.PI * 2 + 0.45;
+      x = Math.cos(ang) * usableX * 0.62;
+      z = Math.sin(ang) * usableZ * 0.62;
+    } else if (count === 2) {
+      const dx = entry.lng - (minLng + maxLng) / 2;
+      const dz = -((entry.lat - (minLat + maxLat) / 2));
+      const len = Math.hypot(dx, dz) || 1;
+      x = (dx / len) * Math.min(usableX * 0.72, 7.6);
+      z = (dz / len) * Math.min(usableZ * 0.56, 4.2);
+    } else {
+      const nx = spanLng > 0.00015 ? ((entry.lng - minLng) / spanLng) * 2 - 1 : ((idx % 3) - 1) * 0.55;
+      const nz = spanLat > 0.00015 ? -(((entry.lat - minLat) / spanLat) * 2 - 1) : (idx % 2 === 0 ? -0.45 : 0.45);
+      x = nx * usableX * 0.84;
+      z = nz * usableZ * 0.82;
+    }
+    const artBoost = Math.min(1.6, Math.sqrt(Math.max(0, entry.sculptureCount)) * 0.55);
+    return {
+      entry,
+      x,
+      z,
+      halfW: halfFoot,
+      halfD: halfFoot,
+      height: Number((baseH + artBoost).toFixed(2))
+    };
+  });
+
+  // Gently relax overlapping plots so every prism and key object reads crisply in isometric view
+  const minDist = halfFoot * 2.82;
+  for (let iter = 0; iter < 30; iter += 1) {
+    let moved = false;
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const a = nodes[i];
+        const b = nodes[j];
+        let dx = b.x - a.x;
+        let dz = b.z - a.z;
+        let d = Math.hypot(dx, dz);
+        if (d < 0.01) {
+          const ang = (i * 2.39996 + j) % (Math.PI * 2);
+          dx = Math.cos(ang);
+          dz = Math.sin(ang);
+          d = 1;
+        }
+        if (d < minDist) {
+          const push = (minDist - d) * 0.52;
+          const ux = dx / d;
+          const uz = dz / d;
+          a.x = Math.max(-usableX, Math.min(usableX, a.x - ux * push));
+          a.z = Math.max(-usableZ, Math.min(usableZ, a.z - uz * push));
+          b.x = Math.max(-usableX, Math.min(usableX, b.x + ux * push));
+          b.z = Math.max(-usableZ, Math.min(usableZ, b.z + uz * push));
+          moved = true;
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  return nodes;
+}
+
+/**
+ * Builds Open Graph & Twitter/X `summary_large_image` metadata for a shared geographic
+ * area/region view (city, town, county, state, neighborhood, ZIP, or location).
+ */
+export function buildRegionOgMetadata({
+  region = null,
+  parcels = [],
+  sculptures = [],
+  apiOrigin = 'https://api.spray.land',
+  publicUrl = 'https://spray.land',
+  matched: precomputedMatch = null
+} = {}) {
+  const spec = normalizeRegionSpec(region || precomputedMatch?.region);
+  const cleanApi = String(apiOrigin || 'https://api.spray.land').replace(/\/+$/, '');
+  const cleanPublic = String(publicUrl || 'https://spray.land').replace(/\/+$/, '');
+  if (!spec) {
+    return null;
+  }
+
+  const matched =
+    precomputedMatch && precomputedMatch.region
+      ? precomputedMatch
+      : filterParcelsAndObjectsInRegion({
+          parcels,
+          sculptures,
+          region: spec,
+          maxFeaturedLands: 12,
+          maxObjectsPerLand: 4
+        });
+
+  const { totalLands, totalArtworks, featuredLandNames, featuredObjectTitles, contentSig } = matched;
+  const shortVer = buildShortOgShareVersion(contentSig, '');
+  const sharePageUrl = buildRegionOgShareUrl(spec, { apiOrigin: cleanApi, version: shortVer });
+  const targetAppUrl = buildRegionAppUrl(spec, { origin: cleanPublic, pathname: '/' });
+  const ogImageUrl = buildRegionOgImageUrl(spec, { apiOrigin: cleanApi, version: contentSig });
+  const kindLabel = spec.areaLabel || formatLocationCategoryBadge(spec.kind);
+  const subClause = spec.subtitle ? ` (${spec.subtitle})` : '';
+
+  const ogTitle =
+    totalLands > 0
+      ? truncateCleanText(
+          `${spec.name} — ${totalLands} 3D Land${totalLands === 1 ? '' : 's'} on SPRAY.LAND`,
+          110
+        )
+      : truncateCleanText(`${spec.name} — 3D Isometric Area Map on SPRAY.LAND`, 110);
+
+  const landHighlight =
+    featuredLandNames.length > 0 ? ` featuring ${featuredLandNames.slice(0, 3).join(', ')}` : '';
+  const objHighlight =
+    featuredObjectTitles.length > 0
+      ? ` with ${featuredObjectTitles.slice(0, 3).join(', ')}`
+      : '';
+
+  const ogDescription =
+    totalLands > 0
+      ? truncateCleanText(
+          `Explore ${totalLands} 3D land${totalLands === 1 ? '' : 's'}${
+            totalArtworks > 0 ? ` and ${totalArtworks} artwork${totalArtworks === 1 ? '' : 's'}` : ''
+          } in ${spec.name}${subClause}${landHighlight}${objHighlight} in isometric 3D on SPRAY.LAND.`,
+          240
+        )
+      : truncateCleanText(
+          `Explore ${spec.name}${subClause} (${kindLabel}) in isometric 3D on SPRAY.LAND. Claim the first 3D land, paint in AR, or send your AI agent to build here.`,
+          240
+        );
+
+  const ogImageAlt =
+    totalLands > 0
+      ? truncateCleanText(
+          `Isometric 3D region map of ${spec.name} showing ${totalLands} land${
+            totalLands === 1 ? '' : 's'
+          }${landHighlight}${objHighlight} on SPRAY.LAND`,
+          190
+        )
+      : truncateCleanText(
+          `Isometric 3D region map of ${spec.name}${subClause} ready for new 3D lands on SPRAY.LAND`,
+          190
+        );
+
+  return {
+    region: spec,
+    totalLands,
+    totalArtworks,
+    contentSig,
+    shareVersion: shortVer,
+    sharePageUrl,
+    targetAppUrl,
+    publicUrl: cleanPublic,
+    ogImageUrl,
+    ogImageMime: 'image/png',
+    ogTitle,
+    ogDescription,
+    ogImageAlt
+  };
+}
+
+/**
+ * Builds an Open Graph + Twitter/X Card redirect HTML page for `/share/region?...`.
+ */
+export function buildRegionSharePageHtml({
+  region = null,
+  parcels = [],
+  sculptures = [],
+  apiOrigin = 'https://api.spray.land',
+  publicUrl = 'https://spray.land',
+  matched = null
+} = {}) {
+  const meta = buildRegionOgMetadata({ region, parcels, sculptures, apiOrigin, publicUrl, matched });
+  if (!meta) return '';
+  const safeTitle = escapeHtmlAttr(meta.ogTitle);
+  const safeDesc = escapeHtmlAttr(meta.ogDescription);
+  const safeAlt = escapeHtmlAttr(meta.ogImageAlt);
+  const safeImage = escapeHtmlAttr(meta.ogImageUrl);
+  const safeShareUrl = escapeHtmlAttr(meta.sharePageUrl);
+  const safeAppUrl = escapeHtmlAttr(meta.targetAppUrl);
+  const safePublic = escapeHtmlAttr(meta.publicUrl);
+  const safeRegionName = escapeHtmlAttr(meta.region.name);
+  const safeRedirectLiteral = JSON.stringify(meta.targetAppUrl).replace(/</g, '\\u003c');
+
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${safeTitle}</title>
+    <meta name="description" content="${safeDesc}" />
+    <link rel="icon" type="image/png" href="${safePublic}/favicon-32.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="SPRAY.LAND" />
+    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:description" content="${safeDesc}" />
+    <meta property="og:url" content="${safeShareUrl}" />
+    <meta property="og:image" content="${safeImage}" />
+    <meta property="og:image:url" content="${safeImage}" />
+    <meta property="og:image:secure_url" content="${safeImage}" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="${OG_WIDTH}" />
+    <meta property="og:image:height" content="${OG_HEIGHT}" />
+    <meta property="og:image:alt" content="${safeAlt}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@sprayland" />
+    <meta name="twitter:title" content="${safeTitle}" />
+    <meta name="twitter:description" content="${safeDesc}" />
+    <meta name="twitter:image" content="${safeImage}" />
+    <meta name="twitter:image:alt" content="${safeAlt}" />
+    <meta http-equiv="refresh" content="0;url=${safeAppUrl}" />
+    <link rel="canonical" href="${safeAppUrl}" />
+    <script>window.location.replace(${safeRedirectLiteral});</script>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #060a14; color: #f3f6ff; font-family: system-ui, sans-serif; text-align: center; }
+      main { max-width: 640px; }
+      img { width: 100%; height: auto; border-radius: 12px; border: 1px solid rgba(0, 245, 212, 0.34); margin-bottom: 16px; }
+      a { color: #00f5d4; font-weight: 700; }
+      p { color: #c7d4eb; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="${safeImage}" alt="${safeAlt}" width="${OG_WIDTH}" height="${OG_HEIGHT}" />
+      <h1>${safeRegionName}</h1>
+      <p>${safeDesc}</p>
+      <p>Opening isometric map of <strong>${safeRegionName}</strong> on <a href="${safeAppUrl}">SPRAY.LAND</a>…</p>
+    </main>
+  </body>
+</html>`;
+}
+
+/**
+ * Renders a crisp 1200x630 PNG Open Graph & X.com isometric region card displaying the lands
+ * available in the requested city, county, state, or location alongside their key 3D objects
+ * (sampled shaded voxel sculptures, decoded PNG preview cards, or faceted holo-monuments),
+ * non-overlapping leader labels, and the official SPRAY.LAND lockup inside `OG_SAFE_ZONES`.
+ */
+export async function renderRegionOgPng({
+  region = null,
+  parcels = [],
+  sculptures = [],
+  matched: precomputedMatch = null
+} = {}) {
+  const spec = normalizeRegionSpec(region || precomputedMatch?.region);
+  if (!spec) {
+    return renderBrandLogoOgPng();
+  }
+  const matched =
+    precomputedMatch && precomputedMatch.region
+      ? precomputedMatch
+      : filterParcelsAndObjectsInRegion({
+          parcels,
+          sculptures,
+          region: spec,
+          maxFeaturedLands: 8,
+          maxObjectsPerLand: 3
+        });
+
+  const shownLands = (matched.lands || []).slice(0, 8);
+  const assets = await getDecodedBrandAssets();
+  const canvas = createCanvas(OG_WIDTH, OG_HEIGHT, assets);
+  const accentRgb = [0, 245, 212];
+
+  // 1. Sleek midnight backdrop matching SPRAY.LAND OG aesthetic
+  paintMidnightBackdrop(canvas, {
+    spotlightX: 590,
+    spotlightY: 315,
+    primaryGlow: [0, 245, 212],
+    secondaryGlow: shownLands.length > 0 ? [255, 62, 148] : [56, 189, 248],
+    showGrid: false
+  });
+
+  // 2. Isometric regional slab & camera strictly framed inside X.com-safe stage bounds
+  const halfSlabX = 20;
+  const halfSlabZ = 13.5;
+  const slabDepth = 0.95;
+  const pointsToFit = [
+    [-halfSlabX, -slabDepth, -halfSlabZ],
+    [halfSlabX, -slabDepth, -halfSlabZ],
+    [halfSlabX, -slabDepth, halfSlabZ],
+    [-halfSlabX, -slabDepth, halfSlabZ],
+    [-halfSlabX * 0.72, 5.2, -halfSlabZ * 0.72],
+    [halfSlabX * 0.72, 5.2, -halfSlabZ * 0.72],
+    [halfSlabX * 0.72, 5.2, halfSlabZ * 0.72],
+    [-halfSlabX * 0.72, 5.2, halfSlabZ * 0.72]
+  ];
+  const cam = buildFittedPerspectiveCamera({
+    pointsToFit,
+    targetX: 0,
+    targetY: 1.4,
+    targetZ: 0.35,
+    azimuthDeg: 32,
+    elevationDeg: 26,
+    stageLeft: OG_SAFE_ZONES.stageLeftX + 12,
+    stageRight: OG_SAFE_ZONES.stageRightX - 12,
+    stageTop: OG_SAFE_ZONES.stageTopY + 4,
+    stageBottom: OG_SAFE_ZONES.stageBottomY + 8,
+    fovDeg: 27,
+    padding: -0.02
+  });
+
+  // Subtle ambient exterior radar grid
+  const extX = halfSlabX * 1.55;
+  const extZ = halfSlabZ * 1.55;
+  for (let i = -5; i <= 5; i += 1) {
+    const t = i / 5;
+    const fade = 1 - Math.abs(t) * 0.72;
+    const a1 = cam.project2d(-extX, -slabDepth, t * extZ);
+    const a2 = cam.project2d(extX, -slabDepth, t * extZ);
+    canvas.drawLine(a1[0], a1[1], a2[0], a2[1], 1, 0, 245, 212, 0.05 * fade);
+    const b1 = cam.project2d(t * extX, -slabDepth, -extZ);
+    const b2 = cam.project2d(t * extX, -slabDepth, extZ);
+    canvas.drawLine(b1[0], b1[1], b2[0], b2[1], 1, 0, 245, 212, 0.05 * fade);
+  }
+
+  // Regional isometric map tile corners
+  const topSlab = [
+    [-halfSlabX, 0, -halfSlabZ],
+    [halfSlabX, 0, -halfSlabZ],
+    [halfSlabX, 0, halfSlabZ],
+    [-halfSlabX, 0, halfSlabZ]
+  ];
+  const botSlab = topSlab.map(([x, , z]) => [x, -slabDepth, z]);
+  const ts2 = topSlab.map(([x, y, z]) => cam.project2d(x, y, z));
+  const bs2 = botSlab.map(([x, y, z]) => cam.project2d(x, y, z));
+
+  const slabCenterPx = cam.project2d(0, 0, 0);
+  canvas.fillSoftEllipse(slabCenterPx[0], slabCenterPx[1] + 24, 480, 140, 2, 6, 18, 0.72, 1.6);
+  canvas.fillSoftEllipse(slabCenterPx[0], slabCenterPx[1], 420, 128, 0, 245, 212, 0.12, 1.9);
+
+  // Draw slab beveled front thickness sides
+  const slabSides = [
+    { a: 1, b: 2, rgb: [12, 52, 74] },
+    { a: 2, b: 3, rgb: [9, 38, 58] },
+    { a: 3, b: 0, rgb: [10, 44, 66] }
+  ];
+  for (const s of slabSides) {
+    canvas.fillPolygon([ts2[s.a], ts2[s.b], bs2[s.b], bs2[s.a]], s.rgb[0], s.rgb[1], s.rgb[2], 0.92);
+    canvas.drawLine(bs2[s.a][0], bs2[s.a][1], bs2[s.b][0], bs2[s.b][1], 1.3, 0, 245, 212, 0.28);
+  }
+
+  // Top translucent map ground pad
+  canvas.fillPolygon(ts2, 9, 19, 38, 0.88);
+  canvas.fillPolygon(ts2, 0, 220, 210, 0.065);
+
+  // Subtle regional street/coordinate grid on top of slab
+  const cols = 8;
+  const rows = 6;
+  for (let i = 1; i < cols; i += 1) {
+    const x = -halfSlabX + (halfSlabX * 2 * i) / cols;
+    const p1 = cam.project2d(x, 0.01, -halfSlabZ);
+    const p2 = cam.project2d(x, 0.01, halfSlabZ);
+    canvas.drawLine(p1[0], p1[1], p2[0], p2[1], 1, 100, 210, 235, i === cols / 2 ? 0.18 : 0.09);
+  }
+  for (let j = 1; j < rows; j += 1) {
+    const z = -halfSlabZ + (halfSlabZ * 2 * j) / rows;
+    const p1 = cam.project2d(-halfSlabX, 0.01, z);
+    const p2 = cam.project2d(halfSlabX, 0.01, z);
+    canvas.drawLine(p1[0], p1[1], p2[0], p2[1], 1, 100, 210, 235, j === rows / 2 ? 0.18 : 0.09);
+  }
+  // Glowing outer rim of the isometric regional map slab
+  for (let side = 0; side < 4; side += 1) {
+    const a = ts2[side];
+    const b = ts2[(side + 1) % 4];
+    canvas.drawLine(a[0], a[1], b[0], b[1], 4.2, 0, 245, 212, 0.12);
+    canvas.drawLine(a[0], a[1], b[0], b[1], 1.8, 0, 245, 212, 0.62);
+  }
+
+  // 3. Subtle North compass indicator tucked near the back corner of the slab
+  const northCorner = cam.project2d(0, 0.05, -halfSlabZ + 1.2);
+  const northTip = cam.project2d(0, 0.05, -halfSlabZ - 0.65);
+  canvas.drawLine(northCorner[0], northCorner[1], northTip[0], northTip[1], 2, 0, 245, 212, 0.72);
+  canvas.drawAtlasText('N', northTip[0] - 4, northTip[1] - 16, 12, 165, 243, 252, { alpha: 0.85 });
+
+  // 4. Decode up to 4 compact PNG thumbnails for non-voxel sculptures in matched lands
+  const decodedThumbs = new Map();
+  let thumbBudget = 4;
+  for (const landEntry of shownLands) {
+    if (thumbBudget <= 0) break;
+    for (const obj of (landEntry.keyObjects || []).slice(0, 2)) {
+      if (thumbBudget <= 0) break;
+      if (Array.isArray(obj.voxels) && obj.voxels.length > 0) continue;
+      const rawUrl = String(obj.ogPreviewUrl || obj.previewDataUrl || '').trim();
+      if (!rawUrl || !rawUrl.startsWith('data:image/png')) continue;
+      try {
+        const dec = decodeOgImageDataUrl(rawUrl, { maxBytes: 450000 });
+        if (dec?.bytes?.length) {
+          const rgba = await decodePngToRgba(dec.bytes, { maxDim: 220 });
+          if (rgba?.width > 0 && rgba?.height > 0) {
+            decodedThumbs.set(obj.id, rgba);
+            thumbBudget -= 1;
+          }
+        }
+      } catch {
+        // Fall back to faceted 3D monument on unsupported/corrupt PNG
+      }
+    }
+  }
+
+  // 5. Place lands & key objects in isometric 3D space
+  const nameplateQueue = [];
+  const avoidBoxes = [];
+  const nodes = layoutRegionLandsOnSlab(shownLands, halfSlabX, halfSlabZ);
+
+  if (nodes.length <= 2) {
+    const openHints =
+      nodes.length === 0
+        ? [
+            [-9.5, -5.2],
+            [9.5, -5.2],
+            [-9.2, 5.4],
+            [9.2, 5.4]
+          ]
+        : [
+            [-11.8, -6.2],
+            [11.8, -5.8],
+            [-11.2, 6.2],
+            [11.5, 6.1]
+          ];
+    for (const [hx, hz] of openHints) {
+      drawDashedIsoPlotOutline(canvas, cam, hx, hz, 2.5, 2.5, [0, 245, 212], 0.24);
+    }
+  }
+
+  // Draw subtle isometric connector paths linking each land to its nearest neighbor
+  if (nodes.length >= 2) {
+    const drawnPairs = new Set();
+    for (let i = 0; i < nodes.length; i += 1) {
+      let bestJ = -1;
+      let bestD = Infinity;
+      for (let j = 0; j < nodes.length; j += 1) {
+        if (i === j) continue;
+        const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].z - nodes[j].z);
+        if (d < bestD) {
+          bestD = d;
+          bestJ = j;
+        }
+      }
+      if (bestJ >= 0) {
+        const key = i < bestJ ? `${i}:${bestJ}` : `${bestJ}:${i}`;
+        if (!drawnPairs.has(key)) {
+          drawnPairs.add(key);
+          const pA = cam.project2d(nodes[i].x, 0.04, nodes[i].z);
+          const pB = cam.project2d(nodes[bestJ].x, 0.04, nodes[bestJ].z);
+          canvas.drawLine(pA[0], pA[1], pB[0], pB[1], 1.5, 0, 245, 212, 0.28);
+        }
+      }
+    }
+  }
+
+  if (nodes.length > 0) {
+    const sortedNodes = nodes
+      .map((node, origIdx) => ({
+        node,
+        origIdx,
+        rgb: REGION_PRISM_PALETTE[origIdx % REGION_PRISM_PALETTE.length],
+        depth: cam.project(node.x, node.height * 0.4, node.z)[2]
+      }))
+      .sort((a, b) => b.depth - a.depth);
+
+    const maxVoxPerObj = Math.max(36, Math.min(130, Math.floor(420 / Math.max(1, sortedNodes.length))));
+
+    for (const { node, origIdx, rgb } of sortedNodes) {
+      const { entry, x, z, halfW, halfD, height } = node;
+      const basePts = [
+        [x - halfW, 0.04, z - halfD],
+        [x + halfW, 0.04, z - halfD],
+        [x + halfW, 0.04, z + halfD],
+        [x - halfW, 0.04, z + halfD]
+      ];
+      const topPts = basePts.map(([bx, , bz]) => [bx, height, bz]);
+      const b2 = basePts.map(([bx, by, bz]) => cam.project2d(bx, by, bz));
+      const t2 = topPts.map(([tx, ty, tz]) => cam.project2d(tx, ty, tz));
+
+      // Floor ambient glow & tinted translucent prism pad
+      const [fx, fy, , fScale] = cam.project(x, 0.04, z);
+      const glowR = Math.max(26, halfW * fScale * 1.4);
+      canvas.fillSoftEllipse(fx, fy + 3, glowR, Math.max(10, glowR * 0.36), rgb[0], rgb[1], rgb[2], 0.2, 1.7);
+      canvas.fillPolygon(b2, 10, 24, 46, 0.78);
+      canvas.fillPolygon(b2, rgb[0], rgb[1], rgb[2], 0.22);
+
+      // Clean crosshatch inside each land footprint
+      const midN = cam.project2d(x, 0.05, z - halfD);
+      const midS = cam.project2d(x, 0.05, z + halfD);
+      const midW = cam.project2d(x - halfW, 0.05, z);
+      const midE = cam.project2d(x + halfW, 0.05, z);
+      canvas.drawLine(midN[0], midN[1], midS[0], midS[1], 0.9, rgb[0], rgb[1], rgb[2], 0.28);
+      canvas.drawLine(midW[0], midW[1], midE[0], midE[1], 0.9, rgb[0], rgb[1], rgb[2], 0.28);
+
+      // Back translucent walls (facing away from azimuth 34 deg)
+      for (const [a, b] of [
+        [0, 1],
+        [3, 0]
+      ]) {
+        canvas.fillPolygon([b2[a], b2[b], t2[b], t2[a]], rgb[0], rgb[1], rgb[2], 0.075);
+        canvas.drawLine(b2[a][0], b2[a][1], b2[b][0], b2[b][1], 1.4, rgb[0], rgb[1], rgb[2], 0.45);
+        canvas.drawLine(t2[a][0], t2[a][1], t2[b][0], t2[b][1], 1.1, rgb[0], rgb[1], rgb[2], 0.32);
+      }
+      canvas.drawLine(b2[0][0], b2[0][1], t2[0][0], t2[0][1], 1.15, rgb[0], rgb[1], rgb[2], 0.36);
+
+      // Render key objects anchored right inside the land prism
+      const keyObjs = (entry.keyObjects || []).slice(0, nodes.length <= 4 ? 3 : 2);
+      const slotOffsets =
+        keyObjs.length <= 1
+          ? [[0, 0]]
+          : keyObjs.length === 2
+          ? [
+              [-halfW * 0.42, -halfD * 0.14],
+              [halfW * 0.42, halfD * 0.18]
+            ]
+          : [
+              [0, -halfD * 0.36],
+              [-halfW * 0.42, halfD * 0.3],
+              [halfW * 0.42, halfD * 0.3]
+            ];
+
+      if (keyObjs.length > 0) {
+        const objDrawList = keyObjs
+          .map((obj, oi) => {
+            const [ox, oz] = slotOffsets[oi] || [0, 0];
+            return {
+              obj,
+              oi,
+              wx: x + ox,
+              wz: z + oz,
+              objRgb: oi === 0 ? rgb : REGION_PRISM_PALETTE[(origIdx + oi + 1) % REGION_PRISM_PALETTE.length],
+              depth: cam.project(x + ox, height * 0.35, z + oz)[2]
+            };
+          })
+          .sort((a, b) => b.depth - a.depth);
+
+        const targetSpan = keyObjs.length === 1 ? halfW * 1.28 : keyObjs.length === 2 ? halfW * 0.84 : halfW * 0.68;
+        const targetH = keyObjs.length === 1 ? height * 0.72 : height * 0.56;
+
+        for (const item of objDrawList) {
+          const vox = Array.isArray(item.obj.voxels) ? item.obj.voxels : [];
+          const vb = vox.length > 0 ? computeRegionVoxelBounds(vox) : null;
+          const thumb = decodedThumbs.get(item.obj.id) || null;
+
+          if (vb) {
+            const sx = Math.max(0.2, vb.maxX - vb.minX);
+            const sy = Math.max(0.2, vb.maxY - vb.minY);
+            const sz = Math.max(0.2, vb.maxZ - vb.minZ);
+            const fit = Math.min(targetSpan / Math.max(sx, sz), targetH / sy);
+            const midX = (vb.minX + vb.maxX) * 0.5;
+            const midZ = (vb.minZ + vb.maxZ) * 0.5;
+            const step = vox.length > maxVoxPerObj ? Math.ceil(vox.length / maxVoxPerObj) : 1;
+            const sampled = [];
+            for (let vi = 0; vi < vox.length; vi += step) {
+              const v = vox[vi];
+              const px = item.wx + (Number(v.x) - midX) * fit;
+              const py = 0.08 + (Number(v.y) - vb.minY) * fit;
+              const pz = item.wz + (Number(v.z) - midZ) * fit;
+              sampled.push({
+                px,
+                py,
+                pz,
+                depth: cam.project(px, py, pz)[2],
+                rgb: parseHexRgb(v.color, item.objRgb)
+              });
+            }
+            sampled.sort((a, b) => b.depth - a.depth);
+            const cHalf = Math.max(
+              targetSpan * 0.045,
+              Math.min(targetSpan * 0.14, (targetSpan / Math.max(3.5, Math.cbrt(sampled.length) * 1.6)) * 0.54)
+            );
+            for (const sv of sampled) {
+              drawShaded3dBox(canvas, cam, {
+                cx: sv.px,
+                cy: sv.py + cHalf,
+                cz: sv.pz,
+                hx: cHalf,
+                hy: cHalf,
+                hz: cHalf,
+                rgb: sv.rgb,
+                alpha: 0.97
+              });
+            }
+          } else if (thumb) {
+            const [gx, gy] = cam.project(item.wx, 0.08, item.wz);
+            const cardH = nodes.length === 1 ? 104 : nodes.length <= 3 ? 72 : 54;
+            const cardW = Math.round(cardH * Math.max(0.85, Math.min(1.45, thumb.width / thumb.height)));
+            const anchorPt = cam.project2d(item.wx, targetH * 0.62, item.wz);
+            const cx = Math.max(46, Math.min(OG_WIDTH - 46 - cardW, anchorPt[0] - cardW / 2));
+            const cy = Math.max(OG_SAFE_ZONES.stageTopY + 12, Math.min(gy - cardH - 8, anchorPt[1] - cardH * 0.55));
+            canvas.drawLine(gx, gy, cx + cardW / 2, cy + cardH, 1.5, item.objRgb[0], item.objRgb[1], item.objRgb[2], 0.8);
+            canvas.fillRoundedRect(cx, cy, cardW, cardH, 8, 8, 15, 30, 0.95);
+            canvas.drawRgbaSprite(thumb, cx + 2, cy + 2, cardW - 4, cardH - 4, { alpha: 1, clipRadius: 6 });
+            canvas.strokeRoundedRect(cx, cy, cardW, cardH, 8, 1.6, item.objRgb[0], item.objRgb[1], item.objRgb[2], 0.9);
+            avoidBoxes.push({ x0: cx, y0: cy, x1: cx + cardW, y1: cy + cardH });
+          } else {
+            drawFaceted3dMonument(canvas, cam, {
+              x: item.wx,
+              y: 0.06,
+              z: item.wz,
+              radius: Math.max(0.58, targetSpan * 0.34),
+              height: Math.max(1.5, targetH * (item.oi === 0 ? 1 : 0.82)),
+              yawRad: 0.45 + origIdx * 0.6 + item.oi * 0.9,
+              rgb: item.objRgb,
+              variant: origIdx + item.oi
+            });
+          }
+        }
+      } else {
+        // Open claimed parcel beacon
+        drawFaceted3dMonument(canvas, cam, {
+          x,
+          y: 0.06,
+          z,
+          radius: Math.max(0.55, halfW * 0.24),
+          height: Math.max(1.6, height * 0.48),
+          yawRad: 0.4 + origIdx * 0.5,
+          rgb,
+          variant: 0
+        });
+      }
+
+      // Front glowing wireframe edges
+      for (const [a, b] of [
+        [1, 2],
+        [2, 3]
+      ]) {
+        canvas.drawLine(b2[a][0], b2[a][1], b2[b][0], b2[b][1], 4.2, rgb[0], rgb[1], rgb[2], 0.16);
+        canvas.drawLine(b2[a][0], b2[a][1], b2[b][0], b2[b][1], 2.0, rgb[0], rgb[1], rgb[2], 0.92);
+        canvas.drawLine(t2[a][0], t2[a][1], t2[b][0], t2[b][1], 1.4, rgb[0], rgb[1], rgb[2], 0.66);
+      }
+      for (const ci of [1, 2, 3]) {
+        canvas.drawLine(b2[ci][0], b2[ci][1], t2[ci][0], t2[ci][1], 1.55, rgb[0], rgb[1], rgb[2], 0.72);
+        canvas.fillCircle(t2[ci][0], t2[ci][1], 2.4, 255, 255, 255, 0.85);
+      }
+
+      // Record bounding box & clean nameplate showing BOTH the land name and its key object
+      const xs = [...b2.map((p) => p[0]), ...t2.map((p) => p[0])];
+      const ys = [...b2.map((p) => p[1]), ...t2.map((p) => p[1])];
+      avoidBoxes.push({
+        x0: Math.min(...xs),
+        y0: Math.min(...ys),
+        x1: Math.max(...xs),
+        y1: Math.max(...ys)
+      });
+      if (origIdx < 6) {
+        const apex = cam.project2d(x, height, z);
+        const shortLand = truncateCleanText(entry.displayName || entry.parcelId, 22);
+        const firstObj = entry.keyObjectTitles?.[0]
+          ? truncateCleanText(entry.keyObjectTitles[0], 18)
+          : '';
+        const plateText = firstObj
+          ? `${shortLand} · ${firstObj}`
+          : entry.sculptureCount > 0
+          ? `${shortLand} · ${entry.sculptureCount} art`
+          : `${shortLand} · Open`;
+        nameplateQueue.push({
+          title: plateText,
+          anchorX: apex[0],
+          anchorY: apex[1],
+          rgb
+        });
+      }
+    }
+  } else {
+    // No claimed lands in this region yet: draw central glowing beacon inviting creators
+    const centerTop = drawFaceted3dMonument(canvas, cam, {
+      x: 0,
+      y: 0.08,
+      z: 0,
+      radius: 2.35,
+      height: 5.5,
+      yawRad: 0.45,
+      rgb: accentRgb,
+      variant: 0
+    });
+    nameplateQueue.push({
+      title: `${truncateCleanText(spec.name, 22)} · Claim 1st Land`,
+      anchorX: centerTop[0],
+      anchorY: centerTop[1],
+      rgb: accentRgb
+    });
+  }
+
+  drawNonOverlappingNameplates(canvas, nameplateQueue, {
+    minX: OG_SAFE_ZONES.stageLeftX,
+    maxX: OG_SAFE_ZONES.stageRightX,
+    minY: OG_SAFE_ZONES.stageTopY + 4,
+    maxY: OG_SAFE_ZONES.stageBottomY - 10,
+    avoidBoxes,
+    maxLabelWidth: 320
+  });
+
+  // 6. Organized top header with region title, kind/geography/land count chips & official SPRAY.LAND lockup
+  const kindLabel = (spec.areaLabel || formatLocationCategoryBadge(spec.kind)).toUpperCase();
+  /** @type {Array<{ text: string, dotRgb?: number[], borderRgb?: number[], fgRgb?: number[] }>} */
+  const chips = [
+    {
+      text: kindLabel,
+      dotRgb: [0, 245, 212],
+      borderRgb: [0, 245, 212],
+      fgRgb: [167, 255, 239]
+    }
+  ];
+  if (spec.subtitle && spec.subtitle.toLowerCase() !== spec.name.toLowerCase()) {
+    chips.push({
+      text: truncateCleanText(spec.subtitle, 34),
+      borderRgb: [148, 163, 184],
+      fgRgb: [226, 232, 240]
+    });
+  }
+  if (matched.totalLands > 0) {
+    const landWord = matched.totalLands === 1 ? 'LAND' : 'LANDS';
+    const artSuffix =
+      matched.totalArtworks > 0
+        ? ` · ${matched.totalArtworks} 3D ${matched.totalArtworks === 1 ? 'OBJECT' : 'OBJECTS'}`
+        : '';
+    chips.push({
+      text: `${matched.totalLands} ${landWord}${artSuffix}`,
+      dotRgb: [255, 209, 102],
+      borderRgb: [255, 209, 102],
+      fgRgb: [255, 236, 179]
+    });
+    if (matched.totalLands > shownLands.length) {
+      chips.push({
+        text: `+${matched.totalLands - shownLands.length} MORE`,
+        borderRgb: [192, 132, 252],
+        fgRgb: [233, 213, 255]
+      });
+    }
+  } else {
+    chips.push({
+      text: 'OPEN AREA · CLAIM FIRST LAND',
+      dotRgb: [56, 189, 248],
+      borderRgb: [56, 189, 248],
+      fgRgb: [186, 230, 253]
+    });
+  }
+
+  drawOrganizedOgHeader(canvas, {
+    title: spec.name,
+    chips,
+    accentRgb
+  });
+
+  return encodeCanvasPng(canvas);
 }

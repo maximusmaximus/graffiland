@@ -92,6 +92,8 @@ import {
   buildLandOgMetadata,
   buildLandSharePageHtml,
   buildRangeAwareResponsePayload,
+  buildRegionOgMetadata,
+  buildRegionSharePageHtml,
   buildSculptureOgMetadata,
   buildSculptureSharePageHtml,
   canServeStaleRealLandPreview,
@@ -104,8 +106,14 @@ import {
   normalizeLandOgImageMode,
   renderBrandLogoOgPng,
   renderLandOgPng,
+  renderRegionOgPng,
   renderSculptureOgPng
 } from '../../shared/landOgImage.mjs';
+import {
+  buildRegionQueryString,
+  loadRegionLandsAndSculpturesFromDb,
+  parseRegionFromSearchParams
+} from '../../shared/regionShare.mjs';
 import { validateProfileImage } from '../../shared/profileRules.mjs';
 import {
   createWorkerStagedBlobStore,
@@ -5339,6 +5347,128 @@ export default {
       });
     }
 
+    if (
+      /^\/api\/og\/region(?:\.png)?$/i.test(pathname) &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
+      const regionSpec = parseRegionFromSearchParams(url.searchParams);
+      if (!regionSpec) {
+        return jsonResponse(
+          { error: 'Valid region name and coordinates or bbox are required' },
+          400,
+          request
+        );
+      }
+      const shareVer = String(url.searchParams.get('v') || '').trim();
+      const canonicalQs = buildRegionQueryString(regionSpec, { version: shareVer });
+      const cacheKeyUrl = `${url.origin}/api/og/region.png?${canonicalQs}`;
+      const cached = await matchOgEdgeCache(cacheKeyUrl);
+      if (cached) {
+        return buildRangeAwareWorkerResponse({
+          bytes: cached.bytes,
+          contentType: 'image/png',
+          extraHeaders: {
+            'Cache-Control': shareVer
+              ? 'public, max-age=300, s-maxage=600'
+              : 'public, max-age=60, s-maxage=60, must-revalidate',
+            'X-Content-Type-Options': 'nosniff',
+            'X-OG-Source': 'dynamic-region-isometric',
+            'X-OG-Cache': 'HIT',
+            ...corsHeaders(request)
+          }
+        });
+      }
+      const loaded = await loadRegionLandsAndSculpturesFromDb(d1Adapter, regionSpec, {
+        includeGeometry: true,
+        maxLands: 8,
+        maxObjectsPerLand: 3
+      });
+      const publicOrigin = String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '');
+      const meta = buildRegionOgMetadata({
+        region: regionSpec,
+        matched: loaded.matched,
+        apiOrigin: url.origin,
+        publicUrl: publicOrigin
+      });
+      const outBytes = await renderRegionOgPng({
+        region: regionSpec,
+        matched: loaded.matched
+      });
+      const cacheControl = shareVer
+        ? 'public, max-age=300, s-maxage=600'
+        : 'public, max-age=60, s-maxage=60, must-revalidate';
+      storeOgEdgeCache(cacheKeyUrl, {
+        bytes: outBytes,
+        contentType: 'image/png',
+        cacheControl
+      });
+      return buildRangeAwareWorkerResponse({
+        bytes: outBytes,
+        contentType: 'image/png',
+        extraHeaders: {
+          'Cache-Control': cacheControl,
+          'X-Content-Type-Options': 'nosniff',
+          'X-OG-Source': 'dynamic-region-isometric',
+          'X-OG-Content-Sig': meta?.contentSig || '',
+          'X-OG-Region-Lands': String(loaded.matched?.totalLands ?? 0),
+          'X-OG-Cache': 'MISS',
+          ...corsHeaders(request)
+        }
+      });
+    }
+
+    if (
+      /^\/share\/region$/i.test(pathname) &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
+      const regionSpec = parseRegionFromSearchParams(url.searchParams);
+      if (!regionSpec) {
+        return new Response('Valid region name and coordinates or bbox are required', {
+          status: 400,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
+      }
+      const shareVer = String(url.searchParams.get('v') || '').trim();
+      const canonicalQs = buildRegionQueryString(regionSpec, { version: shareVer });
+      const cacheKeyUrl = `${url.origin}/share/region?${canonicalQs}`;
+      const cached = await matchOgEdgeCache(cacheKeyUrl);
+      if (cached) {
+        return buildRangeAwareWorkerResponse({
+          bytes: cached.bytes,
+          contentType: 'text/html; charset=utf-8',
+          extraHeaders: {
+            'Cache-Control': 'public, max-age=30, s-maxage=30, must-revalidate',
+            'X-OG-Cache': 'HIT'
+          }
+        });
+      }
+      const loaded = await loadRegionLandsAndSculpturesFromDb(d1Adapter, regionSpec, {
+        includeGeometry: false,
+        maxLands: 12,
+        maxObjectsPerLand: 4
+      });
+      const html = buildRegionSharePageHtml({
+        region: regionSpec,
+        matched: loaded.matched,
+        apiOrigin: url.origin,
+        publicUrl: String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, '')
+      });
+      const htmlBytes = ogUtf8Encoder.encode(html);
+      storeOgEdgeCache(cacheKeyUrl, {
+        bytes: htmlBytes,
+        contentType: 'text/html; charset=utf-8',
+        cacheControl: 'public, max-age=30, s-maxage=30, must-revalidate'
+      });
+      return buildRangeAwareWorkerResponse({
+        bytes: htmlBytes,
+        contentType: 'text/html; charset=utf-8',
+        extraHeaders: {
+          'Cache-Control': 'public, max-age=30, s-maxage=30, must-revalidate',
+          'X-OG-Cache': 'MISS'
+        }
+      });
+    }
+
     const landShareMatch = pathname.match(/^\/share\/land\/([^/]+)$/i);
     if (landShareMatch && (request.method === 'GET' || request.method === 'HEAD')) {
       const rawId = decodeURIComponent(landShareMatch[1] || '').trim();
@@ -9551,11 +9681,12 @@ export default {
                 url.searchParams.get('l') ||
                 (pathLandMatch ? decodeURIComponent(pathLandMatch[1]) : '')
             ).trim();
-            if (qSculpture || qParcel) {
+            const qRegion = !qSculpture && !qParcel ? parseRegionFromSearchParams(url.searchParams) : null;
+            if (qSculpture || qParcel || qRegion) {
               const spaCacheKeyUrl = buildSpaOgCacheKey(
                 url.origin,
-                qSculpture ? 'sculpture' : 'parcel',
-                qSculpture || qParcel,
+                qSculpture ? 'sculpture' : qParcel ? 'parcel' : 'region',
+                qSculpture || qParcel || buildRegionQueryString(qRegion),
                 assetRes.headers.get('ETag') || ''
               );
               headers.delete('Content-Encoding');
@@ -9599,6 +9730,18 @@ export default {
                   parcelId: qParcel,
                   parcel: detail?.parcel || { parcelId: qParcel },
                   sculptures: detail?.sculptures || [],
+                  apiOrigin: discoveryApiOrigin,
+                  publicUrl: url.origin
+                });
+              } else if (qRegion) {
+                const loaded = await loadRegionLandsAndSculpturesFromDb(d1Adapter, qRegion, {
+                  includeGeometry: false,
+                  maxLands: 12,
+                  maxObjectsPerLand: 4
+                });
+                dynamicOgMeta = buildRegionOgMetadata({
+                  region: qRegion,
+                  matched: loaded.matched,
                   apiOrigin: discoveryApiOrigin,
                   publicUrl: url.origin
                 });

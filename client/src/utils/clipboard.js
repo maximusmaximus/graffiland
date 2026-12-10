@@ -3,6 +3,11 @@ import {
   resolveLandDisplayName,
   slugifyLandTitle
 } from '../../../shared/landVolume.mjs';
+import {
+  buildRegionAppUrl,
+  buildRegionOgImageUrl,
+  buildRegionOgShareUrl
+} from '../../../shared/regionShare.mjs';
 import { API_BASE } from './api.js';
 
 export const LOCAL_DRAFT_KEY = 'graffiland_studio_draft_v1';
@@ -157,6 +162,38 @@ export function buildShareToXUrl({
       : `Check out "${cleanTitle}" in 3D AR on Spray Land!`;
   }
   return `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl)}`;
+}
+
+/**
+ * Builds the dynamic OG share URL for a geographic region/area (city, county, state, or location),
+ * backed by Worker/Server `/share/region` so X and social platforms render a crisp 1200x630
+ * isometric region PNG preview before opening the live isometric view on SPRAY.LAND.
+ */
+export function buildRegionOgShareUrlForClient(region, { version = '', apiBase = API_BASE } = {}) {
+  const fallbackOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://spray.land';
+  const base = String(apiBase || fallbackOrigin).replace(/\/+$/, '');
+  return buildRegionOgShareUrl(region, { apiOrigin: base, version });
+}
+
+export function buildRegionOgImageUrlForClient(region, { version = '', apiBase = API_BASE } = {}) {
+  const fallbackOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://spray.land';
+  const base = String(apiBase || fallbackOrigin).replace(/\/+$/, '');
+  return buildRegionOgImageUrl(region, { apiOrigin: base, version });
+}
+
+export function buildRegionDirectUrl(region, { origin = '', pathname = '/' } = {}) {
+  const resolvedOrigin =
+    origin ||
+    (typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://spray.land');
+  return buildRegionAppUrl(region, { origin: resolvedOrigin, pathname });
 }
 
 /**
