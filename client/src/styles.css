@@ -36525,6 +36525,36 @@ body.is-whats-new-page {
   color: #ffffff;
 }
 
+/* Focused Land view (PlotVisitView / showcase map): land title & share live in the top bar,
+   so render a minimal solo (+) circle in-flow centered straight onto the leader stem tip. */
+.plot-iso-land-label-stack.is-solo-plus-pin .plot-iso-land-label-pill {
+  display: none;
+}
+
+.plot-iso-land-label-stack.is-solo-plus-pin .map3d-land-label-pill-anchor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.plot-iso-land-label-stack.is-solo-plus-pin .map3d-land-label-corner-plus {
+  position: relative;
+  top: auto;
+  right: auto;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  font-size: 20px;
+}
+
+.plot-iso-land-label-stack.is-solo-plus-pin .map3d-land-label-corner-plus.is-frozen {
+  width: auto;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
 .map3d-owned-action-pin.is-compact-name-only .map3d-land-label-corner-plus,
 .map3d-owned-action-pin.is-compact-name-only .map3d-land-label-edit-btn,
 .map3d-owned-action-pin.is-compact-name-only .map3d-land-label-share-btn {

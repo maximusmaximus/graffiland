@@ -766,6 +766,26 @@ describe(
               `${vp.label}: floating artwork labels should restore to 1.0 opacity after exiting Mint Land, got ${restoredState.artOpacity}`
             );
 
+            // Confirm explorer map's focused land label pill stays expanded (never collapses to 0x0)
+            const explorerPillMetrics = await page.evaluate(() => {
+              const pills = [...document.querySelectorAll('.map3d-land-label-pill')].filter((el) => {
+                const st = window.getComputedStyle(el);
+                return st.display !== 'none' && st.visibility !== 'hidden';
+              });
+              if (!pills.length) return { count: 0, minW: 0, minH: 0 };
+              return {
+                count: pills.length,
+                minW: Math.round(Math.min(...pills.map((p) => p.getBoundingClientRect().width))),
+                minH: Math.round(Math.min(...pills.map((p) => p.getBoundingClientRect().height)))
+              };
+            });
+            if (explorerPillMetrics.count > 0) {
+              assert.ok(
+                explorerPillMetrics.minW >= 32 && explorerPillMetrics.minH >= 18,
+                `${vp.label}: explorer map3d-land-label-pill collapsed (${explorerPillMetrics.minW}x${explorerPillMetrics.minH}px)`
+              );
+            }
+
             // 4b) Open Masonry Gallery in desktop sidebar and assert NO card collapses to thin horizontal slivers (height >= 120px)
             const galleryBtn = page
               .locator('.desktop-nearby-panel')
@@ -808,13 +828,153 @@ describe(
             }
           }
 
-          // 5) Open seeded Plot / Land Visit (?p=...) and audit containment + InfoTips
+          // 5) Open seeded Plot / Land Visit (?parcel=...) and verify solo (+) pin visibility & zero stem gap
           if (seededParcelId) {
-            await page.goto(`${baseUrl}/?p=${encodeURIComponent(seededParcelId)}`, {
+            await page.goto(`${baseUrl}/?parcel=${encodeURIComponent(seededParcelId)}`, {
               waitUntil: 'domcontentloaded'
             });
-            await page.waitForTimeout(450);
+            await page
+              .locator('.launch-splash-overlay, .sprayland-splash-overlay, [data-testid="launch-splash"]')
+              .first()
+              .waitFor({ state: 'detached', timeout: 6000 })
+              .catch(() => {});
+            const soloPlusBtn = page
+              .locator('.plot-iso-land-label-stack.is-solo-plus-pin [data-testid="plot-land-label-owner-add-btn"]')
+              .first();
+            await soloPlusBtn.waitFor({ state: 'visible', timeout: 12000 });
+            await page
+              .waitForFunction(
+                () => {
+                  const stack = document.querySelector('.plot-iso-land-label-stack.is-solo-plus-pin');
+                  if (!stack) return false;
+                  const svgLine = stack
+                    .closest('.mobile-iso-map-root, .mobile-parcel-map-stage, .plot-visit-stage, .plot-iso-stage')
+                    ?.querySelector('[data-testid="plot-land-leader-line"]');
+                  if (svgLine) {
+                    const lr = svgLine.getBoundingClientRect();
+                    return lr.height > 2;
+                  }
+                  return Boolean(stack.dataset.leaderFromX && stack.dataset.leaderFromY);
+                },
+                { timeout: 6000 }
+              )
+              .catch(() => {});
             await auditViewportContainment(page, `${vp.label}: PlotVisitView`);
+
+            const pinMetrics = await page.evaluate(() => {
+              const stack = document.querySelector('.plot-iso-land-label-stack.is-solo-plus-pin');
+              const pill = stack?.querySelector('.plot-iso-land-label-pill');
+              const btn = stack?.querySelector('[data-testid="plot-land-label-owner-add-btn"]');
+              if (!stack || !btn) return null;
+              const sr = stack.getBoundingClientRect();
+              const br = btn.getBoundingClientRect();
+              const btnStyle = window.getComputedStyle(btn);
+              const pillDisplay = pill ? window.getComputedStyle(pill).display : 'none';
+              const mapRoot =
+                stack.closest('.mobile-iso-map-root') ||
+                stack.closest('.mobile-parcel-map-stage') ||
+                stack.parentElement;
+              const rr = mapRoot ? mapRoot.getBoundingClientRect() : null;
+              const svgLine = mapRoot?.querySelector('[data-testid="plot-land-leader-line"]') || null;
+              if (svgLine) {
+                const lr = svgLine.getBoundingClientRect();
+                const svgEl = svgLine.ownerSVGElement;
+                let topX = (lr.left + lr.right) / 2;
+                let topY = lr.top;
+                if (svgEl && typeof svgEl.getScreenCTM === 'function') {
+                  const ctm = svgEl.getScreenCTM();
+                  const pt = svgEl.createSVGPoint();
+                  pt.x = Number(svgLine.getAttribute('x1') || 0);
+                  pt.y = Number(svgLine.getAttribute('y1') || 0);
+                  if (ctm) {
+                    const screenPt = pt.matrixTransform(ctm);
+                    topX = screenPt.x;
+                    topY = screenPt.y;
+                  }
+                }
+                return {
+                  mode: 'svg',
+                  soloAttr: stack.getAttribute('data-solo-plus-pin'),
+                  pillDisplay,
+                  btnPosition: btnStyle.position,
+                  stackW: sr.width,
+                  stackH: sr.height,
+                  btnLeft: br.left,
+                  btnRight: br.right,
+                  btnTop: br.top,
+                  btnBottom: br.bottom,
+                  btnW: br.width,
+                  btnH: br.height,
+                  lineLen: lr.height,
+                  fromX: topX,
+                  fromY: topY,
+                  edgeY: br.bottom,
+                  placement: topY <= br.top + br.height * 0.4 ? 'south' : 'north'
+                };
+              }
+              if (rr && stack.dataset.leaderFromX && stack.dataset.leaderFromY) {
+                return {
+                  mode: 'canvas',
+                  soloAttr: stack.getAttribute('data-solo-plus-pin'),
+                  pillDisplay,
+                  btnPosition: btnStyle.position,
+                  stackW: sr.width,
+                  stackH: sr.height,
+                  btnLeft: br.left,
+                  btnRight: br.right,
+                  btnTop: br.top,
+                  btnBottom: br.bottom,
+                  btnW: br.width,
+                  btnH: br.height,
+                  lineLen: 10,
+                  fromX: rr.left + Number(stack.dataset.leaderFromX),
+                  fromY: rr.top + Number(stack.dataset.leaderFromY),
+                  edgeY: rr.top + Number(stack.dataset.leaderEdgeY),
+                  placement: stack.dataset.leaderPlacement || 'north'
+                };
+              }
+              return {
+                mode: 'none',
+                soloAttr: stack.getAttribute('data-solo-plus-pin'),
+                pillDisplay,
+                btnPosition: btnStyle.position,
+                stackW: sr.width,
+                stackH: sr.height,
+                btnW: br.width,
+                btnH: br.height
+              };
+            });
+
+            assert.ok(pinMetrics, `${vp.label}: expected solo (+) land pin inside PlotVisitView`);
+            assert.equal(pinMetrics.soloAttr, 'true');
+            assert.equal(
+              pinMetrics.pillDisplay,
+              'none',
+              `${vp.label}: duplicate floating land label pill should be hidden in solo (+) Land view`
+            );
+            assert.equal(
+              pinMetrics.btnPosition,
+              'relative',
+              `${vp.label}: solo (+) button must sit in-flow (position: relative), got ${pinMetrics.btnPosition}`
+            );
+            assert.ok(
+              pinMetrics.btnW >= 28 && pinMetrics.btnH >= 28,
+              `${vp.label}: solo (+) button collapsed (${pinMetrics.btnW}x${pinMetrics.btnH}px)`
+            );
+            assert.ok(
+              pinMetrics.mode === 'svg' || pinMetrics.mode === 'canvas',
+              `${vp.label}: expected rendered land leader stem (mode=${pinMetrics.mode})`
+            );
+            const btnCenterX = (pinMetrics.btnLeft + pinMetrics.btnRight) / 2;
+            const dx = Math.abs(btnCenterX - pinMetrics.fromX);
+            assert.ok(
+              dx <= 2.5,
+              `${vp.label}: solo (+) pin horizontally offset from leader stem by ${dx.toFixed(1)}px (${pinMetrics.mode})`
+            );
+            assert.ok(
+              pinMetrics.fromY >= pinMetrics.btnTop - 2 && pinMetrics.fromY <= pinMetrics.btnBottom + 2,
+              `${vp.label}: gap between solo (+) pin [${pinMetrics.btnTop.toFixed(1)}..${pinMetrics.btnBottom.toFixed(1)}] and leader stem start y=${pinMetrics.fromY.toFixed(1)} (${pinMetrics.mode})`
+            );
           }
         } finally {
           await context.close();

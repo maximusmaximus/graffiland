@@ -1720,6 +1720,7 @@ export default function PlotVisitView({
   const landDisplayNameRef = useRef(landDisplayName);
   const unitSystemRef = useRef(unitSystem);
   const isDesktopVariantRef = useRef(variant === 'desktop');
+  const hasAddLandItemRef = useRef(Boolean(onOpenAddLandItem));
 
   useEffect(() => {
     activeParcelRef.current = activeParcel;
@@ -1731,7 +1732,8 @@ export default function PlotVisitView({
     landDisplayNameRef.current = landDisplayName;
     unitSystemRef.current = unitSystem;
     isDesktopVariantRef.current = variant === 'desktop';
-  }, [activeParcel, highlightedSculptureId, isPreviewMode, landDisplayName, mapDisplaySculptures, selectedSculptureId, stageParcels, unitSystem, variant]);
+    hasAddLandItemRef.current = Boolean(onOpenAddLandItem);
+  }, [activeParcel, highlightedSculptureId, isPreviewMode, landDisplayName, mapDisplaySculptures, onOpenAddLandItem, selectedSculptureId, stageParcels, unitSystem, variant]);
 
   const recompute2dOverlay = useCallback(() => {
     const map = mapRef.current;
@@ -1769,7 +1771,8 @@ export default function PlotVisitView({
       const topCenterX = pts.reduce((sum, p) => sum + p.x, 0) / pts.length;
       const topCenterY = Math.min(...pts.map((p) => p.y));
       const bottomCenterY = Math.max(...pts.map((p) => p.y));
-      const pillHeight = w < 520 ? 34 : 36;
+      const isSoloPlus2d = Boolean(hasAddLandItemRef.current);
+      const pillHeight = isSoloPlus2d ? 32 : w < 520 ? 34 : 36;
       const minTopY = w < 520 ? 50 : 46;
       const pinTopMobile = w < 520;
       const idealAboveY = topCenterY - pillHeight - 20;
@@ -1780,10 +1783,11 @@ export default function PlotVisitView({
         : placeBelow
         ? Math.min(h - pillHeight - 16, bottomCenterY + 18)
         : Math.max(minTopY, idealAboveY);
-      const halfPad = Math.min(140, Math.max(80, Math.round(w * 0.32)));
+      const halfPad = isSoloPlus2d ? 24 : Math.min(140, Math.max(80, Math.round(w * 0.32)));
       const clampedX = pinTopMobile
         ? Math.round(w / 2)
         : Math.max(halfPad, Math.min(w - halfPad, topCenterX));
+      const insetPx = isSoloPlus2d ? 4 : 2;
       if (topCenterX >= -80 && topCenterX <= w + 80 && topCenterY >= -60 && topCenterY <= h + 80) {
         landTag = {
           centerX: Math.round(clampedX),
@@ -1791,7 +1795,7 @@ export default function PlotVisitView({
           w: Math.round(halfPad * 2),
           h: pillHeight,
           fromX: Math.round(clampedX),
-          fromY: Math.round(placeBelow ? labelY + 2 : labelY + pillHeight - 2),
+          fromY: Math.round(placeBelow ? labelY + insetPx : labelY + pillHeight - insetPx),
           toX: Math.round(topCenterX),
           toY: Math.round(placeBelow ? bottomCenterY : topCenterY),
           placement: placeBelow ? 'south' : 'north',
@@ -3351,9 +3355,11 @@ export default function PlotVisitView({
                   {map2dOverlay.landTag && (() => {
                     const isEmptyLand = visibleSculptures.length === 0;
                     const activeTheme = resolveLandColorTheme({ ...activeParcel, frozen: isFrozen });
+                    const isSoloPlus2d = Boolean(onOpenAddLandItem);
                     return (
                       <div
-                        className="plot-iso-land-label-stack"
+                        className={`plot-iso-land-label-stack ${isSoloPlus2d ? 'is-solo-plus-pin' : ''}`.trim()}
+                        data-solo-plus-pin={isSoloPlus2d ? 'true' : 'false'}
                         style={{
                           left: `${map2dOverlay.landTag.centerX}px`,
                           top: `${map2dOverlay.landTag.y}px`,
