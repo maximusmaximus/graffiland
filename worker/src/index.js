@@ -59,6 +59,17 @@ import {
   renderLandExportMarkdown
 } from '../../shared/landArchiveExport.mjs';
 import {
+  MAINNET_DEPLOYMENT_MANIFEST,
+  TESTNET_DEPLOYMENT_MANIFEST
+} from '../../shared/deploymentManifests.mjs';
+import {
+  buildPublicSnapshotPortalData,
+  getMainnetCutoverFreezeMessage,
+  isChainMutatingRoute,
+  isMainnetCutoverFreezeEnabled,
+  renderSnapshotPortalMarkdown
+} from '../../shared/snapshotPortalService.mjs';
+import {
   buildPublicStatusSnapshot,
   recordScheduledStatusProbe,
   renderStatusAtomFeed,
@@ -549,6 +560,7 @@ const PRODUCTION_WEB_ORIGINS = [
   'https://spray.land',
   'https://www.spray.land',
   'https://new.spray.land',
+  'https://snapshot.spray.land',
   'https://admin.spray.land'
 ];
 
@@ -741,6 +753,15 @@ function getRuntimeConfig(env) {
     resaleFeeBps,
     resaleFeePercent: resaleFeeBps / 100,
     contractAddress: env.ROBINHOOD_CONTRACT_ADDRESS || '0x0000000000000000000000000000000000466300',
+    landDeedContractAddress: String(env.ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS || '').trim(),
+    snapshotContractAddress: String(env.ROBINHOOD_SNAPSHOT_CONTRACT_ADDRESS || '').trim(),
+    royaltyRouterAddress: String(env.ROBINHOOD_ROYALTY_ROUTER_ADDRESS || '').trim(),
+    marketplaceAddress: String(env.ROBINHOOD_MARKETPLACE_ADDRESS || '').trim(),
+    treasuryContractAddress: String(env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim(),
+    mainnetCutoverFreeze: isMainnetCutoverFreezeEnabled(env),
+    mainnetCutoverMessage: isMainnetCutoverFreezeEnabled(env)
+      ? getMainnetCutoverFreezeMessage(env)
+      : '',
     liveChainReady: Boolean(env.ROBINHOOD_CONTRACT_ADDRESS && env.ROBINHOOD_RELAYER_PRIVATE_KEY),
     relayerAddress,
     royaltyReceiver:
@@ -2373,6 +2394,80 @@ export default {
       }
     }
 
+    // Short read-only cutover window guard: pauses only chain/asset-mutating writes during frozen genesis snapshot
+    if (cfg.mainnetCutoverFreeze && isChainMutatingRoute(request.method, pathname)) {
+      return new Response(
+        JSON.stringify({
+          error: cfg.mainnetCutoverMessage,
+          code: 'MAINNET_CUTOVER_FREEZE',
+          snapshotUrl: 'https://snapshot.spray.land'
+        }),
+        {
+          status: 503,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Retry-After': '300',
+            'Cache-Control': 'no-store',
+            ...corsHeaders(request)
+          }
+        }
+      );
+    }
+
+    // Public Mainnet Snapshot Hub API & LLM Markdown negotiation (zero-PII)
+    const isSnapshotApi = pathname === '/api/public/snapshot' || pathname === '/api/public/snapshot/';
+    const isSnapshotHostOrPath =
+      url.hostname.toLowerCase().startsWith('snapshot.') ||
+      pathname === '/snapshot' ||
+      pathname === '/snapshot/';
+    const wantSnapshotMd =
+      (isSnapshotApi || (isSnapshotHostOrPath && (pathname === '/' || pathname.startsWith('/snapshot')))) &&
+      isReadMethod &&
+      wantsMarkdownResponse(request.headers.get('Accept') || '', url.searchParams.get('format') || '');
+    if (isReadMethod && (isSnapshotApi || wantSnapshotMd)) {
+      try {
+        const lookupQuery = String(url.searchParams.get('q') || '').trim().slice(0, 128);
+        const requestedTier = String(url.searchParams.get('tier') || 'built').trim().toLowerCase();
+        const includeRpc = url.searchParams.get('rpc') !== '0';
+        const data = await buildPublicSnapshotPortalData(d1Adapter, {
+          env,
+          query: lookupQuery,
+          tier: requestedTier,
+          includeRpc,
+          mainnetManifest: MAINNET_DEPLOYMENT_MANIFEST,
+          testnetManifest: TESTNET_DEPLOYMENT_MANIFEST
+        });
+        const cacheControl = lookupQuery ? 'no-store' : 'public, max-age=30, s-maxage=60';
+        if (wantSnapshotMd) {
+          const md = renderSnapshotPortalMarkdown(data);
+          return makeGetOrHeadResponse(md, {
+            status: 200,
+            method: request.method,
+            headers: {
+              'Content-Type': 'text/markdown; charset=utf-8',
+              'Cache-Control': cacheControl,
+              ...corsHeaders(request)
+            }
+          });
+        }
+        return makeGetOrHeadResponse(JSON.stringify(data), {
+          status: 200,
+          method: request.method,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': cacheControl,
+            ...corsHeaders(request)
+          }
+        });
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Snapshot hub telemetry unavailable' },
+          500,
+          request
+        );
+      }
+    }
+
     // Public Status Portal API, Atom feed, SVG badges & LLM Markdown negotiation (zero-PII, cached 60s)
     const statusApiMatch = pathname.match(/^\/api\/public\/status(?:\/([a-z]+))?\/?$/i);
     const statusMdPageMatch = pathname.match(/^\/status(?:\/(network|models|features|stats|lands|backups))?\/?$/i);
@@ -2592,12 +2687,23 @@ export default {
           chain: {
             network: cfg.network,
             contractAddress: cfg.contractAddress,
+            contracts: {
+              nft: cfg.contractAddress,
+              landDeed: cfg.landDeedContractAddress,
+              snapshotNft: cfg.snapshotContractAddress,
+              royaltyRouter: cfg.royaltyRouterAddress,
+              marketplace: cfg.marketplaceAddress,
+              landTreasury: cfg.treasuryContractAddress
+            },
             liveReady: cfg.liveChainReady,
             relayerAddress: cfg.relayerAddress,
             royaltyReceiver: cfg.royaltyReceiver,
             resaleFeeBps: cfg.resaleFeeBps,
             resaleFeePercent: cfg.resaleFeePercent
           },
+          mainnetCutoverFreeze: cfg.mainnetCutoverFreeze,
+          mainnetCutoverMessage: cfg.mainnetCutoverMessage,
+          snapshotUrl: 'https://snapshot.spray.land',
           ipfsProvider: env.PINATA_JWT ? 'pinata' : 'cloudflare-cid',
           googleMapsSearchEnabled: Boolean(String(env.GOOGLE_MAPS_API_KEY || '').trim()),
           turnstileSiteKey: resolveTurnstileConfig(env).enabled
@@ -9483,6 +9589,44 @@ export default {
               headers
             });
           }
+          const isSnapshotReq =
+            url.hostname.toLowerCase().startsWith('snapshot.') ||
+            pathname === '/snapshot' ||
+            pathname === '/snapshot/';
+          if (isHtml && isSnapshotReq) {
+            let fullHtmlRes = assetRes;
+            if (request.method === 'HEAD' || request.headers.has('Range') || assetRes.status === 206) {
+              fullHtmlRes = await env.ASSETS.fetch(
+                new Request(new URL('/', url.origin).toString(), {
+                  method: 'GET',
+                  headers: { Accept: 'text/html,application/xhtml+xml' }
+                })
+              );
+            }
+            const rawHtml = await fullHtmlRes.text();
+            const isMainnetLive = cfg.network?.chainId === ROBINHOOD_NETWORKS.mainnet.chainId;
+            const rewritten = injectOgMetaIntoSpaHtml(rawHtml, {
+              ogTitle: isMainnetLive
+                ? 'SPRAY.LAND — Robinhood Chain Mainnet Live & Genesis Snapshot'
+                : 'SPRAY.LAND — Robinhood Chain Mainnet Snapshot Hub',
+              ogDescription: isMainnetLive
+                ? 'Live Robinhood Chain (4663) blockchain stats, platform usage metrics, verified contract addresses, and verifiable Testnet genesis migration receipts.'
+                : 'Live Robinhood Chain Testnet (46630) snapshot stats, wallet/parcel eligibility lookup, verifiable Merkle archive, and the 6-contract Mainnet cutover runbook.',
+              ogImageUrl: `${String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '')}/og-image.png`,
+              ogImageAlt: 'SPRAY.LAND Robinhood Chain Mainnet Snapshot Hub',
+              targetAppUrl: 'https://snapshot.spray.land/',
+              sharePageUrl: 'https://snapshot.spray.land/'
+            });
+            headers.delete('Content-Encoding');
+            headers.delete('Content-Length');
+            headers.delete('Content-Range');
+            headers.delete('ETag');
+            headers.set('Content-Type', 'text/html; charset=utf-8');
+            return new Response(request.method === 'HEAD' ? null : rewritten, {
+              status: 200,
+              headers
+            });
+          }
           const isDaoGuideReq =
             pathname === '/dao' ||
             pathname === '/dao/' ||
@@ -9711,9 +9855,10 @@ export default {
     await pruneExpiredAbuseRecords(d1Adapter).catch(() => {});
     await pruneExpiredPublishIdempotencyKeys(d1Adapter).catch(() => {});
     await compactSignatureRequestsMaintenance(d1Adapter, { stagedBlobStore }).catch(() => {});
+    const scheduledCfg = getRuntimeConfig(env);
     await recordScheduledStatusProbe(d1Adapter, {
       publicOrigin: String(env.PUBLIC_URL || 'https://spray.land').replace(/\/+$/, ''),
-      chainRpcUrl: String(env.ROBINHOOD_TESTNET_RPC || ''),
+      chainRpcUrl: String(scheduledCfg.network?.rpcUrl || ''),
       probeExternalModels: true
     }).catch(() => {});
     await pruneExpiredStagedBlobs(env, { maxDeletes: 100 }).catch(() => {});

@@ -2972,19 +2972,18 @@ export default function ProfileModal({
                           {Number(sc.polScore || 0) > 0 && (
                             <span className="mobile-sc-chip">🛡️ PoL {Math.round(sc.polScore)}</span>
                           )}
-                          {chainLinks.txUrl ? (
-                            <a
-                              className="mobile-sc-chip is-link"
-                              href={chainLinks.txUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              ⛓️ Tx {sc.chain.txHash.slice(0, 8)}...
-                            </a>
-                          ) : sc.chain?.txHash ? (
-                            <span className="mobile-sc-chip">
-                              ⛓️ Pre-chain {sc.chain.txHash.slice(0, 8)}...
+                          {sc.chain?.txHash ? (
+                            <span className={`mobile-sc-chip${chainLinks.txUrl ? ' is-link' : ''}`}>
+                              <EthAddressBadge
+                                address={sc.chain.txHash}
+                                kind="tx"
+                                chainId={sc.chain?.chainId}
+                                simulated={chainLinks.isSimulated}
+                                href={chainLinks.txUrl || undefined}
+                                prefixLabel={chainLinks.txUrl ? '⛓️ Tx ' : '⛓️ Pre-chain '}
+                                testId={`profile-sc-tx-${sc.id}`}
+                                copyTestId={`profile-sc-tx-copy-${sc.id}`}
+                              />
                             </span>
                           ) : null}
                         </div>

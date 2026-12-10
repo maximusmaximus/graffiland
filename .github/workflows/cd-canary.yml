@@ -125,6 +125,19 @@ jobs:
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0027_admin_god_mode.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0028_user_share_history.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0029_public_snapshot_gallery_index.sql --yes
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0031_mainnet_genesis_receipts.sql --yes
+          retry_d1 run_d1_alter_cmd "ALTER TABLE sculptures ADD COLUMN testnet_chain_id INTEGER;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE sculptures ADD COLUMN testnet_contract_address TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE sculptures ADD COLUMN testnet_token_id TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE sculptures ADD COLUMN testnet_tx_hash TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE land_deed_nfts ADD COLUMN testnet_chain_id INTEGER;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE land_deed_nfts ADD COLUMN testnet_contract_address TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE land_deed_nfts ADD COLUMN testnet_token_id TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE land_deed_nfts ADD COLUMN testnet_tx_hash TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE camera_snapshots ADD COLUMN testnet_chain_id INTEGER;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE camera_snapshots ADD COLUMN testnet_contract_address TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE camera_snapshots ADD COLUMN testnet_token_id TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE camera_snapshots ADD COLUMN testnet_tx_hash TEXT NOT NULL DEFAULT '';"
 
       - name: Upload immutable Worker + Static Assets version
         id: upload

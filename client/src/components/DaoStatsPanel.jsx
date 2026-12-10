@@ -2,20 +2,16 @@ import React, { useState } from 'react';
 import { ethers } from 'ethers';
 import { api } from '../utils/api.js';
 import { copyToClipboard } from '../utils/clipboard.js';
+import { abbreviateTxHash } from '../utils/ethAddress.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
+import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 
 const TREASURY_EXECUTE_ABI = [
   'function executeSpend(bytes32 parcelBytes32, bytes32 proposalIdBytes32, address token, address payable recipient, uint256 amount, uint256 nonce, uint256 deadline, bytes[] calldata signatures) external'
 ];
-
-function shortAddr(addr) {
-  const s = String(addr || '').trim();
-  if (s.length < 12) return s || '—';
-  return `${s.slice(0, 6)}…${s.slice(-4)}`;
-}
 
 /**
  * Desktop-rich DAO Stats, Member Participation & Robinhood Chain Treasury Tables
@@ -134,7 +130,7 @@ export default function DaoStatsPanel({
         bundle.signatures
       );
       triggerHaptic('success');
-      const msg = `Submitted on-chain Robinhood Treasury spend tx ${shortAddr(tx.hash)}!`;
+      const msg = `Submitted on-chain Robinhood Treasury spend tx ${abbreviateTxHash(tx.hash)}!`;
       setNotice(msg);
       notifySettingsSaved(msg);
     } catch (err) {
@@ -186,7 +182,13 @@ export default function DaoStatsPanel({
           </div>
           <strong className="dao-kpi-value mono">{primaryBalance}</strong>
           <span className="dao-kpi-sub">
-            {hasVaultContract ? `On-chain vault ${shortAddr(vaultAddress)}` : 'Treasury ledger active'}
+            {hasVaultContract ? (
+              <>
+                On-chain vault <EthAddressBadge address={vaultAddress} chainId={dao?.chainId} />
+              </>
+            ) : (
+              'Treasury ledger active'
+            )}
           </span>
         </div>
         <div className="dao-kpi-card">
@@ -238,7 +240,7 @@ export default function DaoStatsPanel({
             {hasVaultContract ? (
               <>
                 <span className="dao-vault-pill is-live">● On-Chain Vault Active</span>{' '}
-                <span className="mono">{shortAddr(vaultAddress)}</span>
+                <EthAddressBadge address={vaultAddress} chainId={dao?.chainId} />
               </>
             ) : (
               <>
@@ -360,7 +362,13 @@ export default function DaoStatsPanel({
                         </span>
                       )}
                     </td>
-                    <td className="mono">{shortAddr(m.walletAddress)}</td>
+                    <td className="mono">
+                      {m.walletAddress ? (
+                        <EthAddressBadge address={m.walletAddress} chainId={dao?.chainId} />
+                      ) : (
+                        '—'
+                      )}
+                    </td>
                     <td className="mono">{m.votesCast}</td>
                     <td className="mono">
                       ✓ {m.accepts} / ✕ {m.rejects}
@@ -412,7 +420,16 @@ export default function DaoStatsPanel({
                     <td className="mono">
                       {row.amountDisplay} {row.tokenSymbol}
                     </td>
-                    <td className="mono">{shortAddr(row.toAddress || row.fromAddress)}</td>
+                    <td className="mono">
+                      {row.toAddress || row.fromAddress ? (
+                        <EthAddressBadge
+                          address={row.toAddress || row.fromAddress}
+                          chainId={row.chainId || dao?.chainId}
+                        />
+                      ) : (
+                        '—'
+                      )}
+                    </td>
                     <td>
                       <span className="prim-chip">{row.status}</span>
                     </td>
@@ -443,7 +460,17 @@ export default function DaoStatsPanel({
                           )}
                         </div>
                       ) : (
-                        <span className="prim-muted mono">{row.txHash ? shortAddr(row.txHash) : 'Ledger'}</span>
+                        <span className="prim-muted mono">
+                          {row.txHash ? (
+                            <EthAddressBadge
+                              address={row.txHash}
+                              kind="tx"
+                              chainId={row.chainId || dao?.chainId}
+                            />
+                          ) : (
+                            'Ledger'
+                          )}
+                        </span>
                       )}
                     </td>
                   </tr>

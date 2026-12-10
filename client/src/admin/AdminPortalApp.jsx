@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import EthAddressBadge from '../components/EthAddressBadge.jsx';
 import {
   adminApi,
   clearAdminStepUpToken,
@@ -943,7 +944,7 @@ export default function AdminPortalApp() {
                         <td>
                           <strong>{u.displayName}</strong>
                           <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                            {u.walletAddress}
+                            <EthAddressBadge address={u.walletAddress} />
                           </div>
                         </td>
                         <td className="mono">{u.email || '—'}</td>
@@ -2044,7 +2045,9 @@ export default function AdminPortalApp() {
             {selectedUser360 && (
               <>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <span className="adm-pill mono">Wallet: {selectedUser360.user.walletAddress}</span>
+                  <span className="adm-pill mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    Wallet: <EthAddressBadge address={selectedUser360.user.walletAddress} />
+                  </span>
                   <span className="adm-pill teal mono">
                     🔑 {selectedUser360.passkeys.length} Passkey(s)
                   </span>

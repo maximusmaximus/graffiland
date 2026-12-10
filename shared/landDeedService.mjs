@@ -1,5 +1,6 @@
 import { ethers } from 'ethers';
 import { TRANSACTION_FEES } from './constants.mjs';
+import { abbreviateEthAddress } from './ethAddress.mjs';
 import { resolveLandDisplayName } from './landVolume.mjs';
 import {
   calculateFeeSplitBreakdown,
@@ -584,7 +585,7 @@ async function applyLandOwnershipChange(
       name: recipient?.name || ''
     },
     {
-      fallback: `${resolvedTo.slice(0, 6)}…${resolvedTo.slice(-4)}`,
+      fallback: abbreviateEthAddress(resolvedTo),
       includeAt: true
     }
   );

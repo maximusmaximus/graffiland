@@ -12,6 +12,7 @@ workers_dev = true
 routes = [
   { pattern = "api.spray.land", custom_domain = true },
   { pattern = "new.spray.land", custom_domain = true },
+  { pattern = "snapshot.spray.land", custom_domain = true },
   { pattern = "admin.spray.land", custom_domain = true },
   { pattern = "spray.land/*", zone_name = "spray.land" },
   { pattern = "www.spray.land/*", zone_name = "spray.land" }

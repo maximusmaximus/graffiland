@@ -1,20 +1,18 @@
 /**
- * Formats an Ethereum (`0x...`) address or transaction hash into a compact
- * abbreviated representation (e.g. `0x66E6…0Fe5`) so long hex strings never
- * clutter or wrap awkwardly in mobile and desktop views.
- *
- * @param {string | null | undefined} address
- * @param {{ prefixChars?: number, suffixChars?: number }} [options]
- * @returns {string}
+ * Client re-export of canonical SPRAY.LAND blockchain address & tx formatting helpers.
+ * Standard format: first 3 characters + three ASCII dots (`...`) + last 4 characters (e.g. `0x6...0Fe5`).
  */
-export function abbreviateEthAddress(
-  address,
-  { prefixChars = 6, suffixChars = 4 } = {}
-) {
-  const clean = String(address || '').trim();
-  if (!clean) return '';
-  if (clean.length <= prefixChars + suffixChars + 2) {
-    return clean;
-  }
-  return `${clean.slice(0, prefixChars)}…${clean.slice(-suffixChars)}`;
-}
+export {
+  DEFAULT_ADDRESS_PREFIX_CHARS,
+  DEFAULT_ADDRESS_SEPARATOR,
+  DEFAULT_ADDRESS_SUFFIX_CHARS,
+  abbreviateEthAddress,
+  abbreviateTxHash,
+  buildExplorerUrl,
+  formatMarkdownChainLink,
+  getChainCopyPayload,
+  inferChainIdentifierKind,
+  isEvmAddress,
+  isEvmTxHash,
+  resolveExplorerBaseUrl
+} from '../../../shared/ethAddress.mjs';

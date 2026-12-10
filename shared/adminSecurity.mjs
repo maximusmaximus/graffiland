@@ -15,6 +15,8 @@
  *  7. Formula-injection-hardened CSV serializer for admin exports
  */
 
+import { abbreviateEthAddress } from './ethAddress.mjs';
+
 /** @typedef {import('./types.d.ts').DbAdapter} DbAdapter */
 
 export const ADMIN_SCHEMA_VERSION = 'sprayland.admin.v1';
@@ -220,13 +222,11 @@ export function redactEmail(email) {
 }
 
 /**
- * Redacts an EVM wallet address (`0x1234…abcd`).
+ * Redacts an EVM wallet address using canonical format (`0x1...abcd`).
  * @param {string} addr
  */
 export function redactWallet(addr) {
-  const clean = String(addr || '').trim();
-  if (clean.length < 12) return clean;
-  return `${clean.slice(0, 6)}…${clean.slice(-4)}`;
+  return abbreviateEthAddress(addr);
 }
 
 /**

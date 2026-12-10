@@ -8,6 +8,7 @@ import { api } from '../utils/api.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
+import EthAddressBadge from './EthAddressBadge.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -1111,9 +1112,20 @@ export default function DaoConversionWizardModal({
                 <div className="dao-done-stat">
                   <span>⛓️ On-Chain Status</span>
                   <strong>
-                    {receipt.onChainStatus === 'anchored' && receipt.onChainTxHash
-                      ? `Anchored (${String(receipt.onChainTxHash).slice(0, 10)}…)`
-                      : 'Calldata Queued'}
+                    {receipt.onChainStatus === 'anchored' && receipt.onChainTxHash ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span>Anchored</span>
+                        <EthAddressBadge
+                          address={receipt.onChainTxHash}
+                          kind="tx"
+                          chainId={receipt.chainId}
+                          testId="dao-anchored-tx"
+                          copyTestId="dao-anchored-tx-copy-btn"
+                        />
+                      </span>
+                    ) : (
+                      'Calldata Queued'
+                    )}
                   </strong>
                 </div>
               </div>

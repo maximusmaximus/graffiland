@@ -47,10 +47,16 @@ export const CONFIG = {
   ipfsGateway: process.env.IPFS_GATEWAY || 'https://gateway.pinata.cloud/ipfs',
   robinhoodNetwork: ROBINHOOD_NETWORKS[activeNetKey],
   robinhoodContractAddress: process.env.ROBINHOOD_CONTRACT_ADDRESS || '',
+  robinhoodLandDeedContractAddress: process.env.ROBINHOOD_LAND_DEED_CONTRACT_ADDRESS || '',
   robinhoodSnapshotContractAddress: process.env.ROBINHOOD_SNAPSHOT_CONTRACT_ADDRESS || '',
+  robinhoodRoyaltyRouterAddress: process.env.ROBINHOOD_ROYALTY_ROUTER_ADDRESS || '',
+  robinhoodMarketplaceAddress: process.env.ROBINHOOD_MARKETPLACE_ADDRESS || '',
+  robinhoodTreasuryContractAddress: process.env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '',
   robinhoodRelayerPrivateKey: process.env.ROBINHOOD_RELAYER_PRIVATE_KEY || '',
   robinhoodRoyaltyReceiver: process.env.ROBINHOOD_ROYALTY_RECEIVER || '',
   resaleFeeBps: Number(process.env.ROBINHOOD_RESALE_FEE_BPS || 500),
+  mainnetCutoverFreeze: String(process.env.MAINNET_CUTOVER_FREEZE || '').toLowerCase() === 'true',
+  mainnetCutoverMessage: String(process.env.MAINNET_CUTOVER_MESSAGE || ''),
   dbPath: process.env.GRAFFILAND_DB_PATH || path.join(__dirname, 'data', 'graffiland.sqlite'),
   ipfsStorageDir: process.env.GRAFFILAND_IPFS_DIR || path.join(__dirname, 'storage', 'ipfs')
 };

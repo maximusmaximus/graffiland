@@ -569,7 +569,7 @@ describe('WebXR Camera Fix, Cross-Device E2EE Chat Fix, Stable AR + Right Mode T
 
   test('4. Publish modal focuses Title first, moves verbose/technical copy into "i" popovers, and abbreviates Eth addresses with copy button', async () => {
     const FULL_ETH = '0x66E681150eEf6AC5AAe1edc9EDc5133eC38e0Fe5';
-    assert.equal(abbreviateEthAddress(FULL_ETH), '0x66E6…0Fe5');
+    assert.equal(abbreviateEthAddress(FULL_ETH), '0x6...0Fe5');
 
     let copiedText = '';
     Object.defineProperty(globalThis.navigator, 'clipboard', {
@@ -647,10 +647,13 @@ describe('WebXR Camera Fix, Cross-Device E2EE Chat Fix, Stable AR + Right Mode T
     assert.ok(!modalText.includes('24/7 Solo Unlock'), 'Verbose clue copy must live inside "i"');
     assert.ok(!modalText.includes('ORB Angles'), 'ORB telemetry jargon must live inside "i"');
 
-    // 4C) Expanding Security fold-down reveals abbreviated Wallet 0x66E6…0Fe5 with a working copy button right next to Passkey
+    // 4C) Expanding Security fold-down reveals abbreviated linked Wallet 0x6...0Fe5 with a working copy button right next to Passkey
     RTL.fireEvent.click(view.getByTestId('publish-security-toggle'));
     const walletBadge = view.getByTestId('publish-recipient-wallet');
-    assert.ok(walletBadge.textContent.includes('0x66E6…0Fe5'));
+    assert.ok(walletBadge.textContent.includes('0x6...0Fe5'));
+    const walletLink = walletBadge.querySelector('a');
+    assert.ok(walletLink, 'Wallet address must link to the block explorer');
+    assert.ok(walletLink.getAttribute('href').endsWith(`/address/${FULL_ETH}`));
     const copyBtn = view.getByTestId('publish-wallet-copy-btn');
     await RTL.act(async () => {
       RTL.fireEvent.click(copyBtn);

@@ -148,24 +148,22 @@ export default function SculptureTransferPanel({
             <span>To: </span>
             <EthAddressBadge
               address={lastSentTransfer.toAddress}
+              chainId={sculpture?.chain?.chainId}
               testId="transfer-sent-recipient"
             />
           </div>
           {lastSentTransfer.txHash && (
             <div className="sculpture-transfer-sent-meta mono">
               <span>Tx: </span>
-              {sentTxHref ? (
-                <a
-                  href={sentTxHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ color: 'var(--accent)' }}
-                >
-                  {lastSentTransfer.txHash.slice(0, 18)}…
-                </a>
-              ) : (
-                <span>{lastSentTransfer.txHash.slice(0, 18)}…</span>
-              )}
+              <EthAddressBadge
+                address={lastSentTransfer.txHash}
+                kind="tx"
+                chainId={sculpture?.chain?.chainId}
+                simulated={Boolean(sculpture?.chain?.simulated)}
+                href={sentTxHref || undefined}
+                testId="transfer-sent-tx"
+                copyTestId="transfer-sent-tx-copy-btn"
+              />
             </div>
           )}
         </div>
@@ -224,8 +222,14 @@ export default function SculptureTransferPanel({
               className="sculpture-transfer-validation is-valid mono"
               data-testid="transfer-validation-ok"
             >
-              ✓ Valid {validation.chainLabel} address ({validation.normalizedAddress.slice(0, 10)}…
-              {validation.normalizedAddress.slice(-6)})
+              ✓ Valid {validation.chainLabel} address (
+              <EthAddressBadge
+                address={validation.normalizedAddress}
+                chainId={sculpture?.chain?.chainId}
+                testId="transfer-validated-address"
+                copyTestId="transfer-validated-address-copy-btn"
+              />
+              )
             </div>
           )}
           {validation.warning && (
@@ -411,8 +415,18 @@ export default function SculptureTransferPanel({
                   wordBreak: 'break-all'
                 }}
               >
-                {t.fromAddress.slice(0, 8)}... -&gt; {t.toAddress.slice(0, 8)}... · {t.method} ·{' '}
-                {t.txHash.slice(0, 14)}...
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  <EthAddressBadge address={t.fromAddress} chainId={t.chainId || sculpture?.chain?.chainId} />
+                  <span>→</span>
+                  <EthAddressBadge address={t.toAddress} chainId={t.chainId || sculpture?.chain?.chainId} />
+                  <span>· {t.method} ·</span>
+                  <EthAddressBadge
+                    address={t.txHash}
+                    kind="tx"
+                    chainId={t.chainId || sculpture?.chain?.chainId}
+                    simulated={Boolean(sculpture?.chain?.simulated)}
+                  />
+                </span>
               </div>
             ))}
           </div>

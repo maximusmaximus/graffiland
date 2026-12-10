@@ -10,6 +10,7 @@ import ShareHubModal from './components/ShareHubModal.jsx';
 import SprayCanPendingLoader from './components/SprayCanPendingLoader.jsx';
 import UsernameOnboardingModal from './components/UsernameOnboardingModal.jsx';
 import { api, getStoredToken, setStoredToken } from './utils/api.js';
+import { setDefaultChainContext } from './utils/chainLinks.js';
 import {
   DIRECT_LINK_INTRO_SEEN_KEY,
   loadBoolPreference,
@@ -50,6 +51,16 @@ const DesktopHub = lazy(() => import('./components/DesktopHub.jsx'));
 const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
 const WhatsNewPage = lazy(() => import('./components/WhatsNewPage.jsx'));
 const DaoGuidePage = lazy(() => import('./components/DaoGuidePage.jsx'));
+const SnapshotPage = lazy(() => import('./components/SnapshotPage.jsx'));
+
+export function isSnapshotLocation(loc = typeof window !== 'undefined' ? window.location : null) {
+  if (!loc) return false;
+  const host = String(loc.hostname || '').trim().toLowerCase();
+  const pathname = String(loc.pathname || '').trim().toLowerCase();
+  if (host === 'snapshot.spray.land' || host.startsWith('snapshot.')) return true;
+  if (pathname === '/snapshot' || pathname === '/snapshot/') return true;
+  return false;
+}
 
 export function isDaoGuideLocation(loc = typeof window !== 'undefined' ? window.location : null) {
   if (!loc) return false;
@@ -84,7 +95,8 @@ function isDirectLinkLocation() {
 export default function App() {
   const isWhatsNew = useMemo(() => isWhatsNewLocation(), []);
   const isDaoGuide = useMemo(() => isDaoGuideLocation(), []);
-  const isStandaloneGuide = isWhatsNew || isDaoGuide;
+  const isSnapshotHub = useMemo(() => isSnapshotLocation(), []);
+  const isStandaloneGuide = isWhatsNew || isDaoGuide || isSnapshotHub;
   const [config, setConfig] = useState(null);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(() => !isStandaloneGuide);
@@ -325,6 +337,7 @@ export default function App() {
         if (cfg?.visitorCountry) {
           setDetectedRegionCountry(cfg.visitorCountry);
         }
+        setDefaultChainContext(cfg);
         setConfig(cfg);
 
         if (getStoredToken()) {
@@ -487,8 +500,26 @@ export default function App() {
     );
   }
 
+  if (isSnapshotHub) {
+    return (
+      <Suspense fallback={lazyFallback}>
+        <SnapshotPage />
+      </Suspense>
+    );
+  }
+
   return (
     <>
+      {config?.mainnetCutoverFreeze && (
+        <div className="mainnet-freeze-banner" role="status" data-testid="mainnet-freeze-banner">
+          <span>
+            🧊 {config.mainnetCutoverMessage || 'Mainnet snapshot in progress — browsing & AR remain online.'}
+          </span>
+          <a href={config.snapshotUrl || 'https://snapshot.spray.land'} target="_blank" rel="noopener noreferrer">
+            Live Progress ↗
+          </a>
+        </div>
+      )}
       {loading ? (
         <div
           style={{

@@ -38,6 +38,17 @@ import {
 } from '../shared/agentDiscovery.mjs';
 import { verifyPayoutLinkSignature } from '../shared/payoutLinkMessage.mjs';
 import { queryPublicActivityFeed } from '../shared/activityFeed.mjs';
+import {
+  MAINNET_DEPLOYMENT_MANIFEST,
+  TESTNET_DEPLOYMENT_MANIFEST
+} from '../shared/deploymentManifests.mjs';
+import {
+  buildPublicSnapshotPortalData,
+  getMainnetCutoverFreezeMessage,
+  isChainMutatingRoute,
+  isMainnetCutoverFreezeEnabled,
+  renderSnapshotPortalMarkdown
+} from '../shared/snapshotPortalService.mjs';
 import { STEWARD_DEFAULTS, TRANSACTION_FEES } from '../shared/constants.mjs';
 import {
   getAllProfileFeatureMilestones,
@@ -810,6 +821,11 @@ export function createAppServer(serverOptions = {}) {
         ? resolveTurnstileConfig(process.env).siteKey
         : '',
       daoTreasuryConfigured: Boolean(String(process.env.ROBINHOOD_TREASURY_CONTRACT_ADDRESS || '').trim()),
+      mainnetCutoverFreeze: isMainnetCutoverFreezeEnabled(process.env),
+      mainnetCutoverMessage: isMainnetCutoverFreezeEnabled(process.env)
+        ? getMainnetCutoverFreezeMessage(process.env)
+        : '',
+      snapshotUrl: 'https://snapshot.spray.land',
       visitorCountry
     });
   });
@@ -846,6 +862,44 @@ export function createAppServer(serverOptions = {}) {
     all: async (sql, params = []) => db.prepare(sql).all(...params),
     run: async (sql, params = []) => db.prepare(sql).run(...params)
   };
+
+  // Short read-only cutover guard when MAINNET_CUTOVER_FREEZE=true
+  app.use((req, res, next) => {
+    if (isMainnetCutoverFreezeEnabled(process.env) && isChainMutatingRoute(req.method, req.path)) {
+      res.set('Retry-After', '300');
+      res.status(503).json({
+        error: getMainnetCutoverFreezeMessage(process.env),
+        code: 'MAINNET_CUTOVER_FREEZE',
+        snapshotUrl: 'https://snapshot.spray.land'
+      });
+      return;
+    }
+    next();
+  });
+
+  // Public Mainnet Snapshot Hub telemetry & eligibility lookup (zero-PII)
+  app.get('/api/public/snapshot', async (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim().slice(0, 128);
+      const tier = String(req.query.tier || 'built').trim().toLowerCase();
+      const includeRpc = req.query.rpc !== '0';
+      const data = await buildPublicSnapshotPortalData(sharedDb, {
+        env: process.env,
+        query: q,
+        tier,
+        includeRpc,
+        mainnetManifest: MAINNET_DEPLOYMENT_MANIFEST,
+        testnetManifest: TESTNET_DEPLOYMENT_MANIFEST
+      });
+      if (wantsMarkdownResponse(String(req.headers.accept || ''), String(req.query.format || ''))) {
+        res.type('text/markdown; charset=utf-8').send(renderSnapshotPortalMarkdown(data));
+        return;
+      }
+      res.json(data);
+    } catch (err) {
+      res.status(500).json({ error: err?.message || 'Snapshot hub telemetry unavailable' });
+    }
+  });
 
   // Agent Sculpture Handoff Spec & Location-Anchored Session Routes
   app.get('/api/agent/spec', (req, res) => {

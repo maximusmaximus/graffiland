@@ -1,55 +1,70 @@
-import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
 import { ethers } from 'ethers';
-import { compileContract } from './compile.mjs';
+import { ROBINHOOD_NETWORKS } from '../shared/constants.mjs';
+
+dotenv.config();
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ARTIFACT_PATH = path.join(__dirname, 'build', 'GraffilandNFT.json');
 
 const NETWORKS = {
   testnet: {
-    name: 'Robinhood Chain Testnet',
-    chainId: 46630,
-    rpcUrl: process.env.ROBINHOOD_TESTNET_RPC || 'https://rpc.testnet.chain.robinhood.com',
-    explorer: 'https://explorer.testnet.chain.robinhood.com'
+    ...ROBINHOOD_NETWORKS.testnet,
+    rpcUrl: process.env.ROBINHOOD_TESTNET_RPC || ROBINHOOD_NETWORKS.testnet.rpcUrl
   },
   mainnet: {
-    name: 'Robinhood Chain Mainnet',
-    chainId: 4663,
-    rpcUrl: process.env.ROBINHOOD_MAINNET_RPC || 'https://rpc.mainnet.chain.robinhood.com',
-    explorer: 'https://robinhoodchain.blockscout.com'
+    ...ROBINHOOD_NETWORKS.mainnet,
+    rpcUrl: process.env.ROBINHOOD_MAINNET_RPC || ROBINHOOD_NETWORKS.mainnet.rpcUrl
   }
 };
 
 async function main() {
-  const target = (process.env.ROBINHOOD_NETWORK || 'testnet').toLowerCase();
-  const net = NETWORKS[target];
-  if (!net) throw new Error(`Unknown ROBINHOOD_NETWORK: ${target}`);
-
+  if (!fs.existsSync(ARTIFACT_PATH)) {
+    throw new Error('Compiled artifact not found. Run `npm run contract:compile` first.');
+  }
   const privateKey = process.env.ROBINHOOD_RELAYER_PRIVATE_KEY;
   if (!privateKey) {
-    throw new Error('Missing ROBINHOOD_RELAYER_PRIVATE_KEY in .env');
+    throw new Error('ROBINHOOD_RELAYER_PRIVATE_KEY is missing from environment variables.');
   }
 
-  const artifact = compileContract();
+  const netKey = (process.env.ROBINHOOD_NETWORK || 'testnet').toLowerCase();
+  const net = NETWORKS[netKey];
+  if (!net) {
+    throw new Error(`Unknown ROBINHOOD_NETWORK "${netKey}". Use "testnet" or "mainnet".`);
+  }
+
+  const artifact = JSON.parse(fs.readFileSync(ARTIFACT_PATH, 'utf8'));
   const provider = new ethers.JsonRpcProvider(net.rpcUrl, net.chainId);
   const wallet = new ethers.Wallet(privateKey, provider);
+  const initialOwner = process.env.ROBINHOOD_INITIAL_OWNER || wallet.address;
   const royaltyReceiver = process.env.ROBINHOOD_ROYALTY_RECEIVER || wallet.address;
 
-  console.log(`Deploying GraffilandNFT to ${net.name} (${net.chainId}) from ${wallet.address}...`);
-  console.log(`Default 5% (500 bps) ERC-2981 royalty receiver: ${royaltyReceiver}`);
+  console.log(`Deploying GraffilandNFT to ${net.name} (chainId ${net.chainId})...`);
+  console.log(`  Deployer / Relayer: ${wallet.address}`);
+  console.log(`  Initial Owner:      ${initialOwner}`);
+  console.log(`  Royalty Receiver:   ${royaltyReceiver} (5% / 500 bps default ERC-2981)`);
+
+  const balance = await provider.getBalance(wallet.address);
+  console.log(`  Deployer Balance:   ${ethers.formatEther(balance)} ETH`);
+  if (balance === 0n) {
+    throw new Error('Deployer wallet has 0 ETH on this Robinhood Chain network. Fund it with gas first.');
+  }
 
   const factory = new ethers.ContractFactory(artifact.abi, artifact.bytecode, wallet);
-  const contract = await factory.deploy(wallet.address, wallet.address, royaltyReceiver);
-  console.log(`Tx submitted: ${contract.deploymentTransaction().hash}`);
+  const contract = await factory.deploy(initialOwner, wallet.address, royaltyReceiver);
+  console.log(`  Tx Hash:            ${contract.deploymentTransaction().hash}`);
   await contract.waitForDeployment();
   const address = await contract.getAddress();
 
-  if (process.env.ROBINHOOD_CONTRACT_URI) {
-    const uriTx = await contract.setContractURI(process.env.ROBINHOOD_CONTRACT_URI);
-    await uriTx.wait();
-    console.log(`Set EIP-7572 contractURI -> ${process.env.ROBINHOOD_CONTRACT_URI}`);
-  }
-
-  console.log(`GraffilandNFT deployed at: ${address}`);
-  console.log(`Explorer: ${net.explorer}/address/${address}`);
-  console.log(`\nAdd to .env:\nROBINHOOD_CONTRACT_ADDRESS=${address}`);
+  console.log('');
+  console.log('Deployment complete!');
+  console.log(`  Contract Address:   ${address}`);
+  console.log(`  Explorer:           ${net.explorerUrl}/address/${address}`);
+  console.log(`  Tx Explorer:        ${net.explorerUrl}/tx/${contract.deploymentTransaction().hash}`);
+  console.log(`  Tip: For all 6 contracts + wiring, use \`node contracts/deploy-all.mjs --execute\`.`);
 }
 
 main().catch((err) => {

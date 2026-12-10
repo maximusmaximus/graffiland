@@ -19,6 +19,7 @@ import {
   shouldShowFullSculpturePin
 } from '../utils/map2dLabelLayout.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
+import { abbreviateTxHash } from '../utils/ethAddress.js';
 import {
   computeClosestLandsPerimeterFit,
   extractParcelPerimeterPoints,
@@ -987,7 +988,7 @@ export default function MapView({
       }
 
       const chainLinks = isPendingPreview ? null : getSculptureChainLinks(sc, config);
-      const txShort = sc.chain?.txHash ? `${sc.chain.txHash.slice(0, 10)}...` : 'n/a';
+      const txShort = sc.chain?.txHash ? abbreviateTxHash(sc.chain.txHash) : 'n/a';
       const iconForMarker = isPendingPreview
         ? L.divIcon({
             className: 'graffiland-map-preview-pin',
