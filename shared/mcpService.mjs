@@ -166,6 +166,19 @@ import {
   validateActivityDefinition
 } from './activityBuilderService.mjs';
 import { getActivityTemplate, listActivityTemplates } from './activityTemplates.mjs';
+import {
+  addCheckpointsBatchOrPropose,
+  createCheckpointGroupOrPropose,
+  deleteCheckpointGroupOrPropose,
+  deleteSingleCheckpoint,
+  getCheckpointLeaderboard,
+  getCheckpointProgress,
+  listCheckpointGroups,
+  listCheckpoints,
+  recordCheckpointCrossing,
+  resetCheckpointProgress,
+  updateCheckpointGroupOrPropose
+} from './checkpointService.mjs';
 
 export async function directOwnerCreateSculptureOnLand(
   db,
@@ -301,7 +314,18 @@ export {
   getActivityById,
   recordActivityProgress,
   listActivityTemplates,
-  getActivityTemplate
+  getActivityTemplate,
+  createCheckpointGroupOrPropose,
+  updateCheckpointGroupOrPropose,
+  deleteCheckpointGroupOrPropose,
+  addCheckpointsBatchOrPropose,
+  deleteSingleCheckpoint,
+  listCheckpointGroups,
+  listCheckpoints,
+  getCheckpointLeaderboard,
+  getCheckpointProgress,
+  recordCheckpointCrossing,
+  resetCheckpointProgress
 };
 
 export async function handleMcpJsonRpc(
@@ -433,7 +457,9 @@ export async function handleMcpJsonRpc(
       execute_transport: 'transport_execute',
       register_consensus_key: 'proposal_create',
       create_activity: 'activity_create',
-      submit_land_chat_command: 'trigger_fire'
+      submit_land_chat_command: 'trigger_fire',
+      create_checkpoint_group: 'checkpoint_create',
+      add_checkpoints_batch: 'checkpoint_create'
     };
     let domainScope = MCP_TOOL_ABUSE_SCOPE[toolName] || '';
     if (toolName === 'land_chat') {
@@ -1766,6 +1792,64 @@ export async function handleMcpJsonRpc(
       toolResult = await listUserActivityBadges(db, {
         userSub: ownerUser?.id || ownerUser?.sub || '',
         limit: args.limit || 40
+      });
+    } else if (toolName === 'create_checkpoint_group') {
+      toolResult = await createCheckpointGroupOrPropose(db, {
+        parcelId: args.parcelId,
+        input: args,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        lat: args.lat,
+        lng: args.lng,
+        notifyMobileFn
+      });
+    } else if (toolName === 'add_checkpoints_batch') {
+      toolResult = await addCheckpointsBatchOrPropose(db, {
+        groupId: args.groupId,
+        checkpoints: Array.isArray(args.checkpoints) ? args.checkpoints : [],
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        lat: args.lat,
+        lng: args.lng,
+        notifyMobileFn
+      });
+    } else if (toolName === 'list_checkpoint_groups') {
+      toolResult = await listCheckpointGroups(db, {
+        parcelId: args.parcelId,
+        activityId: args.activityId || '',
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        offset: args.offset || 0,
+        limit: args.limit || 50
+      });
+    } else if (toolName === 'list_checkpoints') {
+      toolResult = await listCheckpoints(db, {
+        groupId: args.groupId,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing,
+        offset: args.offset || 0,
+        limit: args.limit || 100,
+        nearLat: args.nearLat ?? null,
+        nearLng: args.nearLng ?? null,
+        radiusM: args.radiusM ?? null
+      });
+    } else if (toolName === 'get_checkpoint_progress') {
+      toolResult = await getCheckpointProgress(db, {
+        groupId: args.groupId,
+        actorSub: args.actorSub || '',
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing
+      });
+    } else if (toolName === 'get_checkpoint_leaderboard') {
+      toolResult = await getCheckpointLeaderboard(db, {
+        groupId: args.groupId,
+        limit: args.limit || 10,
+        user: ownerUser
       });
     } else {
       throw new McpServiceError(`Unknown MCP tool: ${toolName}`, 404);

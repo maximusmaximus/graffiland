@@ -91,7 +91,7 @@ test('PLAY_DEMO_SPECS exposes all 8 canonical /play/<slug> routes, scaled timers
   assert.equal(PLAY_DEMO_SPECS.length, 8);
   assert.deepEqual(
     PLAY_DEMO_SPECS.filter((d) => d.sandboxReady).map((d) => d.num),
-    ['01', '02', '03', '04', '05']
+    ['01', '02', '03', '04', '05', '06', '07', '08']
   );
   assert.deepEqual(
     PLAY_DEMO_SPECS.filter((d) => d.requiresCheckpointsEngine).map((d) => d.num),

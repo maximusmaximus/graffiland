@@ -32,6 +32,8 @@ import { createNotification } from './notificationService.mjs';
 import { fireTrigger } from './triggerService.mjs';
 import { resolveViewportTransport } from './transportService.mjs';
 import { createProposal } from './proposalQueueService.mjs';
+import { awardActivityBadge, resolveEffectiveActivityReward } from './activityProgressService.mjs';
+import { evaluateConsensusCheckpointGate } from './checkpointService.mjs';
 
 export const PHYSICAL_KEY_CATEGORIES = Object.freeze([
   'sculpture',
@@ -96,6 +98,7 @@ export function computeHexHammingSimilarity(hexA, hexB) {
  */
 export function serializePhysicalKeyRow(row) {
   if (!row) return null;
+  const outcomePayload = parseJsonSafe(row.outcome_payload_json, {});
   return {
     id: row.id,
     parcelId: row.parcel_id,
@@ -110,7 +113,8 @@ export function serializePhysicalKeyRow(row) {
     sessionWindowSec: Number(row.session_window_sec || DEFAULT_SESSION_WINDOW_SEC),
     maxDistanceM: Number(row.max_distance_m || DEFAULT_MAX_DISTANCE_M),
     outcomeType: row.outcome_type || 'trigger',
-    outcomePayload: parseJsonSafe(row.outcome_payload_json, {}),
+    outcomePayload,
+    requiredCheckpointGroupId: String(outcomePayload.requiredCheckpointGroupId || ''),
     enabled: Boolean(row.enabled),
     createdByRole: row.created_by_role || 'landholder',
     consensusCount: Number(row.consensus_count || 0),
@@ -243,8 +247,19 @@ export async function validatePhysicalKeyInput(db, { parcelId, input = {} }) {
 
   const outcomePayload =
     input.outcomePayload && typeof input.outcomePayload === 'object' && !Array.isArray(input.outcomePayload)
-      ? input.outcomePayload
+      ? { ...input.outcomePayload }
       : {};
+  const requiredCheckpointGroupId = String(
+    input.requiredCheckpointGroupId ??
+      input.required_checkpoint_group_id ??
+      outcomePayload.requiredCheckpointGroupId ??
+      ''
+  )
+    .trim()
+    .slice(0, 80);
+  if (requiredCheckpointGroupId) {
+    outcomePayload.requiredCheckpointGroupId = requiredCheckpointGroupId;
+  }
 
   return {
     parcelId: parcel.parcelId,
@@ -371,13 +386,14 @@ export async function registerPhysicalKeyObject(
 /**
  * Lists Physical Key Objects on a Land along with any active open consensus session.
  */
-export async function listPhysicalKeyObjects(db, { parcelId, includeDisabled = false }) {
+export async function listPhysicalKeyObjects(db, { parcelId, includeDisabled = false, user = null }) {
   const parcel = await requireExistingParcel(db, parcelId);
   const sql = includeDisabled
     ? 'SELECT * FROM physical_key_objects WHERE parcel_id = ? ORDER BY created_at DESC'
     : 'SELECT * FROM physical_key_objects WHERE parcel_id = ? AND enabled = 1 ORDER BY created_at DESC';
   const rows = await db.all(sql, [parcel.parcelId]);
   const nowIso = new Date().toISOString();
+  const actorSub = String(user?.id || user?.sub || '').trim();
 
   const keys = [];
   for (const row of rows || []) {
@@ -399,7 +415,14 @@ export async function listPhysicalKeyObjects(db, { parcelId, includeDisabled = f
         .catch(() => []);
       sessionSummary = serializeConsensusSessionRow(activeSession, atts);
     }
-    keys.push({ ...serialized, activeSession: sessionSummary });
+    let checkpointGate = null;
+    if (serialized.requiredCheckpointGroupId) {
+      checkpointGate = await evaluateConsensusCheckpointGate(db, {
+        groupId: serialized.requiredCheckpointGroupId,
+        actorSub
+      });
+    }
+    keys.push({ ...serialized, activeSession: sessionSummary, checkpointGate });
   }
   return { parcelId: parcel.parcelId, keys, total: keys.length };
 }
@@ -455,16 +478,53 @@ async function executeConsensusOutcome(db, { keyRow, sessionRow, attestations })
       queuedByConsensus: true
     };
   } else if (outcomeType === 'faucet_reward') {
+    const requestedEth = Math.max(0, Number(payload.rewardAmountEth ?? 0.002) || 0);
+    const eff = await resolveEffectiveActivityReward(db, {
+      parcelId: keyRow.parcel_id,
+      activity: {
+        rewards: [
+          {
+            rewardType: 'faucet_token',
+            label: String(payload.rewardLabel || 'Relay Consensus Faucet Drop'),
+            amountEth: requestedEth
+          }
+        ]
+      }
+    }).catch(() => null);
+    const fallbackApplied = Boolean(eff?.fallbackApplied && requestedEth > 0);
+    const finalLabel = fallbackApplied
+      ? String(eff?.reward?.label || 'Relay Verified')
+      : String(payload.rewardLabel || 'Consensus Key Reward');
+    const finalAmountEth = fallbackApplied ? 0 : requestedEth;
     result.faucetReward = {
-      rewardLabel: String(payload.rewardLabel || 'Consensus Key Reward'),
-      rewardAmountEth: Number(payload.rewardAmountEth || 0.001),
+      rewardLabel: finalLabel,
+      rewardAmountEth: finalAmountEth,
+      faucetFunded: !fallbackApplied && finalAmountEth > 0,
+      fallbackApplied,
+      fallbackBadge: fallbackApplied ? finalLabel : '',
       recipientCount: observerSubs.length,
       perUserGrants: observerSubs.map((sub) => ({
         recipientHashShort: ethers.keccak256(ethers.toUtf8Bytes(sub)).slice(0, 14),
-        rewardLabel: String(payload.rewardLabel || 'Consensus Key Reward'),
+        rewardLabel: finalLabel,
+        rewardAmountEth: finalAmountEth,
         grantedAt: now
       }))
     };
+    for (const sub of observerSubs) {
+      await awardActivityBadge(db, {
+        userSub: sub,
+        activityId: String(payload.activityId || keyRow.id),
+        parcelId: keyRow.parcel_id,
+        templateId: 'physical-key-relay',
+        badgeLabel: fallbackApplied ? 'Relay Verified' : finalLabel,
+        badgeDescription: fallbackApplied
+          ? 'Verified Physical Object Consensus on-land (auto-fallback while no Land Faucet is funded).'
+          : `Verified Physical Object Consensus on-land (${finalAmountEth} ETH drop).`,
+        hudTheme: 'emerald',
+        verifiedIrl: true,
+        allowReplayIncrement: true
+      }).catch(() => {});
+    }
   }
 
   // Notify every participating observer that physical consensus unlocked the outcome!
@@ -555,6 +615,46 @@ export async function submitConsensusAttestation(
     throw new McpServiceError('Physical Key Object not found or disabled.', 404, {
       code: 'PHYSICAL_KEY_NOT_FOUND'
     });
+  }
+
+  // 0. Optional Spatial Checkpoint perimeter gate check before arming the camera scanner (with 15-min arming TTL + optional shared team relay)
+  const keyOutcomePayload = parseJsonSafe(keyRow.outcome_payload_json, {});
+  const requiredCheckpointGroupId = String(keyOutcomePayload.requiredCheckpointGroupId || '').trim();
+  if (requiredCheckpointGroupId) {
+    const actorSubPre = String(user.id || user.sub || '').trim();
+    const gate = await evaluateConsensusCheckpointGate(db, {
+      groupId: requiredCheckpointGroupId,
+      actorSub: actorSubPre
+    });
+    if (gate && !gate.armed) {
+      if (gate.expired) {
+        const ttlMin = Math.max(1, Math.round((gate.armingTtlSec || 900) / 60));
+        throw new McpServiceError(
+          `Checkpoint arming window (${ttlMin} min) expired for "${gate.groupName}". Re-sweep the perimeter rings to re-arm the camera scanner.`,
+          403,
+          {
+            code: 'CONSENSUS_CHECKPOINT_GATE_EXPIRED',
+            requiredCheckpointGroupId,
+            armingTtlSec: gate.armingTtlSec,
+            expiredAgoSec: gate.expiredAgoSec || 0,
+            passedCount: gate.passedCount,
+            requiredCount: gate.requiredCount
+          }
+        );
+      }
+      throw new McpServiceError(
+        `Complete checkpoint perimeter "${gate.groupName}" (${gate.passedCount}/${gate.requiredCount} cleared) to arm this Physical Key scanner.`,
+        403,
+        {
+          code: 'CONSENSUS_CHECKPOINT_GATE_LOCKED',
+          requiredCheckpointGroupId,
+          armingTtlSec: gate.armingTtlSec,
+          sharedTeamRelay: Boolean(gate.sharedTeamRelay),
+          passedCount: gate.passedCount,
+          requiredCount: gate.requiredCount
+        }
+      );
+    }
   }
 
   // 1. Validate GPS + On-Land correlation

@@ -148,6 +148,7 @@ export function normalizeSurfaceAttachment(raw) {
 
 export function serializeLinkRow(row) {
   if (!row) return null;
+  const surfaceAttachment = parseJsonSafe(row.surface_attachment_json, {});
   return {
     id: row.id,
     parcelId: row.parcel_id,
@@ -160,9 +161,13 @@ export function serializeLinkRow(row) {
     targetUrl: row.target_url || '',
     targetParcelId: row.target_parcel_id || '',
     targetSculptureId: row.target_sculpture_id || '',
-    surfaceAttachment: parseJsonSafe(row.surface_attachment_json, {}),
+    surfaceAttachment,
     isHidden: Boolean(row.is_hidden),
     unlockTriggerId: row.unlock_trigger_id || '',
+    unlockCheckpointGroupId: String(
+      surfaceAttachment.unlockCheckpointGroupId ||
+        (String(row.unlock_trigger_id || '').startsWith('cpg_') ? row.unlock_trigger_id : '')
+    ),
     media: {
       mimeType: row.media_mime_type || '',
       byteLength: Number(row.media_byte_length || 0),
@@ -322,6 +327,14 @@ export async function validateLinkInput(db, { parcelId, input = /** @type {Recor
   const surfaceAttachment = normalizeSurfaceAttachment(
     input.surfaceAttachment ?? input.surface_attachment
   );
+  const unlockCheckpointGroupId = String(
+    input.unlockCheckpointGroupId ?? input.unlock_checkpoint_group_id ?? ''
+  )
+    .trim()
+    .slice(0, 80);
+  if (unlockCheckpointGroupId) {
+    surfaceAttachment.unlockCheckpointGroupId = unlockCheckpointGroupId;
+  }
   const isHidden = Boolean(input.isHidden ?? input.is_hidden ?? false);
   const unlockTriggerId = String(input.unlockTriggerId ?? input.unlock_trigger_id ?? '').trim();
 
@@ -490,18 +503,51 @@ export async function listLinks(
       );
 
   const isManager = !roleCtx.isAgent && (roleCtx.isLandholderPreDao || roleCtx.isDaoMember);
+  const hasHiddenLinks = (rows || []).some((r) => Boolean(r.is_hidden));
+  const completedGroupIds = new Set();
+  const checkpointRevealedLinkIds = new Set();
+  if (hasHiddenLinks && !canSeeHidden && roleCtx.actorSub) {
+    const doneRows = await db
+      .all(
+        `SELECT DISTINCT g.id AS group_id, g.on_complete_action_type AS action_type,
+                g.on_complete_target_id AS target_id, g.on_complete_payload_json AS payload_json
+         FROM checkpoint_user_progress p
+         JOIN land_checkpoint_groups g ON g.id = p.group_id
+         WHERE p.parcel_id = ? AND p.actor_sub = ? AND p.status = 'completed' AND g.enabled = 1`,
+        [roleCtx.parcel.parcelId, roleCtx.actorSub]
+      )
+      .catch(() => []);
+    for (const r of doneRows || []) {
+      if (r.group_id) completedGroupIds.add(String(r.group_id));
+      if (r.action_type === 'reveal_hidden_link' && r.target_id) {
+        checkpointRevealedLinkIds.add(String(r.target_id));
+      }
+      const p = parseJsonSafe(r.payload_json, {});
+      if (p.revealLinkId) checkpointRevealedLinkIds.add(String(p.revealLinkId));
+    }
+  }
+
   const links = [];
   let hiddenCount = 0;
 
   for (const row of rows || []) {
     if (row.is_hidden) {
-      const unlocked =
-        unlockedLinkSet.has(String(row.id)) ||
-        Boolean(row.unlock_trigger_id && unlockedSet.has(row.unlock_trigger_id));
-      if (!canSeeHidden && !unlocked) {
+      const sa = parseJsonSafe(row.surface_attachment_json, {});
+      const linkCpGroupId = String(
+        sa.unlockCheckpointGroupId ||
+          (String(row.unlock_trigger_id || '').startsWith('cpg_') ? row.unlock_trigger_id : '')
+      ).trim();
+      const unlockedByRecord = unlockedLinkSet.has(String(row.id));
+      const unlockedByTrigger = Boolean(row.unlock_trigger_id && unlockedSet.has(row.unlock_trigger_id));
+      const unlockedByCheckpoint =
+        checkpointRevealedLinkIds.has(String(row.id)) ||
+        Boolean(linkCpGroupId && completedGroupIds.has(linkCpGroupId));
+      if (!canSeeHidden && !unlockedByRecord && !unlockedByTrigger && !unlockedByCheckpoint) {
         hiddenCount += 1;
         continue;
       }
+      links.push({ ...serializeLinkRow(row), unlocked: true });
+      continue;
     }
     const serialized = serializeLinkRow(row);
     const fullResLocked =
