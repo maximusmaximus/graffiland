@@ -7,12 +7,17 @@ import { parsePlayLocation } from '../shared/activityDemoSpecs.mjs';
 import { CUSTOM_LEVEL_EXAMPLE, buildActivityGuideMarkdown } from '../shared/activityGuideDoc.mjs';
 import { inspectLandActivitySpace, validateActivityForParcel } from '../shared/activitySpaceService.mjs';
 import { createActivityOrPropose } from '../shared/activityBuilderService.mjs';
-import { recordCheckpointCrossing } from '../shared/checkpointService.mjs';
+import {
+  createCheckpointGroupOrPropose,
+  recordCheckpointCrossing
+} from '../shared/checkpointService.mjs';
 import { fireTrigger } from '../shared/triggerService.mjs';
 import { awardActivityBadge } from '../shared/activityProgressService.mjs';
 import { getAdminActivityAnalytics, getAdminLandActivityDetail } from '../shared/adminActivityAnalytics.mjs';
 import { ALLOWED_TELEMETRY_EVENTS } from '../shared/telemetryService.mjs';
 import { MCP_TOOLS } from '../shared/mcp/toolSchemas.mjs';
+import { computeVoxelsBboxMeters, extractCustomModelInput } from '../shared/model3d.mjs';
+import { listProposals, respondToProposal } from '../shared/proposalQueueService.mjs';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const SCHEMA_SQL = fs.readFileSync(path.join(REPO_ROOT, 'worker', 'schema.sql'), 'utf8');
@@ -374,4 +379,240 @@ test('Guide doc stays synced, /play/guide parses, MCP exposes 74 tools & new UI 
 
   const adminSrc = fs.readFileSync(path.join(REPO_ROOT, 'client/src/admin/AdminActivitiesTab.jsx'), 'utf8');
   assert.ok(adminSrc.includes('slice(0, 3)') && adminSrc.includes('slice(-4)'), 'AdminActivitiesTab must format wallet addresses as 0x7...9a2F');
+});
+
+test('Exact 3D mesh & voxel bounding boxes drive piece bounds, open-spot clearance & walkthrough collisionWarnings', async () => {
+  const db = createSqliteAdapter();
+  try {
+    const owner = await seedParcel(db, { parcelId: 'GLAND-BBOX1', ownerSub: 'own-bbox', widthM: 14, depthM: 14 });
+    await seedSculpture(db, { id: 'sc-exact-mesh', parcelId: 'GLAND-BBOX1', owner, title: 'Giant Archway' });
+    await db.run(
+      `INSERT INTO sculpture_models (sculpture_id, parcel_id, model_format, mime_type, scale, rotation_y, updated_at)
+       VALUES ('sc-exact-mesh', 'GLAND-BBOX1', 'glb', 'model/gltf-binary', 2, 0, ?)`,
+      [new Date().toISOString()]
+    );
+    await db.run(
+      `INSERT INTO sculpture_anchors (sculpture_id, parcel_id, dx, dy, dz, yaw, current_rev, mesh_stats_json, updated_at)
+       VALUES ('sc-exact-mesh', 'GLAND-BBOX1', 2, 0, -1, 0, 1, ?, ?)`,
+      [
+        JSON.stringify({
+          bbox: { width: 2.0, height: 1.5, depth: 1.0 },
+          bboxUnits: 'native-meters',
+          bboxSource: 'mesh_geometry',
+          transformScale: 2
+        }),
+        new Date().toISOString()
+      ]
+    );
+
+    // Pure voxel bbox + Draco client fallback validation
+    const vBox = computeVoxelsBboxMeters([
+      { x: 0, y: 0, z: 0 },
+      { x: 0.95, y: 1.95, z: 0.45 }
+    ]);
+    assert.deepEqual(vBox, { width: 1, height: 2, depth: 0.5 });
+
+    const dracoFallback = extractCustomModelInput({
+      modelUrl: 'https://example.com/compressed.glb',
+      modelFormat: 'glb',
+      modelBbox: { width: 3.2, height: 2.4, depth: 1.6 }
+    });
+    assert.equal(dracoFallback.error, null);
+    assert.deepEqual(dracoFallback.customModel.stats.bbox, { width: 3.2, height: 2.4, depth: 1.6 });
+    assert.equal(dracoFallback.customModel.stats.bboxSource, 'client_measured_fallback');
+
+    const space = await inspectLandActivitySpace(db, { parcelId: 'GLAND-BBOX1', user: owner });
+    assert.equal(space.volume.exactBoundsCoverage.exactCount, 1);
+    assert.equal(space.pieces[0].footprintEstimateMethod, 'exact_mesh_bbox');
+    assert.equal(space.pieces[0].boundingBox.exact, true);
+    assert.equal(space.pieces[0].boundingBox.widthM, 4);
+    assert.equal(space.pieces[0].boundingBox.heightM, 3);
+    assert.equal(space.pieces[0].boundingBox.depthM, 2);
+    assert.equal(space.pieces[0].dx, 2);
+    assert.equal(space.pieces[0].dz, -1);
+
+    // Checkpoint placed directly inside Giant Archway's exact 3D box triggers collisionWarnings
+    const overlapCheck = await validateActivityForParcel(db, {
+      parcelId: 'GLAND-BBOX1',
+      definition: {
+        title: 'Overlap Check',
+        category: 'checkpoint_course',
+        difficulty: 'advanced',
+        checkpointGroups: [
+          {
+            name: 'Stage 1',
+            checkpoints: [
+              { label: 'Blocked Gate', shape: 'cylinder', dx: 2, dy: 0, dz: -1, radiusM: 1, heightM: 2.5 },
+              { label: 'Clear Gate', shape: 'cylinder', dx: -4, dy: 0, dz: 4, radiusM: 1, heightM: 2.5 }
+            ]
+          }
+        ]
+      }
+    });
+    assert.equal(overlapCheck.valid, true);
+    assert.equal(overlapCheck.collisionWarnings.length, 1);
+    assert.equal(overlapCheck.collisionWarnings[0].sculptureId, 'sc-exact-mesh');
+    assert.equal(overlapCheck.collisionWarnings[0].exactBounds, true);
+  } finally {
+    db.cleanup();
+  }
+});
+
+test('2-step paired-human pre-approval gate protects third-party Lands (proposal_required & open_direct) and logs checkpoint_group_created on all paths', async () => {
+  const db = createSqliteAdapter();
+  try {
+    const bob = await seedParcel(db, { parcelId: 'GLAND-BOB1', ownerSub: 'bob-owner', editMode: 'proposal_required' });
+    await seedParcel(db, { parcelId: 'GLAND-BOB-OPEN', ownerSub: 'bob-open-owner', editMode: 'open_direct' });
+    const alice = await seedUser(db, { id: 'alice-human', username: 'alice' });
+    const alicePairing = { code: 'GLP-ALICE-01', agentName: 'AliceBuilderBot' };
+
+    // Preflight reports 2-step approval path for Alice's paired agent on Bob's Land
+    const spaceCheck = await inspectLandActivitySpace(db, {
+      parcelId: 'GLAND-BOB1',
+      user: alice,
+      isAgentRequest: true,
+      pairing: alicePairing
+    });
+    assert.equal(spaceCheck.governance.expectedApprovalPath, 'paired_human_preapproval_then_landholder');
+
+    // 1. Alice's paired agent submits checkpoint group onto Bob's proposal_required Land -> Step 1 awaiting_human_preapproval
+    const step1 = await createCheckpointGroupOrPropose(db, {
+      parcelId: 'GLAND-BOB1',
+      input: {
+        name: 'Third-Party Sprint',
+        completionMode: 'all_ordered',
+        checkpoints: [{ label: 'S1', shape: 'cylinder', dx: 0, dz: 0, radiusM: 1.5 }]
+      },
+      user: alice,
+      isAgentRequest: true,
+      pairing: alicePairing
+    });
+    assert.equal(step1.mode, 'awaiting_human_preapproval');
+    assert.equal(step1.awaitingPairedHumanPreApproval, true);
+    const propId = step1.proposal.id;
+
+    // Remote owner Bob does NOT see Alice's unapproved draft & cannot approve it early
+    const bobListBefore = await listProposals(db, { parcelId: 'GLAND-BOB1' });
+    assert.equal(bobListBefore.proposals.length, 0);
+    await assert.rejects(
+      () => respondToProposal(db, { proposalId: propId, decision: 'accept', user: bob }),
+      (err) => err?.statusCode === 403 && err?.extra?.code === 'PAIRED_HUMAN_PREAPPROVAL_REQUIRED'
+    );
+    // AI agent cannot self-pre-approve
+    await assert.rejects(
+      () =>
+        respondToProposal(db, {
+          proposalId: propId,
+          decision: 'accept',
+          user: alice,
+          isAgentRequest: true,
+          pairing: alicePairing
+        }),
+      (err) => err?.statusCode === 403 && err?.extra?.code === 'AGENT_APPROVAL_FORBIDDEN'
+    );
+
+    // Paired human Alice (who owns 0 Lands!) DOES see it via includePreapprovalForSub
+    const aliceList = await listProposals(db, { parcelIds: [], includePreapprovalForSub: alice.id });
+    assert.equal(aliceList.proposals.length, 1);
+    assert.equal(aliceList.proposals[0].status, 'awaiting_human_preapproval');
+
+    // Alice signs off (Step 1) -> forwards to pending for Bob
+    const forwarded = await respondToProposal(db, {
+      proposalId: propId,
+      decision: 'accept',
+      user: alice
+    });
+    assert.equal(forwarded.status, 'pending');
+    assert.equal(forwarded.preApprovedByPairedHuman, true);
+    assert.equal(forwarded.forwardedToStakeholders, true);
+
+    const bobListAfter = await listProposals(db, { parcelId: 'GLAND-BOB1' });
+    assert.equal(bobListAfter.proposals.length, 1);
+
+    // Bob accepts (Step 2) -> creates checkpoint group AND logs checkpoint_group_created ('proposal_approved')
+    const bobAccepted = await respondToProposal(db, {
+      proposalId: propId,
+      decision: 'accept',
+      user: bob
+    });
+    assert.equal(bobAccepted.status, 'accepted');
+
+    // 2. Paired agent on Bob's open_direct Land ALSO pauses at Step 1; Alice's sign-off publishes directly
+    const openStep1 = await createCheckpointGroupOrPropose(db, {
+      parcelId: 'GLAND-BOB-OPEN',
+      input: {
+        name: 'Open Direct Relay',
+        completionMode: 'all_any_order',
+        checkpoints: [{ label: 'O1', shape: 'cylinder', dx: 1, dz: 1, radiusM: 1.5 }]
+      },
+      user: alice,
+      isAgentRequest: true,
+      pairing: alicePairing
+    });
+    assert.equal(openStep1.mode, 'awaiting_human_preapproval');
+    const openApproved = await respondToProposal(db, {
+      proposalId: openStep1.proposal.id,
+      decision: 'accept',
+      user: alice
+    });
+    assert.equal(openApproved.status, 'accepted');
+    assert.equal(openApproved.executedOpenDirect, true);
+
+    // 3. Direct open_direct insert (external human without paired agent) also logs checkpoint_group_created
+    const directOpen = await createCheckpointGroupOrPropose(db, {
+      parcelId: 'GLAND-BOB-OPEN',
+      input: {
+        name: 'Human Open Direct',
+        completionMode: 'all_any_order',
+        checkpoints: [{ label: 'H1', shape: 'cylinder', dx: -2, dz: -2, radiusM: 1.5 }]
+      },
+      user: alice
+    });
+    assert.equal(directOpen.mode, 'created');
+
+    // 4. Owner direct insert also logs checkpoint_group_created
+    const ownerDirect = await createCheckpointGroupOrPropose(db, {
+      parcelId: 'GLAND-BOB1',
+      input: {
+        name: 'Owner Direct',
+        completionMode: 'all_any_order',
+        checkpoints: [{ label: 'D1', shape: 'cylinder', dx: 2, dz: 2, radiusM: 1.5 }]
+      },
+      user: bob
+    });
+    assert.equal(ownerDirect.mode, 'created');
+
+    // Verify all 4 created checkpoint groups emitted checkpoint_group_created action events
+    const cpEvents = await db.all(
+      "SELECT action, meta_json FROM user_action_events WHERE action = 'checkpoint_group_created'"
+    );
+    assert.equal(cpEvents.length, 4, `Expected 4 checkpoint_group_created events across all paths, got ${cpEvents.length}`);
+    const sources = cpEvents.map((e) => JSON.parse(e.meta_json || '{}').creationSource);
+    assert.ok(sources.includes('proposal_approved'));
+    assert.ok(sources.includes('open_direct'));
+    assert.ok(sources.includes('landholder_direct'));
+
+    // 5. Alice rejecting Step 1 cancels privately without ever notifying Bob
+    const cancelledStep1 = await createActivityOrPropose(db, {
+      parcelId: 'GLAND-BOB1',
+      definition: {
+        title: 'Cancelled Draft',
+        category: 'custom',
+        triggers: [{ name: 'Hi', triggerType: 'press_tap', actionType: 'notify' }]
+      },
+      user: alice,
+      isAgentRequest: true,
+      pairing: alicePairing
+    });
+    assert.equal(cancelledStep1.mode, 'awaiting_human_preapproval');
+    const rejected = await respondToProposal(db, {
+      proposalId: cancelledStep1.proposal.id,
+      decision: 'reject',
+      user: alice
+    });
+    assert.equal(rejected.status, 'rejected');
+    assert.equal(rejected.preApprovedByPairedHuman, false);
+  } finally {
+    db.cleanup();
+  }
 });

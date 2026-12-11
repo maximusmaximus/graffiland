@@ -1681,6 +1681,44 @@ export function getDb() {
 
     CREATE INDEX IF NOT EXISTS idx_checkpoint_passes_checkpoint
       ON checkpoint_passes (checkpoint_id, crossed_at DESC);
+
+    CREATE TABLE IF NOT EXISTS user_action_events (
+      id TEXT PRIMARY KEY,
+      ts_ms INTEGER NOT NULL,
+      user_id TEXT NOT NULL DEFAULT '',
+      agent_id TEXT NOT NULL DEFAULT '',
+      actor_label TEXT NOT NULL DEFAULT '',
+      actor_type TEXT NOT NULL DEFAULT 'user',
+      session_id TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'app',
+      parcel_id TEXT NOT NULL DEFAULT '',
+      sculpture_id TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'ok',
+      latency_ms REAL DEFAULT NULL,
+      device_class TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT '',
+      cf_colo TEXT NOT NULL DEFAULT '',
+      geohash_6 TEXT NOT NULL DEFAULT '',
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      basin_exported_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_action_events_ts
+      ON user_action_events (ts_ms DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_user_action_events_user_ts
+      ON user_action_events (user_id, ts_ms DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_user_action_events_parcel_ts
+      ON user_action_events (parcel_id, ts_ms DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_user_action_events_cat_ts
+      ON user_action_events (category, action, ts_ms DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_user_action_events_basin
+      ON user_action_events (basin_exported_at, ts_ms ASC);
   `);
 
   try {

@@ -349,6 +349,7 @@ import {
   CUSTOM_MODEL_MAX_BYTES,
   extractCustomModelInput,
   fetchModelBytesFromGateways,
+  computeVoxelsBboxMeters,
   FORMAT_MIME_TYPES,
   validate3dModelUrl,
   validateAnchorOffset
@@ -3679,6 +3680,7 @@ export function createAppServer(serverOptions = {}) {
         queueType: String(req.query?.queueType || ''),
         status: String(req.query?.status || ''),
         proposerSub: String(req.query?.mine || '') === '1' ? authUser?.id || '' : '',
+        includePreapprovalForSub: governedOnly && authUser?.id ? authUser.id : '',
         limit: Number(req.query?.limit || 50)
       });
     })
@@ -5333,6 +5335,7 @@ export function createAppServer(serverOptions = {}) {
         });
       }
 
+      const voxelBbox = !resolvedCustomModel ? computeVoxelsBboxMeters(publishedVoxels) : null;
       await upsertAnchorAndRevision(chatDb, {
         sculptureId,
         parcelId: effectiveParcelId,
@@ -5345,6 +5348,13 @@ export function createAppServer(serverOptions = {}) {
           ? {
               ...(resolvedCustomModel.stats || {}),
               transformScale: resolvedCustomModel.scale || 1
+            }
+          : voxelBbox
+          ? {
+              bbox: voxelBbox,
+              bboxUnits: 'meters',
+              bboxSource: 'voxels',
+              voxelCount: publishedVoxels.length
             }
           : null,
         editorUser: req.user,
@@ -5827,7 +5837,7 @@ export function createAppServer(serverOptions = {}) {
     });
   });
 
-  return { app, server, wss, pairRooms };
+  return { app, server, wss, pairRooms, chatDb };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

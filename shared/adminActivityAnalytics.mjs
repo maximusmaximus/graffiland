@@ -162,6 +162,7 @@ export async function getAdminActivityAnalytics(
       db,
       `SELECT queue_type,
               SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_cnt,
+              SUM(CASE WHEN status = 'awaiting_human_preapproval' THEN 1 ELSE 0 END) AS preapproval_cnt,
               SUM(CASE WHEN status = 'accepted' THEN 1 ELSE 0 END) AS accepted_cnt,
               SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected_cnt,
               SUM(CASE WHEN proposer_role = 'ai_agent' OR proposer_sub LIKE 'agent:%' THEN 1 ELSE 0 END) AS agent_cnt,
@@ -584,6 +585,7 @@ export async function getAdminActivityAnalytics(
   const proposalsByQueue = proposalAggRows.map((r) => ({
     queueType: String(r.queue_type || 'edit'),
     pending: Number(r.pending_cnt || 0),
+    awaitingPreapproval: Number(r.preapproval_cnt || 0),
     accepted: Number(r.accepted_cnt || 0),
     rejected: Number(r.rejected_cnt || 0),
     agentSubmitted: Number(r.agent_cnt || 0),

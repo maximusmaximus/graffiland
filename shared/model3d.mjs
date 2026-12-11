@@ -4,6 +4,7 @@ import {
   extractUserModelSculptureId,
   resolveCatalogItemReference
 } from './catalogSearchService.mjs';
+import { VOXEL_STEP } from './constants.mjs';
 import { buildSculptureGlb } from './glb.mjs';
 
 export const CUSTOM_MODEL_MAX_BYTES = 4 * 1024 * 1024;
@@ -207,6 +208,53 @@ function finalizeBbox(minX, minY, minZ, maxX, maxY, maxZ) {
     height: Math.round(rawH * 10000) / 10000,
     depth: Math.round(rawD * 10000) / 10000
   };
+}
+
+/**
+ * Validates and clamps an explicit client-measured 3D bounding box `{ width, height, depth }` in meters
+ * (used as a fallback only when a compressed binary mesh omits glTF POSITION min/max accessors).
+ */
+export function normalizeExplicitModelBbox(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const w = Number(raw.width ?? raw.w ?? raw.x);
+  const h = Number(raw.height ?? raw.h ?? raw.y);
+  const d = Number(raw.depth ?? raw.d ?? raw.z);
+  if (![w, h, d].every((v) => Number.isFinite(v) && v > 0)) return null;
+  const clamp = (v) => Math.round(Math.max(0.01, Math.min(200, v)) * 10000) / 10000;
+  return {
+    width: clamp(w),
+    height: clamp(h),
+    depth: clamp(d)
+  };
+}
+
+/**
+ * Computes an exact axis-aligned 3D bounding box `{ width, height, depth }` in meters
+ * from a voxel array so voxel sculptures store exact bounds in `sculpture_anchors.mesh_stats_json`.
+ */
+export function computeVoxelsBboxMeters(voxels = [], voxelStep = VOXEL_STEP) {
+  if (!Array.isArray(voxels) || voxels.length === 0) return null;
+  const step = Number.isFinite(Number(voxelStep)) && Number(voxelStep) > 0 ? Number(voxelStep) : 0.05;
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (const v of voxels) {
+    const x = Number(v?.x);
+    const y = Number(v?.y);
+    const z = Number(v?.z);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+  }
+  if (![minX, minY, minZ, maxX, maxY, maxZ].every(Number.isFinite)) return null;
+  return finalizeBbox(minX, minY, minZ, maxX + step, maxY + step, maxZ + step);
 }
 
 function inspectGltfJsonStats(parsed) {
@@ -836,6 +884,9 @@ export function extractCustomModelInput(input = {}) {
   ).trim();
   const rawScale = Number(modelObj?.scale ?? input?.modelScale ?? 1);
   const rawRotY = Number(modelObj?.rotationY ?? input?.modelRotationY ?? 0);
+  const explicitBbox = normalizeExplicitModelBbox(
+    modelObj?.bbox ?? modelObj?.modelBbox ?? input?.modelBbox ?? null
+  );
 
   if (!rawFormat && !rawBase64 && !rawData && !rawUrl) {
     return { provided: false, error: null, customModel: null };
@@ -903,6 +954,9 @@ export function extractCustomModelInput(input = {}) {
       return { provided: true, error: inspected.error, customModel: null };
     }
     stats = inspected.stats;
+    if (stats?.bbox && !stats.bboxSource) {
+      stats = { ...stats, bboxSource: 'mesh_geometry' };
+    }
   } else if (rawUrl) {
     const isCatalogEmojiRel = Boolean(extractCatalogEmojiId({ modelUrl: rawUrl, catalogItemId }));
     const isUserModelRel = Boolean(extractUserModelSculptureId({ modelUrl: rawUrl, catalogItemId }));
@@ -918,6 +972,15 @@ export function extractCustomModelInput(input = {}) {
       provided: true,
       error: 'Provide modelBase64, modelData, or a valid modelUrl for your 3D file.',
       customModel: null
+    };
+  }
+
+  if (!stats?.bbox && explicitBbox) {
+    stats = {
+      ...stats,
+      bbox: explicitBbox,
+      bboxUnits: 'native-meters',
+      bboxSource: 'client_measured_fallback'
     };
   }
 

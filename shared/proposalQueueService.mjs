@@ -24,6 +24,7 @@ import {
   generateFrameworkId,
   normalizePublicEditMode,
   requireExistingParcel,
+  requiresPairedHumanPreApproval,
   resolveActorLandRole,
   verifyLandPresence
 } from './frameworkPermissions.mjs';
@@ -45,10 +46,12 @@ import {
 import { insertAndMaterializeActivity } from './activityBuilderService.mjs';
 import { enforceAndLinkJamProposal } from './activityProgressService.mjs';
 import {
+  checkAndTrackExternalOpenDirectAllowance,
   disableCheckpointGroupRecord,
   extractParcelVolumeMetrics,
   insertCheckpointGroupRecord,
   insertCheckpointsBatchRecords,
+  recordExternalOpenDirectContribution,
   updateCheckpointGroupRecord,
   validateCheckpointGroupInput,
   validateSingleCheckpointInput
@@ -107,6 +110,7 @@ export function serializeProposalRow(row, votes = []) {
     requiresPresence: Boolean(row.requires_presence),
     requiresPol: Boolean(row.requires_pol),
     status: row.status || 'pending',
+    awaitingPairedHumanPreApproval: row.status === 'awaiting_human_preapproval',
     decisionBySub: row.decision_by_sub || '',
     decisionSignerAddress: row.decision_signer_address || '',
     decisionSigned: Boolean(row.decision_signature),
@@ -248,6 +252,7 @@ export async function createProposal(
     proposerSignature = '',
     isAgentRequest = false,
     pairing = null,
+    forceQueueAfterPreapproval = false,
     lat = null,
     lng = null,
     accuracy = null,
@@ -419,6 +424,20 @@ export async function createProposal(
     finalPayload.eip712TypedData = typedData;
   }
 
+  const needsPairedHumanPreApproval = requiresPairedHumanPreApproval(roleCtx, pairing);
+  if (needsPairedHumanPreApproval) {
+    finalPayload._preapprovalMeta = {
+      pairedHumanSub: roleCtx.actorSub,
+      agentName: String(pairing?.agentName || '').trim(),
+      pairingCode: String(pairing?.code || '').trim(),
+      targetEditMode: String(roleCtx.landSettings?.publicEditMode || 'proposal_required'),
+      canAutoExecuteOpenDirect:
+        !forceQueueAfterPreapproval &&
+        !roleCtx.isDaoActive &&
+        String(roleCtx.landSettings?.publicEditMode || '') === 'open_direct'
+    };
+  }
+
   const payloadJson = JSON.stringify(finalPayload);
   if (payloadJson.length > 32768) {
     throw new McpServiceError('Proposal payload exceeds 32 KB limit.', 400);
@@ -433,6 +452,7 @@ export async function createProposal(
   const requiresPol = Boolean(
     dao && MAJOR_DECISION_QUEUES.has(cleanQueue) && dao.requirePolMajorDecisions
   );
+  const initialStatus = needsPairedHumanPreApproval ? 'awaiting_human_preapproval' : 'pending';
 
   await db.run(
     `INSERT INTO proposal_queues (
@@ -442,7 +462,7 @@ export async function createProposal(
       required_approvals, accept_count, reject_count, requires_presence, requires_pol,
       status, decision_by_sub, decision_signer_address, decision_signature,
       decision_note, execution_result_json, created_at, updated_at, resolved_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'pending', '', '', '', '', '{}', ?, ?, '', ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, '', '', '', '', '{}', ?, ?, '', ?)`,
     [
       id,
       roleCtx.parcel.parcelId,
@@ -463,6 +483,7 @@ export async function createProposal(
       requiredApprovals,
       requiresPresence ? 1 : 0,
       requiresPol ? 1 : 0,
+      initialStatus,
       createdAt,
       createdAt,
       expiresAt
@@ -481,16 +502,44 @@ export async function createProposal(
   await recordProposalAudit(db, {
     proposalId: id,
     parcelId: roleCtx.parcel.parcelId,
-    eventType: 'created',
+    eventType: needsPairedHumanPreApproval ? 'created_awaiting_human_preapproval' : 'created',
     actorSub: roleCtx.actorSub,
     actorRole: roleCtx.role,
     actorAddress: roleCtx.actorAddress,
     signature: String(proposerSignature || ''),
-    detail: { queueType: cleanQueue, action: cleanAction, governanceMode, requiredApprovals, activityId: cleanActivityId }
+    detail: {
+      queueType: cleanQueue,
+      action: cleanAction,
+      governanceMode,
+      requiredApprovals,
+      activityId: cleanActivityId,
+      awaitingPairedHumanPreApproval: needsPairedHumanPreApproval
+    }
   });
 
   const row = await db.get('SELECT * FROM proposal_queues WHERE id = ?', [id]);
   const proposal = serializeProposalRow(row, []);
+
+  if (needsPairedHumanPreApproval) {
+    // Step 1 of 2: notify ONLY the paired human — do NOT alert third-party Land stakeholders yet!
+    const notifiedUsers = await dispatchGovernanceNotifications(db, {
+      recipientSubs: [roleCtx.actorSub],
+      parcelId: roleCtx.parcel.parcelId,
+      sculptureId: String(sculptureId || '').trim(),
+      proposal,
+      eventLabel: 'proposal_preapproval_required',
+      title: `Approve agent proposal before sending: ${titleCheck.value}`,
+      message: `${pairing?.agentName || 'Your paired AI agent'} wants to propose "${titleCheck.value}" on third-party Land ${roleCtx.parcel.parcelId}. Approve to forward it, or Reject to cancel.`,
+      notifyMobileFn
+    });
+    return {
+      status: 'awaiting_human_preapproval',
+      requiresApproval: true,
+      awaitingPairedHumanPreApproval: true,
+      proposal,
+      notifiedUsers
+    };
+  }
 
   // Notify Landholder + First-Spark Co-Curator (pre-DAO) or ALL DAO members (post-DAO) across In-App, Paired Agents, and Chat metadata
   const preDaoRecipients = [];
@@ -889,15 +938,28 @@ export async function deleteLinkOrPropose(
  *   proposerSub?: string,
  *   proposerRole?: string,
  *   activityId?: string,
+ *   includePreapprovalForSub?: string,
  *   limit?: number
  * }} [opts]
  */
 export async function listProposals(
   db,
-  { parcelId = '', parcelIds = null, queueType = '', status = '', proposerSub = '', proposerRole = '', activityId = '', limit = 50 } = {}
+  {
+    parcelId = '',
+    parcelIds = null,
+    queueType = '',
+    status = '',
+    proposerSub = '',
+    proposerRole = '',
+    activityId = '',
+    includePreapprovalForSub = '',
+    limit = 50
+  } = {}
 ) {
   const baseWhere = [];
   const baseParams = [];
+  const cleanStatus = String(status || '').trim().toLowerCase();
+  const cleanPreapprovalSub = String(includePreapprovalForSub || '').trim();
 
   if (parcelId) {
     baseWhere.push('pq.parcel_id = ?');
@@ -911,9 +973,12 @@ export async function listProposals(
     baseWhere.push('pq.queue_type = ?');
     baseParams.push(cleanQueue);
   }
-  if (status) {
+  if (cleanStatus) {
     baseWhere.push('pq.status = ?');
-    baseParams.push(String(status).trim().toLowerCase());
+    baseParams.push(cleanStatus);
+  } else if (!proposerSub) {
+    // Keep unapproved third-party paired-agent drafts hidden from remote Landholders
+    baseWhere.push("pq.status != 'awaiting_human_preapproval'");
   }
   if (proposerSub) {
     baseWhere.push('pq.proposer_sub = ?');
@@ -938,7 +1003,13 @@ export async function listProposals(
 
   const queuesSummary = {};
   for (const qt of PROPOSAL_QUEUE_TYPES) {
-    queuesSummary[qt] = { pending: 0, accepted: 0, rejected: 0, expired: 0 };
+    queuesSummary[qt] = {
+      pending: 0,
+      awaiting_human_preapproval: 0,
+      accepted: 0,
+      rejected: 0,
+      expired: 0
+    };
   }
 
   /** @param {string[]} whereClauses @param {any[]} queryParams */
@@ -962,35 +1033,63 @@ export async function listProposals(
   };
 
   let rows = [];
+  const seenRowIds = new Set();
   if (!parcelId && Array.isArray(parcelIds)) {
     const cleanIds = Array.from(
       new Set(parcelIds.map((id) => normalizeParcelId(id)).filter(Boolean))
     );
-    if (cleanIds.length === 0) {
-      return { proposals: [], total: 0, queuesSummary };
-    }
-    // Chunk into batches of 50 to stay comfortably under D1's SQL bind-parameter limit
-    const CHUNK_SIZE = 50;
-    const seenRowIds = new Set();
-    for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
-      const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
-      const placeholders = chunk.map(() => '?').join(', ');
-      const chunkRows = await queryProposalRows(
-        [...baseWhere, `pq.parcel_id IN (${placeholders})`],
-        [...baseParams, ...chunk]
-      );
-      for (const row of chunkRows) {
-        if (!row?.id || seenRowIds.has(row.id)) continue;
-        seenRowIds.add(row.id);
-        rows.push(row);
+    if (cleanIds.length > 0) {
+      // Chunk into batches of 50 to stay comfortably under D1's SQL bind-parameter limit
+      const CHUNK_SIZE = 50;
+      for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
+        const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const chunkRows = await queryProposalRows(
+          [...baseWhere, `pq.parcel_id IN (${placeholders})`],
+          [...baseParams, ...chunk]
+        );
+        for (const row of chunkRows) {
+          if (!row?.id || seenRowIds.has(row.id)) continue;
+          seenRowIds.add(row.id);
+          rows.push(row);
+        }
       }
     }
-    rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
-    if (rows.length > cleanLimit) {
-      rows = rows.slice(0, cleanLimit);
-    }
   } else {
-    rows = await queryProposalRows(baseWhere, baseParams);
+    const fetched = await queryProposalRows(baseWhere, baseParams);
+    for (const row of fetched) {
+      if (!row?.id || seenRowIds.has(row.id)) continue;
+      seenRowIds.add(row.id);
+      rows.push(row);
+    }
+  }
+
+  // Merge paired human's own third-party pre-approval drafts (even if they govern 0 Lands!)
+  if (
+    cleanPreapprovalSub &&
+    (!cleanStatus || cleanStatus === 'awaiting_human_preapproval')
+  ) {
+    const preWhere = ['pq.proposer_sub = ?', "pq.status = 'awaiting_human_preapproval'"];
+    const preParams = [cleanPreapprovalSub];
+    if (parcelId) {
+      preWhere.push('pq.parcel_id = ?');
+      preParams.push(normalizeParcelId(parcelId));
+    }
+    if (queueType) {
+      preWhere.push('pq.queue_type = ?');
+      preParams.push(String(queueType).trim().toLowerCase());
+    }
+    const preRows = await queryProposalRows(preWhere, preParams);
+    for (const row of preRows) {
+      if (!row?.id || seenRowIds.has(row.id)) continue;
+      seenRowIds.add(row.id);
+      rows.push(row);
+    }
+  }
+
+  rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  if (rows.length > cleanLimit) {
+    rows = rows.slice(0, cleanLimit);
   }
 
   const proposals = [];
@@ -1335,7 +1434,9 @@ async function executeAcceptedProposal(
     const res = await insertCheckpointGroupRecord(db, {
       validated,
       createdBySub: row.proposer_sub,
-      createdByRole: row.proposer_role
+      createdByRole: row.proposer_role,
+      creationSource: 'proposal_approved',
+      proposalId: row.id
     });
     return { executed: true, action, group: res.group, checkpoints: res.checkpoints };
   }
@@ -1435,7 +1536,7 @@ export async function respondToProposal(
   const row = await db.get('SELECT * FROM proposal_queues WHERE id = ?', [cleanId]);
   if (!row) throw new McpServiceError('Proposal not found.', 404);
 
-  if (row.status !== 'pending') {
+  if (row.status !== 'pending' && row.status !== 'awaiting_human_preapproval') {
     throw new McpServiceError(`Proposal is already ${row.status}.`, 409, {
       code: 'PROPOSAL_ALREADY_RESOLVED',
       status: row.status
@@ -1512,6 +1613,227 @@ export async function respondToProposal(
   }
 
   const now = new Date().toISOString();
+
+  // Case 0: Step 1 of 2 — Paired human pre-approval before forwarding an agent's proposal to a third-party Land
+  if (row.status === 'awaiting_human_preapproval') {
+    if (String(roleCtx.actorSub || '') !== String(row.proposer_sub || '')) {
+      throw new McpServiceError(
+        'This third-party proposal is awaiting sign-off from the submitting agent’s paired human before Land stakeholders can review it.',
+        403,
+        { code: 'PAIRED_HUMAN_PREAPPROVAL_REQUIRED' }
+      );
+    }
+
+    if (cleanDecision === 'reject') {
+      await db.run(
+        `UPDATE proposal_queues
+         SET reject_count = 1,
+             status = 'rejected',
+             decision_by_sub = ?,
+             decision_signer_address = ?,
+             decision_signature = ?,
+             decision_note = ?,
+             updated_at = ?,
+             resolved_at = ?
+         WHERE id = ?`,
+        [roleCtx.actorSub, verifiedSigner, String(signature || ''), cleanNote, now, now, cleanId]
+      );
+      await recordProposalAudit(db, {
+        proposalId: cleanId,
+        parcelId: row.parcel_id,
+        eventType: 'paired_human_preapproval_rejected',
+        actorSub: roleCtx.actorSub,
+        actorRole: 'paired_human',
+        actorAddress: verifiedSigner,
+        signature: String(signature || ''),
+        detail: { decision: 'reject', note: cleanNote }
+      });
+      const updatedRow = await db.get('SELECT * FROM proposal_queues WHERE id = ?', [cleanId]);
+      return {
+        status: 'rejected',
+        quorumMet: false,
+        preApprovedByPairedHuman: false,
+        decision: 'reject',
+        proposal: serializeProposalRow(updatedRow, [])
+      };
+    }
+
+    // Re-check target Land's current permissions before forwarding or running open_direct
+    if (roleCtx.landSettings?.frozen) {
+      throw new McpServiceError(
+        `Land ${row.parcel_id} placements are currently frozen.`,
+        403,
+        { code: 'LAND_PLACEMENTS_FROZEN' }
+      );
+    }
+    if (roleCtx.landSettings?.publicEditMode === 'restricted') {
+      throw new McpServiceError(
+        `Public proposals are currently restricted on Land ${row.parcel_id}.`,
+        403,
+        { code: 'PUBLIC_EDITING_RESTRICTED' }
+      );
+    }
+
+    const payload = parseJsonSafe(row.payload_json, {});
+    const preMeta = payload?._preapprovalMeta && typeof payload._preapprovalMeta === 'object'
+      ? payload._preapprovalMeta
+      : {};
+    const canTryOpenDirect =
+      Boolean(preMeta.canAutoExecuteOpenDirect) &&
+      !roleCtx.isDaoActive &&
+      roleCtx.landSettings?.publicEditMode === 'open_direct';
+
+    if (canTryOpenDirect) {
+      const action = String(row.action || '').toLowerCase();
+      let cpBatchCount = 0;
+      if (action === 'publish_activity') {
+        const groups = Array.isArray(payload?.definition?.checkpointGroups)
+          ? payload.definition.checkpointGroups
+          : [];
+        cpBatchCount = groups.reduce(
+          (sum, g) => sum + (Array.isArray(g?.checkpoints) ? g.checkpoints.length : 0),
+          0
+        );
+      } else if (action === 'create_checkpoint_group') {
+        cpBatchCount = Array.isArray(payload?.groupInput?.checkpoints)
+          ? payload.groupInput.checkpoints.length
+          : 0;
+      } else if (action === 'add_checkpoints_batch') {
+        cpBatchCount = Array.isArray(payload?.checkpoints) ? payload.checkpoints.length : 0;
+      }
+
+      let openDirectAllowed = true;
+      let nextContribCount = -1;
+      if (cpBatchCount > 0) {
+        const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
+          parcelId: row.parcel_id,
+          actorSub: row.proposer_sub,
+          batchCount: cpBatchCount
+        });
+        openDirectAllowed = allowance.allowed;
+        if (allowance.allowed) nextContribCount = Number(allowance.nextCount || 0);
+      }
+
+      if (openDirectAllowed) {
+        const executionResult = await executeAcceptedProposal(db, row, {
+          offloadPreviewFn,
+          featurePersistencePolicy
+        });
+        if (nextContribCount >= 0) {
+          await recordExternalOpenDirectContribution(db, {
+            parcelId: row.parcel_id,
+            actorSub: row.proposer_sub,
+            nextCount: nextContribCount
+          });
+        }
+        await db.run(
+          `UPDATE proposal_queues
+           SET accept_count = 1,
+               status = 'accepted',
+               decision_by_sub = ?,
+               decision_signer_address = ?,
+               decision_signature = ?,
+               decision_note = ?,
+               execution_result_json = ?,
+               updated_at = ?,
+               resolved_at = ?
+           WHERE id = ?`,
+          [
+            roleCtx.actorSub,
+            verifiedSigner,
+            String(signature || ''),
+            cleanNote,
+            JSON.stringify(executionResult),
+            now,
+            now,
+            cleanId
+          ]
+        );
+        await recordProposalAudit(db, {
+          proposalId: cleanId,
+          parcelId: row.parcel_id,
+          eventType: 'paired_human_preapproved_and_executed',
+          actorSub: roleCtx.actorSub,
+          actorRole: 'paired_human',
+          actorAddress: verifiedSigner,
+          signature: String(signature || ''),
+          detail: { decision: 'accept', executedOpenDirect: true, note: cleanNote }
+        });
+        const updatedRow = await db.get('SELECT * FROM proposal_queues WHERE id = ?', [cleanId]);
+        const serialized = serializeProposalRow(updatedRow, []);
+        const notifyTargets = [roleCtx.parcel.ownerSub].filter(Boolean);
+        await dispatchGovernanceNotifications(db, {
+          recipientSubs: notifyTargets,
+          parcelId: row.parcel_id,
+          sculptureId: row.sculpture_id || '',
+          proposal: serialized,
+          eventLabel: 'proposal_accepted',
+          title: `Open-direct update applied: ${row.title}`,
+          message: `A paired human approved their agent's "${row.title}" update on open-direct Land ${row.parcel_id}.`,
+          notifyMobileFn
+        });
+        return {
+          status: 'accepted',
+          quorumMet: true,
+          preApprovedByPairedHuman: true,
+          executedOpenDirect: true,
+          decision: 'accept',
+          proposal: serialized
+        };
+      }
+    }
+
+    // Forward to Step 2: remote Landholder / First-Spark Co-Curator / active Land DAO
+    await db.run(
+      `UPDATE proposal_queues
+       SET status = 'pending',
+           decision_note = CASE WHEN ? != '' THEN ? ELSE decision_note END,
+           updated_at = ?
+       WHERE id = ?`,
+      [cleanNote, cleanNote, now, cleanId]
+    );
+    await recordProposalAudit(db, {
+      proposalId: cleanId,
+      parcelId: row.parcel_id,
+      eventType: 'paired_human_preapproved',
+      actorSub: roleCtx.actorSub,
+      actorRole: 'paired_human',
+      actorAddress: verifiedSigner,
+      signature: String(signature || ''),
+      detail: { decision: 'accept', forwardedToStakeholders: true, note: cleanNote }
+    });
+    const updatedRow = await db.get('SELECT * FROM proposal_queues WHERE id = ?', [cleanId]);
+    const serialized = serializeProposalRow(updatedRow, []);
+
+    const preDaoRecipients = [];
+    if (roleCtx.parcel.ownerSub) preDaoRecipients.push(roleCtx.parcel.ownerSub);
+    if (roleCtx.parcel.hasDistinctFirstSpark && roleCtx.parcel.firstHumanSub) {
+      preDaoRecipients.push(roleCtx.parcel.firstHumanSub);
+    }
+    const recipients = roleCtx.dao ? roleCtx.dao.members.map((m) => m.userSub) : preDaoRecipients;
+    const notifiedUsers = await dispatchGovernanceNotifications(db, {
+      recipientSubs: recipients,
+      parcelId: row.parcel_id,
+      sculptureId: row.sculpture_id || '',
+      proposal: serialized,
+      eventLabel: 'proposal_created',
+      title: `New ${String(row.queue_type || '').replace('_', ' ')} proposal: ${row.title}`,
+      message:
+        row.summary ||
+        `${serialized.proposerName || serialized.proposerRole} proposed "${row.title}" on ${row.parcel_id} (pre-approved by paired human). Accept or Reject.`,
+      notifyMobileFn
+    });
+
+    return {
+      status: 'pending',
+      quorumMet: false,
+      preApprovedByPairedHuman: true,
+      forwardedToStakeholders: true,
+      decision: 'accept',
+      proposal: serialized,
+      notifiedUsers
+    };
+  }
 
   // Case 1: Active Land DAO governance (quorum voting)
   if (roleCtx.isDaoActive && roleCtx.dao) {

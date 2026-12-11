@@ -18,6 +18,7 @@ import {
 import {
   generateFrameworkId,
   requireExistingParcel,
+  requiresPairedHumanPreApproval,
   resolveActorLandRole
 } from './frameworkPermissions.mjs';
 import {
@@ -732,7 +733,9 @@ export async function insertAndMaterializeActivity(
           const res = await insertCheckpointGroupRecord(db, {
             validated: vGroup,
             createdBySub,
-            createdByRole
+            createdByRole,
+            creationSource: 'activity_materialized',
+            proposalId
           });
           materialized.checkpointGroups.push(res.group.id);
           createdGroups.push({ groupId: res.group.id, defGroup: cg });
@@ -821,8 +824,27 @@ export async function insertAndMaterializeActivity(
   );
 
   const row = await db.get('SELECT * FROM land_activities WHERE id = ?', [id]);
+  const serialized = serializeActivityRow(row);
+  await recordUserActionEvent(db, {
+    userId: String(createdBySub || ''),
+    actorType: String(createdByRole || '') === 'ai_agent' ? 'agent' : 'user',
+    action: 'activity_created',
+    category: 'activity',
+    parcelId: parcel.parcelId,
+    meta: {
+      activityId: serialized?.id || id,
+      templateId: def.templateId || 'custom',
+      category: def.category,
+      difficulty: def.difficulty,
+      createdByRole,
+      ...(proposalId ? { proposalId } : {}),
+      triggersCount: materialized.triggers.length,
+      linksCount: materialized.links.length,
+      checkpointGroupsCount: materialized.checkpointGroups.length
+    }
+  });
   return {
-    activity: serializeActivityRow(row),
+    activity: serialized,
     materialized,
     materializationWarnings
   };
@@ -932,6 +954,7 @@ export async function createActivityOrPropose(
   }
 
   const isDirectOwner = !roleCtx.isAgent && roleCtx.isLandholderPreDao && !roleCtx.isDaoActive;
+  const needsPairedHumanPreApproval = requiresPairedHumanPreApproval(roleCtx, pairing);
   const totalInlineCheckpoints = (check.normalized.checkpointGroups || []).reduce(
     (sum, g) => sum + (Array.isArray(g.checkpoints) ? g.checkpoints.length : 0),
     0
@@ -942,7 +965,11 @@ export async function createActivityOrPropose(
   let externalContributionCount;
   let nextExternalCpCount = -1;
 
-  let canPublishDirectly = !proposeOnly && !roleCtx.isDaoActive && (isDirectOwner || editMode === 'open_direct');
+  let canPublishDirectly =
+    !needsPairedHumanPreApproval &&
+    !proposeOnly &&
+    !roleCtx.isDaoActive &&
+    (isDirectOwner || editMode === 'open_direct');
   if (canPublishDirectly && !isDirectOwner && editMode === 'open_direct' && totalInlineCheckpoints > 0) {
     const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
       parcelId: parcel.parcelId,
@@ -1074,26 +1101,6 @@ export async function createActivityOrPropose(
         nextCount: nextExternalCpCount
       });
     }
-    await recordUserActionEvent(db, {
-      userId: roleCtx.actorSub,
-      agentId: roleCtx.isAgent ? String(pairing?.code || roleCtx.actorSub) : '',
-      actorLabel: String(pairing?.agentName || user?.username || user?.name || ''),
-      actorType: roleCtx.isAgent ? 'agent' : 'user',
-      action: 'activity_created',
-      category: 'activity',
-      parcelId: parcel.parcelId,
-      meta: {
-        activityId: res.activity.id,
-        templateId: check.normalized.templateId || 'custom',
-        category: check.normalized.category,
-        difficulty: check.normalized.difficulty,
-        createdByRole: roleCtx.role,
-        triggersCount: res.materialized.triggers.length,
-        linksCount: res.materialized.links.length,
-        checkpointGroupsCount: res.materialized.checkpointGroups.length,
-        totalInlineCheckpoints
-      }
-    });
 
     const cleanRow = await db.get('SELECT * FROM land_activities WHERE id = ?', [res.activity.id]);
     return {
@@ -1127,6 +1134,7 @@ export async function createActivityOrPropose(
     proposerSignature,
     isAgentRequest,
     pairing,
+    forceQueueAfterPreapproval: Boolean(proposeOnly || routedToQueueReason),
     lat,
     lng,
     accuracy,
@@ -1148,13 +1156,15 @@ export async function createActivityOrPropose(
       category: check.normalized.category,
       difficulty: check.normalized.difficulty,
       proposerRole: roleCtx.role,
+      awaitingPairedHumanPreApproval: Boolean(proposed.awaitingPairedHumanPreApproval),
       routedToQueueReason,
       totalInlineCheckpoints
     }
   });
 
   return {
-    mode: 'proposed',
+    mode: proposed.awaitingPairedHumanPreApproval ? 'awaiting_human_preapproval' : 'proposed',
+    ...(proposed.awaitingPairedHumanPreApproval ? { awaitingPairedHumanPreApproval: true } : {}),
     ...(routedToQueueReason
       ? {
           routedToQueueReason,

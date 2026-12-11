@@ -17,7 +17,12 @@
  * Zero Node-only built-ins — runs identically on Cloudflare Workers (D1) and Node Express (SQLite).
  */
 import { normalizeParcelId } from './mcp/helpers.mjs';
-import { requireExistingParcel, resolveActorLandRole } from './frameworkPermissions.mjs';
+import {
+  requireExistingParcel,
+  requiresPairedHumanPreApproval,
+  resolveActorLandRole
+} from './frameworkPermissions.mjs';
+import { computeVolumeRotatedExtents } from './landVolume.mjs';
 import { geoToParcelLocalPoint, validateCheckpointInsideParcel } from './checkpointGeometry.mjs';
 import {
   MAX_CHECKPOINTS_PER_BATCH,
@@ -34,31 +39,131 @@ function round2(n) {
   return Math.round(Number(n || 0) * 100) / 100;
 }
 
+function parseJsonSafe(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 /**
- * Estimates a conservative circular horizontal radius (meters) for an existing piece on a Land
- * from stored model scale or voxel count (explicitly tagged as an estimate in API responses).
+ * Computes exact rotated 3D axis-aligned bounds from `sculpture_anchors.mesh_stats_json.bbox` when
+ * available, falling back cleanly to conservative scale / voxel heuristics for legacy sculptures.
  * @param {any} row
+ * @param {{ dx: number, dy: number, dz: number }} local
  */
-function estimatePieceFootprint(row) {
+function resolvePieceFootprintAndBox(row, local) {
+  const meshStats = parseJsonSafe(row?.mesh_stats_json);
+  const rawBbox = meshStats?.bbox && typeof meshStats.bbox === 'object' ? meshStats.bbox : null;
+  const bw = Number(rawBbox?.width ?? 0);
+  const bh = Number(rawBbox?.height ?? 0);
+  const bd = Number(rawBbox?.depth ?? 0);
+  const scaleCandidate = Number(meshStats?.transformScale ?? row?.scale ?? 1);
+  const scale = Number.isFinite(scaleCandidate) && scaleCandidate > 0 ? scaleCandidate : 1;
+  const yaw = Number(row?.anchor_yaw ?? row?.rotation_y ?? 0);
+  const pitchDeg = Number(meshStats?.transformPitch ?? 0) || 0;
+  const rollDeg = Number(meshStats?.transformRoll ?? 0) || 0;
+
+  if (Number.isFinite(bw) && bw > 0 && Number.isFinite(bh) && bh > 0 && Number.isFinite(bd) && bd > 0) {
+    const ext = computeVolumeRotatedExtents({
+      width: bw,
+      height: bh,
+      depth: bd,
+      yaw,
+      pitchDeg,
+      rollDeg,
+      scale
+    });
+    const widthM = round2(ext.effW);
+    const heightM = round2(ext.effH);
+    const depthM = round2(ext.effD);
+    const halfW = widthM / 2;
+    const halfD = depthM / 2;
+    const radiusM = round2(Math.hypot(halfW, halfD));
+    const method =
+      meshStats?.bboxSource === 'voxels' || (!row?.model_format && Number(row?.voxel_count || 0) > 0)
+        ? 'exact_voxel_bbox'
+        : 'exact_mesh_bbox';
+    return {
+      radiusM,
+      footprintAreaSqM: round2(widthM * depthM),
+      method,
+      exact: true,
+      boundingBox: {
+        widthM,
+        heightM,
+        depthM,
+        minX: round2(local.dx - halfW),
+        maxX: round2(local.dx + halfW),
+        minY: round2(Math.max(0, local.dy)),
+        maxY: round2(Math.max(0, local.dy) + heightM),
+        minZ: round2(local.dz - halfD),
+        maxZ: round2(local.dz + halfD),
+        yawDeg: round2(Math.abs(yaw) <= Math.PI * 2 + 0.01 && !Number.isInteger(yaw) ? (yaw * 180) / Math.PI : yaw),
+        exact: true
+      }
+    };
+  }
+
   const modelFormat = String(row?.model_format || '').trim();
-  const scale = Number(row?.scale || 0);
-  if (modelFormat && Number.isFinite(scale) && scale > 0) {
-    const radiusM = round2(Math.max(0.45, Math.min(8, scale * 0.75)));
-    return { radiusM, footprintAreaSqM: round2(Math.PI * radiusM * radiusM), method: 'model_scale' };
-  }
   const voxels = Math.max(0, Number(row?.voxel_count || 0));
-  if (voxels > 0) {
-    const radiusM = round2(Math.max(0.4, Math.min(6, Math.cbrt(voxels) * 0.28)));
-    return { radiusM, footprintAreaSqM: round2(Math.PI * radiusM * radiusM), method: 'voxel_count_heuristic' };
+  let radiusM = 0.75;
+  let heightM = 1.5;
+  let method = 'default_pedestal';
+  if (modelFormat && Number.isFinite(scale) && scale > 0) {
+    radiusM = round2(Math.max(0.45, Math.min(8, scale * 0.75)));
+    heightM = round2(Math.max(0.8, Math.min(12, scale * 1.4)));
+    method = 'model_scale';
+  } else if (voxels > 0) {
+    radiusM = round2(Math.max(0.4, Math.min(6, Math.cbrt(voxels) * 0.28)));
+    heightM = round2(Math.max(0.6, Math.min(10, Math.cbrt(voxels) * 0.45)));
+    method = 'voxel_count_heuristic';
   }
-  return { radiusM: 0.75, footprintAreaSqM: round2(Math.PI * 0.75 * 0.75), method: 'default_pedestal' };
+  const sideM = round2(radiusM * 2);
+  return {
+    radiusM,
+    footprintAreaSqM: round2(Math.PI * radiusM * radiusM),
+    method,
+    exact: false,
+    boundingBox: {
+      widthM: sideM,
+      heightM,
+      depthM: sideM,
+      minX: round2(local.dx - radiusM),
+      maxX: round2(local.dx + radiusM),
+      minY: round2(Math.max(0, local.dy)),
+      maxY: round2(Math.max(0, local.dy) + heightM),
+      minZ: round2(local.dz - radiusM),
+      maxZ: round2(local.dz + radiusM),
+      yawDeg: 0,
+      exact: false
+    }
+  };
+}
+
+/**
+ * Signed 2D distance from point `(dx, dz)` to a piece's axis-aligned horizontal bounding box
+ * (negative when inside the box, `0` on the border, positive outside).
+ */
+function pointToBoxClearance2D(dx, dz, box) {
+  const ox = Math.max(box.minX - dx, 0, dx - box.maxX);
+  const oz = Math.max(box.minZ - dz, 0, dz - box.maxZ);
+  if (ox > 0 || oz > 0) {
+    return Math.hypot(ox, oz);
+  }
+  const insideDist = Math.min(dx - box.minX, box.maxX - dx, dz - box.minZ, box.maxZ - dz);
+  return -insideDist;
 }
 
 /**
  * Finds up to `maxSpots` candidate open parcel-local `(dx, dz)` coordinates spaced cleanly inside
- * the Land boundary and away from estimated piece centers.
+ * the Land boundary and away from every sculpture's 2D bounding box.
  * @param {{ widthMeters: number, depthMeters: number }} vol
- * @param {Array<{ dx: number, dz: number, estimatedRadiusM: number }>} pieces
+ * @param {Array<{ dx: number, dz: number, estimatedRadiusM: number, boundingBox?: { minX: number, maxX: number, minZ: number, maxZ: number } }>} pieces
  * @param {number} [maxSpots]
  */
 function findSuggestedOpenSpots(vol, pieces, maxSpots = 6) {
@@ -78,7 +183,9 @@ function findSuggestedOpenSpots(vol, pieces, maxSpots = 6) {
       const dz = round2(uz * spanZ);
       let minClearance = Math.min(vol.widthMeters / 2 - Math.abs(dx), vol.depthMeters / 2 - Math.abs(dz));
       for (const p of pieces) {
-        const edgeDist = Math.hypot(dx - p.dx, dz - p.dz) - p.estimatedRadiusM;
+        const edgeDist = p.boundingBox
+          ? pointToBoxClearance2D(dx, dz, p.boundingBox)
+          : Math.hypot(dx - p.dx, dz - p.dz) - p.estimatedRadiusM;
         if (edgeDist < minClearance) minClearance = edgeDist;
       }
       if (minClearance >= 0.4) {
@@ -137,10 +244,12 @@ export async function inspectLandActivitySpace(
     db
       .all(
         `SELECT s.id, s.title, s.lat, s.lng, s.altitude, s.voxel_count, s.creator_name, s.created_at,
-                sm.model_format, sm.scale,
+                sm.model_format, sm.scale, sm.rotation_y,
+                sa.dx AS anchor_dx, sa.dy AS anchor_dy, sa.dz AS anchor_dz, sa.yaw AS anchor_yaw, sa.mesh_stats_json,
                 sl.layer_role, sl.agent_name
          FROM sculptures s
          LEFT JOIN sculpture_models sm ON sm.sculpture_id = s.id
+         LEFT JOIN sculpture_anchors sa ON sa.sculpture_id = s.id
          LEFT JOIN sculpture_layers sl ON sl.sculpture_id = s.id
          WHERE s.parcel_id = ? AND s.hidden = 0
          ORDER BY s.created_at ASC
@@ -173,15 +282,33 @@ export async function inspectLandActivitySpace(
 
   const [actCnt, trigCnt, linkCnt, keyCnt, cpGrpCnt] = countsRow;
 
+  let exactBoundsCount = 0;
   const pieces = (sculptureRows || []).map((r) => {
-    const hasGeo = Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lng)) && (Number(r.lat) !== 0 || Number(r.lng) !== 0);
-    const local = hasGeo
+    const hasAnchor =
+      r.anchor_dx !== null &&
+      r.anchor_dx !== undefined &&
+      r.anchor_dz !== null &&
+      r.anchor_dz !== undefined &&
+      Number.isFinite(Number(r.anchor_dx)) &&
+      Number.isFinite(Number(r.anchor_dz));
+    const hasGeo =
+      Number.isFinite(Number(r.lat)) &&
+      Number.isFinite(Number(r.lng)) &&
+      (Number(r.lat) !== 0 || Number(r.lng) !== 0);
+    const local = hasAnchor
+      ? {
+          dx: Number(r.anchor_dx || 0),
+          dy: Math.max(0, Number(r.anchor_dy || 0)),
+          dz: Number(r.anchor_dz || 0)
+        }
+      : hasGeo
       ? geoToParcelLocalPoint(
           { lat: Number(r.lat), lng: Number(r.lng), altitudeM: r.altitude ?? undefined },
           vol
         )
       : { dx: 0, dy: 0, dz: 0 };
-    const fp = estimatePieceFootprint(r);
+    const fp = resolvePieceFootprintAndBox(r, local);
+    if (fp.exact) exactBoundsCount += 1;
     return {
       sculptureId: r.id,
       title: r.title || 'Untitled Piece',
@@ -196,7 +323,8 @@ export async function inspectLandActivitySpace(
       voxelCount: Number(r.voxel_count || 0),
       estimatedRadiusM: fp.radiusM,
       estimatedFootprintSqM: fp.footprintAreaSqM,
-      footprintEstimateMethod: fp.method
+      footprintEstimateMethod: fp.method,
+      boundingBox: fp.boundingBox
     };
   });
 
@@ -213,6 +341,7 @@ export async function inspectLandActivitySpace(
   const externalUsed = Number(contribRow?.added_count || 0);
   const externalRemaining = Math.max(0, OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS - externalUsed);
 
+  const needsPairedHumanPreApproval = requiresPairedHumanPreApproval(roleCtx, pairing);
   let expectedApprovalPath = 'proposal_queue_landholder';
   let approvalSummary =
     'Submissions queue in the typed proposal queue for the human Landholder to preview and Accept or Reject.';
@@ -222,6 +351,19 @@ export async function inspectLandActivitySpace(
   } else if (isExternalActor && editMode === 'restricted') {
     expectedApprovalPath = 'blocked_restricted';
     approvalSummary = 'This Land is set to restricted; only the Landholder or active DAO members can add activities.';
+  } else if (needsPairedHumanPreApproval) {
+    expectedApprovalPath =
+      !roleCtx.isDaoActive && editMode === 'open_direct'
+        ? 'paired_human_preapproval_then_open_direct'
+        : roleCtx.isDaoActive
+        ? 'paired_human_preapproval_then_dao_quorum'
+        : 'paired_human_preapproval_then_landholder';
+    approvalSummary =
+      !roleCtx.isDaoActive && editMode === 'open_direct'
+        ? `2-step verification (third-party open_direct Land): Step 1 queues for your paired human to sign off first; Step 2 publishes directly up to ${OPEN_DIRECT_MAX_BATCH_CHECKPOINTS}/batch & ${OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS} cumulative (${externalRemaining} remaining), or routes to Landholder if proposeOnly or over cap.`
+        : roleCtx.isDaoActive
+        ? `2-step verification (third-party Land DAO ${roleCtx.dao.preset}): Step 1 requires your paired human's sign-off before the remote DAO is notified; Step 2 forwards into DAO quorum voting (${roleCtx.dao.quorumThreshold} of ${roleCtx.dao.members.length}).`
+        : '2-step verification (third-party Land): Step 1 queues privately for your paired human to approve first; Step 2 forwards to the remote Landholder (and First-Spark Co-Curator if present) to Accept or Reject.';
   } else if (roleCtx.isDaoActive) {
     expectedApprovalPath = 'proposal_queue_dao_quorum';
     approvalSummary = `Full-delegation Land DAO (${roleCtx.dao.preset}, quorum ${roleCtx.dao.quorumThreshold} of ${roleCtx.dao.members.length}) votes strictly Accept/Reject on all submissions.`;
@@ -253,7 +395,12 @@ export async function inspectLandActivitySpace(
       occupiedFloorPct,
       hasOpenFloorSpace: estimatedFreeFloorSqM >= 4 && suggestedOpenSpots.length > 0,
       hasVerticalHeadroom: vol.heightMeters >= 3.0,
-      note: 'Spatial triggers, links, and checkpoints are non-blocking AR zones anchored in parcel-local (dx, dy, dz) meters; estimatedOccupiedSqM sums approximate piece footprints from model scale / voxel count.'
+      exactBoundsCoverage: {
+        exactCount: exactBoundsCount,
+        estimatedCount: pieces.length - exactBoundsCount,
+        totalPieces: pieces.length
+      },
+      note: 'Spatial triggers, links, and checkpoints are non-blocking AR zones anchored in parcel-local (dx, dy, dz) meters; piece footprints use exact persisted 3D mesh/voxel bounding boxes from sculpture_anchors.mesh_stats_json when stored, falling back to model scale or voxel heuristics for legacy sculptures.'
     },
     recommendedTimersSec: {
       shortCourseBaseline60: computeScaledTimerSec(footprintSpanM, 60, { minSec: 30, maxSec: 180 }),
@@ -402,11 +549,53 @@ export async function validateActivityForParcel(db, { definition, parcelId = '' 
     }
   }
 
-  // Check checkpoint 3D bounds & scaled default timers
+  // Load existing parcel pieces with exact 3D bounding boxes so we can flag walkthrough collisions
+  const pieceRowsForCollision = await db
+    .all(
+      `SELECT s.id, s.title, s.lat, s.lng, s.altitude, s.voxel_count,
+              sm.model_format, sm.scale, sm.rotation_y,
+              sa.dx AS anchor_dx, sa.dy AS anchor_dy, sa.dz AS anchor_dz, sa.yaw AS anchor_yaw, sa.mesh_stats_json
+       FROM sculptures s
+       LEFT JOIN sculpture_models sm ON sm.sculpture_id = s.id
+       LEFT JOIN sculpture_anchors sa ON sa.sculpture_id = s.id
+       WHERE s.parcel_id = ? AND s.hidden = 0
+       LIMIT 100`,
+      [parcel.parcelId]
+    )
+    .catch(() => []);
+  const obstacleBoxes = (pieceRowsForCollision || []).map((r) => {
+    const hasAnchor =
+      r.anchor_dx !== null &&
+      r.anchor_dx !== undefined &&
+      r.anchor_dz !== null &&
+      r.anchor_dz !== undefined &&
+      Number.isFinite(Number(r.anchor_dx)) &&
+      Number.isFinite(Number(r.anchor_dz));
+    const local = hasAnchor
+      ? {
+          dx: Number(r.anchor_dx || 0),
+          dy: Math.max(0, Number(r.anchor_dy || 0)),
+          dz: Number(r.anchor_dz || 0)
+        }
+      : Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lng)) && (Number(r.lat) !== 0 || Number(r.lng) !== 0)
+      ? geoToParcelLocalPoint({ lat: Number(r.lat), lng: Number(r.lng), altitudeM: r.altitude ?? undefined }, vol)
+      : { dx: 0, dy: 0, dz: 0 };
+    const fp = resolvePieceFootprintAndBox(r, local);
+    return {
+      sculptureId: String(r.id),
+      title: String(r.title || 'Untitled Piece'),
+      box: fp.boundingBox
+    };
+  });
+
+  // Check checkpoint 3D bounds, piece overlaps & scaled default timers
   const footprintSpanM = Math.max(vol.widthMeters, vol.depthMeters);
   let totalInlineCheckpoints = 0;
   /** @type {Array<{ groupIndex: number, name: string, baselineSec: number, scaledSec: number }>} */
   const scaledGroupTimers = [];
+  /** @type {Array<{ itemType: string, groupIndex?: number, checkpointIndex?: number, label: string, sculptureId: string, sculptureTitle: string, exactBounds: boolean, message: string }>} */
+  const collisionWarnings = [];
+
   for (let gi = 0; gi < (def.checkpointGroups || []).length; gi += 1) {
     const cg = def.checkpointGroups[gi];
     const cps = Array.isArray(cg.checkpoints) ? cg.checkpoints : [];
@@ -426,6 +615,32 @@ export async function validateActivityForParcel(db, { definition, parcelId = '' 
         spaceWarnings.push(
           `checkpointGroups[${gi}].checkpoints[${ci}] ("${cp.label}") anchor is inside bounds, though its outer halo slightly touches the Land border.`
         );
+      }
+
+      // Check 3D AABB overlap between checkpoint anchor volume and existing sculptures
+      const cpDx = Number(cp.dx || 0);
+      const cpDy = Math.max(0, Number(cp.dy || 0));
+      const cpDz = Number(cp.dz || 0);
+      const cpHalfY = cp.shape === 'sphere' ? Number(cp.radiusM || 1) : Number(cp.heightM || 2.5);
+      const cpMinY = cp.shape === 'sphere' ? Math.max(0, cpDy - cpHalfY) : cpDy;
+      const cpMaxY = cpDy + cpHalfY;
+      for (const ob of obstacleBoxes) {
+        const clearance2d = pointToBoxClearance2D(cpDx, cpDz, ob.box);
+        const verticalOverlap = cpMinY <= ob.box.maxY && cpMaxY >= ob.box.minY;
+        if (clearance2d < 0 && verticalOverlap) {
+          const msg = `checkpointGroups[${gi}].checkpoints[${ci}] ("${cp.label}") overlaps sculpture "${ob.title}" (${ob.sculptureId}, ${ob.box.exact ? 'exact 3D bbox' : 'estimated bounds'}). Relocate to a suggestedOpenSpot if players need to walk cleanly through it.`;
+          collisionWarnings.push({
+            itemType: 'checkpoint',
+            groupIndex: gi,
+            checkpointIndex: ci,
+            label: String(cp.label || ''),
+            sculptureId: ob.sculptureId,
+            sculptureTitle: ob.title,
+            exactBounds: Boolean(ob.box.exact),
+            message: msg
+          });
+          spaceWarnings.push(msg);
+        }
       }
     }
   }
@@ -451,6 +666,7 @@ export async function validateActivityForParcel(db, { definition, parcelId = '' 
     parcelVolume: vol,
     totalInlineCheckpoints,
     scaledGroupTimers,
+    collisionWarnings,
     spaceWarnings,
     publicEditMode: String(settings?.public_edit_mode || 'proposal_required')
   };

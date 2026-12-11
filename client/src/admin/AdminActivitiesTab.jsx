@@ -373,16 +373,12 @@ export default function AdminActivitiesTab({ flash }) {
               <thead>
                 <tr>
                   <th>Land</th>
-                  <th>Mode / Gov</th>
-                  <th>Size / Pieces</th>
+                  <th>Governance</th>
                   <th>Activities</th>
                   <th>Checkpoints</th>
-                  <th>Triggers</th>
-                  <th>Links / Transp.</th>
-                  <th>Keys</th>
+                  <th>Primitives</th>
                   <th>IRL / Badges</th>
-                  <th>Creator Split</th>
-                  <th>Last Active</th>
+                  <th>Creators</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -392,7 +388,7 @@ export default function AdminActivitiesTab({ flash }) {
                     <td>
                       <div style={{ fontWeight: 700 }}>{l.displayName}</div>
                       <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                        {l.parcelId}
+                        {l.parcelId} · {l.widthMeters}×{l.depthMeters}m · {fmtNum(l.sculpturesCount)} pc
                       </div>
                     </td>
                     <td>
@@ -410,10 +406,6 @@ export default function AdminActivitiesTab({ flash }) {
                         </span>
                       )}
                     </td>
-                    <td className="mono" style={{ fontSize: 11.5 }}>
-                      {l.widthMeters}×{l.depthMeters}×{l.heightMeters}m
-                      <div style={{ color: 'var(--muted)' }}>{fmtNum(l.sculpturesCount)} pieces</div>
-                    </td>
                     <td className="mono">
                       {fmtNum(l.activitiesCount)}
                       {l.customActivitiesCount > 0 && (
@@ -423,21 +415,11 @@ export default function AdminActivitiesTab({ flash }) {
                     <td className="mono">
                       {fmtNum(l.checkpointGroupsCount)}g / {fmtNum(l.totalCheckpoints)}z
                     </td>
-                    <td className="mono">
-                      {fmtNum(l.triggersCount)}
-                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>{fmtNum(l.triggerFires)} fires</div>
-                    </td>
-                    <td className="mono">
-                      {fmtNum(l.linksCount)} / {fmtNum(l.transportsCount)}
-                      {l.hiddenLinksCount > 0 && (
-                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{l.hiddenLinksCount} hidden</div>
-                      )}
-                    </td>
-                    <td className="mono">
-                      {fmtNum(l.physicalKeysCount)}
-                      {l.consensusQuorums > 0 && (
-                        <div style={{ fontSize: 11, color: '#34d399' }}>{l.consensusQuorums} quorum</div>
-                      )}
+                    <td className="mono" style={{ fontSize: 11.5 }}>
+                      ⚡{fmtNum(l.triggersCount)} · 🔗{fmtNum(l.linksCount)} · 🌀{fmtNum(l.transportsCount)} · 🔑{fmtNum(l.physicalKeysCount)}
+                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        {fmtNum(l.triggerFires)} fires{l.hiddenLinksCount > 0 ? ` · ${l.hiddenLinksCount} hidden` : ''}{l.consensusQuorums > 0 ? ` · ${l.consensusQuorums} quorum` : ''}
+                      </div>
                     </td>
                     <td className="mono">
                       {fmtNum(l.checkpointCompletionsIrl)} / {fmtNum(l.badgesAwarded)}
@@ -447,9 +429,7 @@ export default function AdminActivitiesTab({ flash }) {
                     </td>
                     <td className="mono" style={{ fontSize: 11.5 }}>
                       👤 {l.humanItems} · 🤖 {l.agentItems}
-                    </td>
-                    <td className="mono" style={{ fontSize: 11 }}>
-                      {fmtTime(l.lastActivityAt)}
+                      <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>{fmtTime(l.lastActivityAt).slice(0, 10)}</div>
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: 4 }}>
@@ -474,7 +454,7 @@ export default function AdminActivitiesTab({ flash }) {
                 ))}
                 {landItems.length === 0 && (
                   <tr>
-                    <td colSpan={12} style={{ color: 'var(--muted)' }}>
+                    <td colSpan={8} style={{ color: 'var(--muted)' }}>
                       {loading ? 'Loading Land adoption data…' : 'No Lands matched the selected feature filters yet.'}
                     </td>
                   </tr>
@@ -507,6 +487,7 @@ export default function AdminActivitiesTab({ flash }) {
                         href={`${EXPLORER_ADDRESS_BASE}${encodeURIComponent(detailData.parcel.ownerAddress)}`}
                         target="_blank"
                         rel="noreferrer"
+                        style={{ color: '#38bdf8', textDecoration: 'underline', textUnderlineOffset: 2 }}
                       >
                         {abbreviateAddress(detailData.parcel.ownerAddress)}
                       </a>
@@ -729,6 +710,7 @@ export default function AdminActivitiesTab({ flash }) {
                   <tr>
                     <th>Queue</th>
                     <th>Pending</th>
+                    <th>Human Pre-Approval</th>
                     <th>Accepted</th>
                     <th>Rejected</th>
                     <th>Human vs. AI Agent</th>
@@ -740,6 +722,9 @@ export default function AdminActivitiesTab({ flash }) {
                       <td className="mono">{q.queueType}</td>
                       <td className="mono" style={{ color: q.pending > 0 ? '#fbbf24' : undefined }}>
                         {fmtNum(q.pending)}
+                      </td>
+                      <td className="mono" style={{ color: q.awaitingPreapproval > 0 ? '#38bdf8' : undefined }}>
+                        {fmtNum(q.awaitingPreapproval)}
                       </td>
                       <td className="mono" style={{ color: '#34d399' }}>
                         {fmtNum(q.accepted)}

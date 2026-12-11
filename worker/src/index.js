@@ -403,6 +403,7 @@ import {
   extractCustomModelInput,
   fetchModelBytesFromGateways,
   FORMAT_MIME_TYPES,
+  computeVoxelsBboxMeters,
   modelBytesToB64,
   validate3dModelUrl,
   validateAnchorOffset
@@ -6273,6 +6274,7 @@ export default {
           proposerSub: url.searchParams.get('mine') === '1' ? authUser?.id || '' : '',
           proposerRole: url.searchParams.get('proposerRole') || '',
           activityId: url.searchParams.get('activityId') || '',
+          includePreapprovalForSub: governedOnly && authUser?.id ? authUser.id : '',
           limit: Number(url.searchParams.get('limit') || 50)
         });
         return jsonResponse(out, 200, request);
@@ -8563,6 +8565,7 @@ export default {
           });
         }
 
+        const voxelBbox = !resolvedCustomModel ? computeVoxelsBboxMeters(publishedVoxels) : null;
         await upsertAnchorAndRevision(d1Adapter, {
           sculptureId,
           parcelId: effectiveParcelId,
@@ -8575,6 +8578,13 @@ export default {
             ? {
                 ...(resolvedCustomModel.stats || {}),
                 transformScale: resolvedCustomModel.scale || 1
+              }
+            : voxelBbox
+            ? {
+                bbox: voxelBbox,
+                bboxUnits: 'meters',
+                bboxSource: 'voxels',
+                voxelCount: publishedVoxels.length
               }
             : null,
           editorUser: user,

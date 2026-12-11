@@ -17,6 +17,7 @@ import {
   generateFrameworkId,
   haversineDistanceMeters,
   requireExistingParcel,
+  requiresPairedHumanPreApproval,
   resolveActorLandRole,
   sha256Hex
 } from './frameworkPermissions.mjs';
@@ -674,7 +675,7 @@ export function validateSingleCheckpointInput(
  */
 export async function insertCheckpointGroupRecord(
   db,
-  { validated, createdBySub, createdByRole = 'landholder' }
+  { validated, createdBySub, createdByRole = 'landholder', creationSource = 'direct', proposalId = '' }
 ) {
   const groupId = generateFrameworkId('cpg');
   const now = new Date().toISOString();
@@ -725,8 +726,25 @@ export async function insertCheckpointGroupRecord(
   }
 
   const row = await db.get('SELECT * FROM land_checkpoint_groups WHERE id = ?', [groupId]);
+  const serializedGroup = serializeCheckpointGroupRow(row);
+  await recordUserActionEvent(db, {
+    userId: String(createdBySub || ''),
+    actorType: String(createdByRole || '') === 'ai_agent' ? 'agent' : 'user',
+    action: 'checkpoint_group_created',
+    category: 'activity',
+    parcelId: validated.parcelId,
+    meta: {
+      groupId: serializedGroup?.id || groupId,
+      name: validated.name,
+      checkpointsCount: insertedCheckpoints.length,
+      createdByRole,
+      creationSource,
+      ...(proposalId ? { proposalId } : {}),
+      ...(validated.activityId ? { activityId: validated.activityId } : {})
+    }
+  });
   return {
-    group: serializeCheckpointGroupRow(row),
+    group: serializedGroup,
     checkpoints: insertedCheckpoints
   };
 }
@@ -986,24 +1004,18 @@ export async function createCheckpointGroupOrPropose(
     const res = await insertCheckpointGroupRecord(db, {
       validated,
       createdBySub: roleCtx.actorSub,
-      createdByRole: roleCtx.role
-    });
-    await recordUserActionEvent(db, {
-      userId: roleCtx.actorSub,
-      actorType: roleCtx.isAgent ? 'agent' : 'user',
-      action: 'checkpoint_group_created',
-      category: 'activity',
-      parcelId: validated.parcelId,
-      meta: { groupId: res.group?.id || '', name: validated.name, checkpointsCount: res.checkpoints.length }
+      createdByRole: roleCtx.role,
+      creationSource: 'landholder_direct'
     });
     return { mode: 'created', group: res.group, checkpoints: res.checkpoints };
   }
 
+  const needsPairedHumanPreApproval = requiresPairedHumanPreApproval(roleCtx, pairing);
   /** @type {string} */
   let routedToQueueReason = '';
   /** @type {number | undefined} */
   let externalContributionCount;
-  if (!roleCtx.isDaoActive && editMode === 'open_direct') {
+  if (!needsPairedHumanPreApproval && !roleCtx.isDaoActive && editMode === 'open_direct') {
     const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
       parcelId: validated.parcelId,
       actorSub: roleCtx.actorSub,
@@ -1013,7 +1025,8 @@ export async function createCheckpointGroupOrPropose(
       const res = await insertCheckpointGroupRecord(db, {
         validated,
         createdBySub: roleCtx.actorSub,
-        createdByRole: roleCtx.role
+        createdByRole: roleCtx.role,
+        creationSource: 'open_direct'
       });
       await recordExternalOpenDirectContribution(db, {
         parcelId: validated.parcelId,
@@ -1077,7 +1090,8 @@ export async function createCheckpointGroupOrPropose(
     notifyMobileFn
   });
   return {
-    mode: 'proposed',
+    mode: proposed.awaitingPairedHumanPreApproval ? 'awaiting_human_preapproval' : 'proposed',
+    ...(proposed.awaitingPairedHumanPreApproval ? { awaitingPairedHumanPreApproval: true } : {}),
     ...(routedToQueueReason
       ? {
           routedToQueueReason,
@@ -1186,11 +1200,12 @@ export async function addCheckpointsBatchOrPropose(
     };
   }
 
+  const needsPairedHumanPreApproval = requiresPairedHumanPreApproval(roleCtx, pairing);
   /** @type {string} */
   let routedToQueueReason = '';
   /** @type {number | undefined} */
   let externalContributionCount;
-  if (!roleCtx.isDaoActive && editMode === 'open_direct') {
+  if (!needsPairedHumanPreApproval && !roleCtx.isDaoActive && editMode === 'open_direct') {
     const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
       parcelId: groupRow.parcel_id,
       actorSub: roleCtx.actorSub,
@@ -1245,7 +1260,8 @@ export async function addCheckpointsBatchOrPropose(
     notifyMobileFn
   });
   return {
-    mode: 'proposed',
+    mode: proposed.awaitingPairedHumanPreApproval ? 'awaiting_human_preapproval' : 'proposed',
+    ...(proposed.awaitingPairedHumanPreApproval ? { awaitingPairedHumanPreApproval: true } : {}),
     ...(routedToQueueReason
       ? {
           routedToQueueReason,

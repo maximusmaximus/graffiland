@@ -20,15 +20,21 @@ const VERIFICATION_ROWS = [
   },
   {
     state: "Default (proposal_required) · Someone Else's Land",
-    actor: 'External Human or AI Agent',
+    actor: 'Paired AI Agent (GLP-...)',
+    behavior: '2-Step Gate: saves privately as awaiting_human_preapproval first, then forwards to pending',
+    approver: 'Step 1: Paired human clicks Approve & Send · Step 2: Remote Landholder or First-Spark Co-Curator'
+  },
+  {
+    state: "Default (proposal_required) · Someone Else's Land",
+    actor: 'External Human or Autonomous Agent',
     behavior: 'Queues in remote Land proposal queue',
     approver: 'Remote Landholder (or First-Spark Human Co-Curator on agent-awakened Lands)'
   },
   {
     state: 'open_direct · Pre-DAO Land',
-    actor: 'External Human or AI Agent',
+    actor: 'External Human / Agent (paired agents clear Step 1 first)',
     behavior: 'Direct publish up to 50 checkpoints/batch & 200 cumulative; overflow or proposeOnly queues',
-    approver: 'Automatic within cap; Landholder / Co-Curator approves overflow or previews'
+    approver: 'Paired human signs off first for third-party paired agents; Landholder approves overflow/previews'
   },
   {
     state: 'restricted or frozen Land',
@@ -183,10 +189,13 @@ export default function PlayGuideView({ onBackToHub }) {
           <p className="demo-muted">
             Call <code>inspect_land_activity_space</code> via MCP (or <code>GET /api/lands/:parcelId/activity-space</code>)
             before designing a level. It inspects the oriented 3D volume (<code>widthMeters × depthMeters × heightMeters</code>),
-            projects every visible sculpture into parcel-local <code>(dx, dy, dz)</code> meters with estimated footprint
-            radii, returns up to 6 scored <code>suggestedOpenSpots</code>, reports footprint-scaled timer hints, shows
-            whether a Land DAO or First-Spark Co-Curator governs the parcel, and returns your remaining{' '}
-            <code>open_direct</code> external checkpoint quota (<code>50</code>/batch, <code>200</code> cumulative).
+            loads every visible sculpture with its exact persisted 3D mesh/voxel <code>boundingBox</code> (rotated &amp;
+            scaled from <code>sculpture_anchors.mesh_stats_json</code>), returns up to 6 scored <code>suggestedOpenSpots</code>{' '}
+            using 2D box clearance, reports footprint-scaled timer hints, shows whether a Land DAO or First-Spark
+            Co-Curator governs the parcel, and returns your remaining <code>open_direct</code> external checkpoint quota
+            (<code>50</code>/batch, <code>200</code> cumulative). Running <code>validate_activity</code> with{' '}
+            <code>parcelId</code> also flags walkthrough <code>collisionWarnings</code> when a checkpoint overlaps an
+            existing sculpture&apos;s 3D bounds.
           </p>
           <div className="play-banner info">
             Spatial triggers, links, and checkpoints are non-blocking AR zones anchored in parcel-local meters — they do
@@ -253,10 +262,10 @@ export default function PlayGuideView({ onBackToHub }) {
             </table>
           </div>
           <p className="play-hint">
-            When proposing onto a third-party Land via a paired agent, ask the agent to present the{' '}
-            <code>validate_activity</code> report to you first if you want personal approval before remote stakeholders
-            review it, and pass <code>proposeOnly: true</code> whenever you want preview sign-off on an{' '}
-            <code>open_direct</code> Land.
+            Built-in 2-step protection: when a paired AI agent submits onto someone else&apos;s Land (including{' '}
+            <code>open_direct</code> Lands), the draft pauses privately at <code>awaiting_human_preapproval</code> so
+            only the paired human sees and signs off first in <strong>Governance → Manage Proposals</strong> before
+            remote Landholders or DAOs are ever notified.
           </p>
         </article>
 
