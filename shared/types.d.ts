@@ -2,6 +2,9 @@ export interface ImportMetaEnv {
   readonly VITE_API_BASE?: string;
   readonly VITE_BASE_PATH?: string;
   readonly VITE_GOOGLE_CLIENT_ID?: string;
+  readonly VITE_POSTHOG_KEY?: string;
+  readonly VITE_POSTHOG_HOST?: string;
+  readonly VITE_SENTRY_DSN?: string;
   readonly BASE_URL: string;
 }
 

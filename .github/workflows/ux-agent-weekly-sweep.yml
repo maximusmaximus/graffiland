@@ -1,0 +1,82 @@
+# Scheduled shadow-mode UX evolution sweep against `POST https://api.spray.land/api/ux-agent/mcp`.
+# Uses GitHub Actions OIDC Workload Identity (`id-token: write`, zero static secrets) by default,
+# or optional `UX_AGENT_CLIENT_ID` / `UX_AGENT_CLIENT_SECRET` secrets.
+name: UX Agent Weekly Shadow Sweep
+
+on:
+  schedule:
+    - cron: '0 14 * * 1' # Mondays 14:00 UTC
+  workflow_dispatch:
+    inputs:
+      cadence:
+        description: Sweep cadence window
+        type: choice
+        default: weekly
+        options: [weekly, biweekly, monthly]
+      agent_slug:
+        description: Registered UX agent slug in admin.spray.land
+        type: string
+        default: ux-weekly-bot
+      post_digest_issue:
+        description: Open a GitHub issue with the weekly shadow-mode digest
+        type: boolean
+        default: false
+
+concurrency:
+  group: ux-agent-sweep-${{ inputs.cadence || 'weekly' }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+jobs:
+  shadow-sweep:
+    name: Pull Telemetry & Feedback Digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run UX evolution shadow sweep
+        id: sweep
+        env:
+          UX_AGENT_SLUG: ${{ inputs.agent_slug || vars.UX_AGENT_SLUG || 'ux-weekly-bot' }}
+          UX_AGENT_API_ORIGIN: https://api.spray.land
+          UX_AGENT_CLIENT_ID: ${{ secrets.UX_AGENT_CLIENT_ID }}
+          UX_AGENT_CLIENT_SECRET: ${{ secrets.UX_AGENT_CLIENT_SECRET }}
+        run: |
+          SOFT_FLAG=""
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            SOFT_FLAG="--soft-unconfigured"
+          fi
+          node scripts/run-ux-evolution-sweep.mjs \
+            --cadence "${{ inputs.cadence || 'weekly' }}" \
+            --agent-slug "$UX_AGENT_SLUG" \
+            --out-dir dist/ux-sweep \
+            $SOFT_FLAG
+      - name: Upload digest artifact
+        if: always() && hashFiles('dist/ux-sweep/ux-sweep-report.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ux-sweep-report-${{ github.run_id }}
+          path: dist/ux-sweep
+          retention-days: 90
+      - name: Optionally publish digest issue
+        if: inputs.post_digest_issue == true || (github.event_name == 'schedule' && vars.UX_AGENT_POST_DIGEST_ISSUE == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATUS=$(node -e "console.log(JSON.parse(require('fs').readFileSync('dist/ux-sweep/ux-sweep-report.json','utf8')).status || '')")
+          if [ "$STATUS" != "ok" ]; then
+            echo "Skipping digest issue creation (sweep status: $STATUS)."
+            exit 0
+          fi
+          TITLE=$(head -n 1 dist/ux-sweep/ux-sweep-report.md | sed 's/^# //')
+          gh issue create \
+            --repo "${{ github.repository }}" \
+            --title "$TITLE" \
+            --body-file dist/ux-sweep/ux-sweep-report.md
