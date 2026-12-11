@@ -33,10 +33,12 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
       },
       {
         name: 'North Cache Proximity',
-        description: 'Fires automatically when a visitor steps within 4m of the Land center.',
+        description: 'Fires automatically when a visitor steps within 6m (editable 2–15m) of the pinned North cache offset.',
         triggerType: 'proximity_enter',
         targetType: 'land',
-        proximityRadiusM: 4,
+        proximityRadiusM: 6,
+        offsetNorthM: 3,
+        offsetEastM: 0,
         isHidden: false,
         actionType: 'reveal_hidden',
         actionPayload: { message: 'You uncovered the Hidden Signal Link!' }
@@ -45,17 +47,21 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     links: [
       {
         title: 'Secret Explorer Log',
-        description: 'Hidden digital zine revealed when the proximity beacon fires.',
+        description: 'Hidden digital zine revealed when the proximity beacon fires (scrubbed server-side until earned).',
         linkType: 'web',
         direction: 'pull',
         entityType: 'land',
         targetUrl: 'https://spray.land',
         isHidden: true,
+        unlockTriggerIndex: 1,
         surfaceAttachment: { face: 'north', shapeAnchor: 'land' }
       }
     ],
     transports: [],
     consensusKeys: [],
+    options: {
+      replayablePerVisit: false
+    },
     rewards: [
       {
         rewardType: 'unlock_hidden',
@@ -65,7 +71,7 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     ],
     steps: [
       { order: 1, title: 'Tap the Starter Beacon', instruction: 'Tap the Press/Tap trigger on the Land card or AR overlay.' },
-      { order: 2, title: 'Step within 4 meters', instruction: 'Trigger the proximity beacon to reveal the Hidden Link.' },
+      { order: 2, title: 'Step within 6 meters of the pin', instruction: 'Walk toward the pinned North cache offset (drift cushion applies when GPS accuracy > 12m).' },
       { order: 3, title: 'Open the revealed Link', instruction: 'Inspect the newly visible surface Link.' }
     ],
     physicsMeta: { gravityEnabled: false, massKg: 0, restitution: 0.2, collisionMode: 'none' },
@@ -85,33 +91,36 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     triggers: [
       {
         name: 'Stamp #1 — North Wall',
-        description: 'Tap the north wall stamp.',
+        description: 'Tap the north wall stamp on-land.',
         triggerType: 'press_tap',
         targetType: 'land',
+        surfaceAttachment: { face: 'north', shapeAnchor: 'land' },
         actionType: 'notify',
-        actionPayload: { message: '1/3 collected: North Wall Stamp!' }
+        actionPayload: { message: 'North Wall Stamp collected!' }
       },
       {
         name: 'Stamp #2 — East Corner',
-        description: 'Tap the east corner stamp.',
+        description: 'Tap the east corner stamp on-land.',
         triggerType: 'press_tap',
         targetType: 'land',
+        surfaceAttachment: { face: 'east', shapeAnchor: 'land' },
         actionType: 'notify',
-        actionPayload: { message: '2/3 collected: East Corner Stamp!' }
+        actionPayload: { message: 'East Corner Stamp collected!' }
       },
       {
         name: 'Stamp #3 — Crown Beacon',
-        description: 'Tap the upper crown stamp to complete the set.',
+        description: 'Tap the upper crown stamp (auto-clamps to eye-level + 4m on Lands taller than 10m).',
         triggerType: 'press_tap',
         targetType: 'land',
+        surfaceAttachment: { face: 'top', shapeAnchor: 'land' },
         actionType: 'notify',
-        actionPayload: { message: '3/3 complete! Block Collector badge earned.' }
+        actionPayload: { message: 'Crown Beacon Stamp collected!' }
       }
     ],
     links: [
       {
         title: 'Collector Map Card',
-        description: 'Low-res visual stamp sheet attached to the front surface.',
+        description: 'Low-res visual stamp sheet (<= 512px / <= 150KB) attached to the front surface.',
         linkType: 'media',
         direction: 'bidirectional',
         entityType: 'land',
@@ -122,21 +131,26 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     ],
     transports: [],
     consensusKeys: [],
+    options: {
+      requireSequentialStamps: false,
+      clampCrownAboveMeters: 10,
+      replayablePerVisit: false
+    },
     rewards: [
       {
         rewardType: 'badge',
         label: 'Block Collector',
-        description: 'Awarded upon tapping all 3 surface stamps on the Land.'
+        description: 'Awarded IRL upon collecting all face-mounted stamps on this Land.'
       }
     ],
     steps: [
-      { order: 1, title: 'Collect Stamp #1 (North)', instruction: 'Fire the North Wall trigger.' },
-      { order: 2, title: 'Collect Stamp #2 (East)', instruction: 'Fire the East Corner trigger.' },
-      { order: 3, title: 'Collect Stamp #3 (Crown)', instruction: 'Fire the Crown Beacon trigger to complete the run.' }
+      { order: 1, title: 'Collect North Wall Stamp', instruction: 'Tap the North face beacon on-land.' },
+      { order: 2, title: 'Collect East Corner Stamp', instruction: 'Tap the East face beacon on-land.' },
+      { order: 3, title: 'Collect Crown Beacon Stamp', instruction: 'Look up and tap the Top/Crown beacon (any order unless sequential is enabled) to earn your badge & PNG card.' }
     ],
     physicsMeta: { gravityEnabled: false, massKg: 0, restitution: 0.2, collisionMode: 'none' },
     handInteraction: { interactionMode: 'tap_impulse', twoHanded: false, hapticPulseMs: 20, webxrTarget: 'post-v1' },
-    interfaceHints: { arOverlayMode: 'collector_bar', hudTheme: 'neon', swappableInterfaceContract: 'spray-primitives-v1' }
+    interfaceHints: { arOverlayMode: 'collector_bar', hudTheme: 'amber', swappableInterfaceContract: 'spray-primitives-v1' }
   },
   {
     templateId: 'cross-land-portal-hop',
@@ -160,12 +174,12 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     ],
     links: [
       {
-        title: 'Neighboring Plaza Portal',
-        description: 'Bidirectional Transport Link connecting two neighborhood Lands.',
+        title: 'Linked Neighbor Portal',
+        description: 'Consensual Transport Link: outgoing A -> B activates immediately; return leg opens once the destination Land approves.',
         linkType: 'transport',
         direction: 'bidirectional',
         entityType: 'land',
-        targetParcelId: 'GLAND-9Q9P1',
+        targetParcelId: '',
         surfaceAttachment: { face: 'front', shapeAnchor: 'land' }
       }
     ],
@@ -173,16 +187,20 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
       {
         label: 'Viewport Hop to Linked Land',
         transportKind: 'viewport',
-        targetParcelId: 'GLAND-9Q9P1',
+        targetParcelId: '',
         featurePersistencePolicy: 'keep_all'
       }
     ],
     consensusKeys: [],
+    options: {
+      requiresTargetParcel: true,
+      replayablePerVisit: false
+    },
     rewards: [
       {
         rewardType: 'badge',
         label: 'Portal Hopper',
-        description: 'Completed a cross-land viewport teleport via a bidirectional Link.'
+        description: 'Earned when initiating a cross-land viewport teleport on-land IRL (browsing remains open remotely).'
       }
     ],
     steps: [
@@ -199,63 +217,72 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     schemaVersion: ACTIVITY_SCHEMA_VERSION,
     title: 'Secret Phrase Vault',
     description:
-      'Solve a clue posted on the Land, speak the secret `/aurora` slash command in Land Chat, and unlock a Hidden Old-Medium Archive Link.',
+      'Solve a clue posted on the Land, whisper the secret slash command privately in Land Chat, and unlock a Hidden Old-Medium Archive Link.',
     category: 'chat_unlock',
     difficulty: 'medium',
     estimatedMinutes: 6,
-    primitivesUsed: ['Hidden Chat Command Trigger (/aurora)', 'Hidden Media/Old-Medium Link (on_land_unlock)'],
+    primitivesUsed: ['Hidden Chat Command Trigger (ephemeral)', 'Hidden Media/Old-Medium Link (on_land_unlock)'],
     triggers: [
       {
         name: 'Vault Clue Plaque',
-        description: 'Tap to read the riddle hinting at the secret chat phrase.',
+        description: 'Tap to read the spoiler-free riddle hinting at the secret chat phrase.',
         triggerType: 'press_tap',
         targetType: 'land',
         actionType: 'notify',
-        actionPayload: { message: 'Clue: Speak the northern sky lights in Land Chat (/aurora).' }
+        actionPayload: { message: 'Clue: Read the hint and whisper the secret /command privately in Land Chat.' }
       },
       {
-        name: 'Aurora Phrase Lock',
-        description: 'Hidden Chat Command trigger unlocked by typing /aurora in Land Chat.',
+        name: 'Secret Phrase Lock',
+        description: 'Hidden Chat Command trigger unlocked privately via Land Chat slash command.',
         triggerType: 'chat_command',
         targetType: 'land',
         isHidden: true,
         unlockMode: 'chat_command',
-        chatCommand: '/aurora',
-        unlockHint: 'Speak the glowing northern sky lights starting with /a...',
+        chatCommand: '',
+        unlockHint: 'Set a custom spoiler-free riddle hint for your Land.',
         actionType: 'reveal_hidden',
-        actionPayload: { message: 'Vault unsealed! Hidden Old-Medium Zine revealed.' }
+        actionPayload: {
+          message: 'Vault unsealed! Hidden Old-Medium archive revealed.',
+          announceUnlockToast: true
+        }
       }
     ],
     links: [
       {
-        title: '1991 Polaroid Street Zine',
-        description: 'Low-res preview cached on-land; full-resolution archive unlocks when physically on-land.',
+        title: 'Archival Street Zine',
+        description: 'Low-res preview (<= 512px) visible remotely once unlocked; full-resolution archive unlocks on-land.',
         linkType: 'old_medium',
         direction: 'pull',
         entityType: 'land',
         targetUrl: 'https://spray.land',
         isHidden: true,
+        unlockTriggerIndex: 1,
         fullResPolicy: 'on_land_unlock',
         surfaceAttachment: { face: 'west', shapeAnchor: 'land' }
       }
     ],
     transports: [],
     consensusKeys: [],
+    options: {
+      requiresCustomSecretCommand: true,
+      announceUnlockToast: true,
+      replayablePerVisit: false
+    },
     rewards: [
       {
         rewardType: 'unlock_hidden',
         label: 'Vault Keyholder',
-        description: 'Unlocks the hidden Old-Medium Link via Land Chat command.'
+        description: 'Unlocks the hidden Old-Medium Link via ephemeral Land Chat command (awards Profile badge IRL).'
       }
     ],
     steps: [
       { order: 1, title: 'Read the Clue Plaque', instruction: 'Tap the Vault Clue trigger on the Land.' },
-      { order: 2, title: 'Speak /aurora in Land Chat', instruction: 'Open Land Chat and enter /aurora to unlock the hidden trigger.' },
-      { order: 3, title: 'Preview the Archive', instruction: 'Open the revealed Old-Medium Link modal to view preview & full-res policy.' }
+      { order: 2, title: 'Whisper the secret /command', instruction: 'Submit your slash command privately in Land Chat (never spoils other players).' },
+      { order: 3, title: 'Preview or Unlock Full-Res', instruction: 'Inspect the low-res preview anywhere or stand on-land to open the full-resolution archive.' }
     ],
     physicsMeta: { gravityEnabled: false, massKg: 0, restitution: 0.2, collisionMode: 'none' },
     handInteraction: { interactionMode: 'none', twoHanded: false, hapticPulseMs: 22, webxrTarget: 'post-v1' },
-    interfaceHints: { arOverlayMode: 'chat_cipher', hudTheme: 'neon', swappableInterfaceContract: 'spray-primitives-v1' }
+    interfaceHints: { arOverlayMode: 'chat_cipher', hudTheme: 'magenta', swappableInterfaceContract: 'spray-primitives-v1' }
   },
   {
     templateId: 'neighborhood-build-jam',
@@ -290,12 +317,18 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     ],
     transports: [],
     consensusKeys: [],
+    options: {
+      jamTheme: '',
+      endsAt: '',
+      maxPendingPerActor: 3,
+      fallbackBadgeLabel: 'Featured Builder'
+    },
     rewards: [
       {
         rewardType: 'treasury_grant',
         label: 'DAO Featured Builder Grant',
         amountEth: 0.01,
-        description: 'Eligible for a Land DAO treasury spend proposal vote upon acceptance.'
+        description: 'Eligible for a Land DAO treasury vote when an active funded Treasury exists; otherwise auto-switches to the Featured Builder Profile badge.'
       }
     ],
     steps: [
@@ -402,7 +435,7 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
       {
         rewardType: 'badge',
         label: 'Spatial Physics Pioneer',
-        description: 'Deployed an Activity carrying post-v1 hand & physics schema hooks.'
+        description: 'Earned IRL upon clearing the 4/4 Tactile Gravity Pedestal trajectory run.'
       }
     ],
     steps: [

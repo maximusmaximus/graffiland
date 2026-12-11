@@ -893,6 +893,8 @@ export const api = {
     if (params.queueType) qs.set('queueType', String(params.queueType));
     if (params.status) qs.set('status', String(params.status));
     if (params.mine) qs.set('mine', '1');
+    if (params.proposerRole) qs.set('proposerRole', String(params.proposerRole));
+    if (params.activityId) qs.set('activityId', String(params.activityId));
     if (params.limit) qs.set('limit', String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/proposals${suffix}`);
@@ -901,6 +903,8 @@ export const api = {
     const qs = new URLSearchParams();
     if (params.queueType) qs.set('queueType', String(params.queueType));
     if (params.status) qs.set('status', String(params.status));
+    if (params.proposerRole) qs.set('proposerRole', String(params.proposerRole));
+    if (params.activityId) qs.set('activityId', String(params.activityId));
     if (params.limit) qs.set('limit', String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request(`/api/lands/${encodeURIComponent(parcelId)}/proposals${suffix}`);
@@ -1040,6 +1044,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
+  listPlayDemos: () => request('/api/activities/demos'),
+  getActivityProgress: (activityId) =>
+    request(`/api/activities/${encodeURIComponent(activityId)}/progress`),
+  listActivityProposals: (activityId, params = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', String(params.status));
+    if (params.proposerRole) qs.set('proposerRole', String(params.proposerRole));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request(`/api/activities/${encodeURIComponent(activityId)}/proposals${suffix}`);
+  },
+  submitLandChatCommand: (parcelId, payload = {}) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/chat/command`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  listMyActivityBadges: () => request('/api/profile/badges'),
+  listUserActivityBadges: (ident) =>
+    request(`/api/users/${encodeURIComponent(ident)}/badges`),
   deleteActivity: (activityId) =>
     request(`/api/activities/${encodeURIComponent(activityId)}`, {
       method: 'DELETE'

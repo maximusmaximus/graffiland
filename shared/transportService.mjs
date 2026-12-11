@@ -71,6 +71,7 @@ export function normalizeFeaturePersistencePolicy(raw) {
  */
 export function serializeTransportRow(row) {
   if (!row) return null;
+  const executionResult = parseJsonSafe(row.execution_result_json, {});
   return {
     id: row.id,
     transportKind: row.transport_kind || 'entity',
@@ -94,7 +95,8 @@ export function serializeTransportRow(row) {
     replayNonce: row.replay_nonce || '',
     nonceConsumed: Boolean(row.nonce_consumed_at),
     status: row.status || 'pending',
-    executionResult: parseJsonSafe(row.execution_result_json, {}),
+    executionResult,
+    strippedFeaturesSnapshot: executionResult?.strippedFeaturesSnapshot || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     executedAt: row.executed_at || '',
@@ -923,6 +925,47 @@ export async function executeTransportRequest(
   let triggersStripped = 0;
   let linksKept = 0;
   let linksStripped = 0;
+  let strippedFeaturesSnapshot = null;
+
+  const captureRedactedTriggers = async () => {
+    const rows =
+      (await db
+        .all('SELECT * FROM land_triggers WHERE sculpture_id = ? AND enabled = 1', [row.sculpture_id])
+        .catch(() => [])) || [];
+    return rows.map((t) => ({
+      id: t.id,
+      name: t.name,
+      description: t.description || '',
+      triggerType: t.trigger_type,
+      isHidden: Boolean(t.is_hidden),
+      unlockMode: t.unlock_mode || 'none',
+      unlockHint: t.unlock_hint || '',
+      proximityRadiusM: Number(t.proximity_radius_m || 6),
+      actionType: t.action_type,
+      actionPayload: parseJsonSafe(t.action_payload_json, {}),
+      physicsMeta: parseJsonSafe(t.physics_meta_json, {}),
+      cooldownSec: Number(t.cooldown_sec || 0)
+    }));
+  };
+
+  const captureRedactedLinks = async () => {
+    const rows =
+      (await db
+        .all('SELECT * FROM entity_links WHERE sculpture_id = ? AND enabled = 1', [row.sculpture_id])
+        .catch(() => [])) || [];
+    return rows.map((l) => ({
+      id: l.id,
+      title: l.title,
+      description: l.description || '',
+      linkType: l.link_type,
+      direction: l.direction,
+      targetUrl: l.is_hidden ? '' : l.target_url || '',
+      targetParcelId: l.target_parcel_id || '',
+      surfaceAttachment: parseJsonSafe(l.surface_attachment_json, {}),
+      isHidden: Boolean(l.is_hidden),
+      fullResPolicy: l.full_res_policy || 'creator_url'
+    }));
+  };
 
   if (resolvedPolicy === 'keep_all') {
     const trRes = await db.run(
@@ -936,6 +979,7 @@ export async function executeTransportRequest(
     triggersKept = Number(trRes?.changes || 0);
     linksKept = Number(lnRes?.changes || 0);
   } else if (resolvedPolicy === 'keep_links_only') {
+    const archivedTriggers = await captureRedactedTriggers();
     const trRes = await db.run(
       'UPDATE land_triggers SET enabled = 0, updated_at = ? WHERE sculpture_id = ? AND enabled = 1',
       [now, row.sculpture_id]
@@ -946,8 +990,24 @@ export async function executeTransportRequest(
     );
     triggersStripped = Number(trRes?.changes || 0);
     linksKept = Number(lnRes?.changes || 0);
+    if (archivedTriggers.length > 0) {
+      strippedFeaturesSnapshot = {
+        readOnly: true,
+        capturedAt: now,
+        policy: resolvedPolicy,
+        fromParcelId: row.source_parcel_id,
+        toParcelId: targetParcel.parcelId,
+        sculptureId: row.sculpture_id,
+        triggers: archivedTriggers,
+        links: []
+      };
+    }
   } else {
-    // strip_all
+    // strip_all — archive read-only JSON snapshot before disabling so sender can restore later
+    const [archivedTriggers, archivedLinks] = await Promise.all([
+      captureRedactedTriggers(),
+      captureRedactedLinks()
+    ]);
     const trRes = await db.run(
       'UPDATE land_triggers SET enabled = 0, updated_at = ? WHERE sculpture_id = ? AND enabled = 1',
       [now, row.sculpture_id]
@@ -958,6 +1018,18 @@ export async function executeTransportRequest(
     );
     triggersStripped = Number(trRes?.changes || 0);
     linksStripped = Number(lnRes?.changes || 0);
+    if (archivedTriggers.length > 0 || archivedLinks.length > 0) {
+      strippedFeaturesSnapshot = {
+        readOnly: true,
+        capturedAt: now,
+        policy: resolvedPolicy,
+        fromParcelId: row.source_parcel_id,
+        toParcelId: targetParcel.parcelId,
+        sculptureId: row.sculpture_id,
+        triggers: archivedTriggers,
+        links: archivedLinks
+      };
+    }
   }
 
   const execution = {
@@ -969,6 +1041,7 @@ export async function executeTransportRequest(
     triggersStripped,
     linksKept,
     linksStripped,
+    strippedFeaturesSnapshot,
     appliedAnchor,
     lat: nextLat,
     lng: nextLng,

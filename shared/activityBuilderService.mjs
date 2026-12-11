@@ -176,9 +176,9 @@ export function validateActivityDefinition(rawDef = {}) {
 
   // Validate triggers[]
   const rawTriggers = Array.isArray(rawDef.triggers) ? rawDef.triggers : [];
-  if (rawTriggers.length > 20) errors.push('An Activity may define at most 20 triggers.');
+  if (rawTriggers.length > 40) errors.push('An Activity may define at most 40 triggers.');
   const triggers = [];
-  for (let i = 0; i < Math.min(20, rawTriggers.length); i += 1) {
+  for (let i = 0; i < Math.min(40, rawTriggers.length); i += 1) {
     const t = rawTriggers[i] || {};
     const tType = String(t.triggerType || 'press_tap').trim().toLowerCase();
     if (!TRIGGER_TYPES.includes(tType)) {
@@ -190,6 +190,8 @@ export function validateActivityDefinition(rawDef = {}) {
     }
     const tName = String(t.name || `Trigger ${i + 1}`).trim().slice(0, 80);
     if (tName.length < 2) errors.push(`triggers[${i}].name must be at least 2 characters.`);
+    const offsetN = Number(t.offsetNorthM ?? 0);
+    const offsetE = Number(t.offsetEastM ?? 0);
     triggers.push({
       name: tName,
       description: String(t.description || '').slice(0, 240),
@@ -201,7 +203,10 @@ export function validateActivityDefinition(rawDef = {}) {
       unlockSecret: String(t.unlockSecret || '').slice(0, 64),
       unlockHint: String(t.unlockHint || '').slice(0, 140),
       chatCommand: String(t.chatCommand || '').slice(0, 64),
-      proximityRadiusM: Math.max(0.5, Math.min(50, Number(t.proximityRadiusM ?? 4) || 4)),
+      proximityRadiusM: Math.max(0.5, Math.min(50, Number(t.proximityRadiusM ?? 6) || 6)),
+      offsetNorthM: Number.isFinite(offsetN) ? Math.max(-50, Math.min(50, Number(offsetN.toFixed(2)))) : 0,
+      offsetEastM: Number.isFinite(offsetE) ? Math.max(-50, Math.min(50, Number(offsetE.toFixed(2)))) : 0,
+      ...(t.surfaceAttachment && typeof t.surfaceAttachment === 'object' ? { surfaceAttachment: t.surfaceAttachment } : {}),
       actionType: TRIGGER_ACTION_TYPES.includes(aType) ? aType : 'notify',
       actionPayload: t.actionPayload && typeof t.actionPayload === 'object' ? t.actionPayload : {},
       physicsMeta: t.physicsMeta && typeof t.physicsMeta === 'object' ? t.physicsMeta : {}
@@ -230,6 +235,9 @@ export function validateActivityDefinition(rawDef = {}) {
       targetUrl: String(l.targetUrl || '').trim().slice(0, 500),
       targetParcelId: String(l.targetParcelId || '').trim().toUpperCase(),
       isHidden: Boolean(l.isHidden),
+      ...(Number.isInteger(Number(l.unlockTriggerIndex)) && Number(l.unlockTriggerIndex) >= 0
+        ? { unlockTriggerIndex: Number(l.unlockTriggerIndex) }
+        : {}),
       fullResPolicy: LINK_FULL_RES_POLICIES.includes(policy) ? policy : 'creator_url',
       fullResUrl: String(l.fullResUrl || '').trim().slice(0, 500),
       surfaceAttachment: l.surfaceAttachment && typeof l.surfaceAttachment === 'object' ? l.surfaceAttachment : {}
@@ -332,6 +340,21 @@ export function validateActivityDefinition(rawDef = {}) {
           swappableInterfaceContract: 'spray-primitives-v1'
         };
 
+  const rawOpts = rawDef.options && typeof rawDef.options === 'object' ? rawDef.options : {};
+  const endsAtRaw = String(rawOpts.endsAt || '').trim().slice(0, 40);
+  const options = {
+    replayablePerVisit: Boolean(rawOpts.replayablePerVisit),
+    requireSequentialStamps: Boolean(rawOpts.requireSequentialStamps),
+    clampCrownAboveMeters: Math.max(0, Math.min(200, Number(rawOpts.clampCrownAboveMeters ?? 10) || 10)),
+    announceUnlockToast: rawOpts.announceUnlockToast !== false,
+    jamTheme: String(rawOpts.jamTheme || '').trim().slice(0, 120),
+    endsAt: endsAtRaw && Number.isFinite(Date.parse(endsAtRaw)) ? new Date(endsAtRaw).toISOString() : '',
+    maxPendingPerActor: Math.max(1, Math.min(10, Math.floor(Number(rawOpts.maxPendingPerActor ?? 3) || 3))),
+    fallbackBadgeLabel: String(rawOpts.fallbackBadgeLabel || '').trim().slice(0, 64),
+    requiresTargetParcel: Boolean(rawOpts.requiresTargetParcel),
+    requiresCustomSecretCommand: Boolean(rawOpts.requiresCustomSecretCommand)
+  };
+
   const normalized = {
     schemaVersion: ACTIVITY_SCHEMA_VERSION,
     templateId: String(rawDef.templateId || '').trim().slice(0, 64),
@@ -343,6 +366,7 @@ export function validateActivityDefinition(rawDef = {}) {
     links,
     transports,
     consensusKeys,
+    options,
     rewards,
     steps,
     physicsMeta,
@@ -442,7 +466,10 @@ export async function insertAndMaterializeActivity(
   };
 
   if (materializePrimitives) {
-    for (const trig of def.triggers) {
+    const triggerIdsByIndex = [];
+    let firstRevealTriggerId = '';
+    for (let ti = 0; ti < def.triggers.length; ti += 1) {
+      const trig = def.triggers[ti];
       try {
         const vTrig = await validateTriggerInput(db, {
           parcelId: parcel.parcelId,
@@ -457,16 +484,39 @@ export async function insertAndMaterializeActivity(
           createdByRole
         });
         materialized.triggers.push(createdTrig.id);
+        triggerIdsByIndex[ti] = createdTrig.id;
+        if (!firstRevealTriggerId && vTrig.actionType === 'reveal_hidden') {
+          firstRevealTriggerId = createdTrig.id;
+        }
       } catch {
-        // Keep activity creation resilient if an optional trigger targets an uncreated object
+        triggerIdsByIndex[ti] = '';
       }
     }
 
     for (const lnk of def.links) {
       try {
+        let resolvedUnlockTriggerId = String(lnk.unlockTriggerId || '').trim();
+        if (lnk.isHidden && !resolvedUnlockTriggerId) {
+          if (Number.isInteger(lnk.unlockTriggerIndex) && triggerIdsByIndex[lnk.unlockTriggerIndex]) {
+            resolvedUnlockTriggerId = triggerIdsByIndex[lnk.unlockTriggerIndex];
+          } else if (firstRevealTriggerId) {
+            resolvedUnlockTriggerId = firstRevealTriggerId;
+          }
+        }
+        const effectiveDirection =
+          lnk.linkType === 'transport' &&
+          lnk.direction === 'bidirectional' &&
+          lnk.targetParcelId &&
+          normalizeParcelId(lnk.targetParcelId) !== parcel.parcelId
+            ? 'send'
+            : lnk.direction;
         const vLink = await validateLinkInput(db, {
           parcelId: parcel.parcelId,
-          input: lnk
+          input: {
+            ...lnk,
+            direction: effectiveDirection,
+            unlockTriggerId: resolvedUnlockTriggerId
+          }
         });
         const createdLink = await insertLinkRecord(db, {
           validated: vLink,
@@ -500,6 +550,12 @@ export async function insertAndMaterializeActivity(
   const id = generateFrameworkId('act');
   const now = new Date().toISOString();
   const slug = slugifyTitle(def.title) || id;
+  const scrubbedDef = {
+    ...def,
+    triggers: def.triggers.map((t) => (t.isHidden ? { ...t, chatCommand: '', unlockSecret: '' } : t)),
+    links: def.links.map((l) => (l.isHidden ? { ...l, targetUrl: '', fullResUrl: '' } : l)),
+    materialized
+  };
 
   await db.run(
     `INSERT INTO land_activities (
@@ -518,7 +574,7 @@ export async function insertAndMaterializeActivity(
       def.difficulty,
       def.templateId,
       def.schemaVersion,
-      JSON.stringify({ ...def, materialized }),
+      JSON.stringify(scrubbedDef),
       check.definitionHash,
       createdBySub,
       createdByRole,
@@ -576,7 +632,78 @@ export async function createActivityOrPropose(
     pairing
   });
 
-  if (!proposeOnly && !roleCtx.isAgent && roleCtx.isLandholderPreDao && !roleCtx.isDaoActive) {
+  // Strict live-deploy template guardrails (PDFs 03 & 04)
+  if (check.normalized.templateId === 'cross-land-portal-hop') {
+    const destId = normalizeParcelId(
+      check.normalized.links.find((l) => l.linkType === 'transport')?.targetParcelId ||
+        check.normalized.transports[0]?.targetParcelId ||
+        ''
+    );
+    if (!destId) {
+      throw new McpServiceError(
+        'Cross-Land Portal Hop requires selecting a real destination targetParcelId.',
+        400,
+        { code: 'TARGET_PARCEL_REQUIRED' }
+      );
+    }
+    if (destId === parcel.parcelId) {
+      throw new McpServiceError('Destination targetParcelId must be a different Land than the origin.', 400, {
+        code: 'SELF_PORTAL_FORBIDDEN'
+      });
+    }
+    await requireExistingParcel(db, destId);
+  }
+
+  if (check.normalized.templateId === 'secret-phrase-vault') {
+    const cmdTrig = check.normalized.triggers.find((t) => t.triggerType === 'chat_command');
+    const cleanCmd = String(cmdTrig?.chatCommand || '')
+      .trim()
+      .toLowerCase();
+    const normCmd = cleanCmd ? (cleanCmd.startsWith('/') ? cleanCmd : `/${cleanCmd}`) : '';
+    if (!normCmd || normCmd.length < 2) {
+      throw new McpServiceError(
+        'Secret Phrase Vault requires a custom secret /command before deploying to a live Land.',
+        400,
+        { code: 'CUSTOM_SECRET_REQUIRED' }
+      );
+    }
+    if (normCmd === '/aurora') {
+      throw new McpServiceError(
+        'Choose a unique secret /command for live deploys (do not reuse the public /aurora demo phrase).',
+        400,
+        { code: 'DEMO_SECRET_NOT_ALLOWED_LIVE' }
+      );
+    }
+  }
+
+  // Cross-Land parity rule (Round 1 Q2): honor Land public_edit_mode equally for humans & AI agents
+  const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
+  const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && editMode === 'restricted') {
+    throw new McpServiceError(
+      `Adding activities is restricted on Land ${parcel.parcelId}.`,
+      403,
+      { code: 'PUBLIC_EDITING_RESTRICTED' }
+    );
+  }
+
+  const canPublishDirectly =
+    !proposeOnly &&
+    !roleCtx.isDaoActive &&
+    ((!roleCtx.isAgent && roleCtx.isLandholderPreDao) || editMode === 'open_direct');
+
+  // Scrub raw hidden secrets before saving into definition_json stored in land_activities
+  const sanitizedDefForStorage = {
+    ...check.normalized,
+    triggers: check.normalized.triggers.map((t) =>
+      t.isHidden ? { ...t, chatCommand: '', unlockSecret: '' } : t
+    ),
+    links: check.normalized.links.map((l) =>
+      l.isHidden ? { ...l, targetUrl: '', fullResUrl: '' } : l
+    )
+  };
+
+  if (canPublishDirectly) {
     const res = await insertAndMaterializeActivity(db, {
       parcelId: parcel.parcelId,
       definition: check.normalized,
@@ -584,10 +711,101 @@ export async function createActivityOrPropose(
       createdByRole: roleCtx.role,
       materializePrimitives
     });
+    // Replace stored definition_json plaintext secrets after materialization hashed/saved primitives
+    await db
+      .run('UPDATE land_activities SET definition_json = ? WHERE id = ?', [
+        JSON.stringify({ ...sanitizedDefForStorage, materialized: res.materialized }),
+        res.activity.id
+      ])
+      .catch(() => {});
+
+    // For consensual cross-Land bidirectional portal activities, request Land B's return leg
+    let returnPortalStatus = '';
+    let returnProposalId = '';
+    const bidiPortal = check.normalized.links.find(
+      (l) =>
+        l.linkType === 'transport' &&
+        l.direction === 'bidirectional' &&
+        l.targetParcelId &&
+        normalizeParcelId(l.targetParcelId) !== parcel.parcelId
+    );
+    if (bidiPortal) {
+      const targetId = normalizeParcelId(bidiPortal.targetParcelId);
+      try {
+        const targetRole = await resolveActorLandRole(db, {
+          parcelId: targetId,
+          user,
+          signerAddress,
+          isAgentRequest,
+          pairing
+        });
+        if (targetRole.landSettings?.publicEditMode === 'restricted') {
+          returnPortalStatus = 'one_way_only_target_restricted';
+        } else if (
+          !targetRole.isDaoActive &&
+          ((!targetRole.isAgent && targetRole.isLandholderPreDao) ||
+            targetRole.landSettings?.publicEditMode === 'open_direct')
+        ) {
+          const retValid = await validateLinkInput(db, {
+            parcelId: targetId,
+            input: {
+              title: `Return Portal: ${parcel.parcelId}`,
+              linkType: 'transport',
+              direction: 'bidirectional',
+              targetParcelId: parcel.parcelId,
+              surfaceAttachment: bidiPortal.surfaceAttachment
+            }
+          });
+          await insertLinkRecord(db, {
+            validated: retValid,
+            createdBySub: roleCtx.actorSub,
+            createdByRole: targetRole.role
+          });
+          if (res.materialized.links[0]) {
+            await db.run("UPDATE entity_links SET direction = 'bidirectional' WHERE id = ?", [res.materialized.links[0]]);
+          }
+          returnPortalStatus = 'active';
+        } else {
+          const retProp = await createProposal(db, {
+            parcelId: targetId,
+            queueType: 'link',
+            action: 'create_link',
+            title: `Return Portal from ${parcel.parcelId}`,
+            summary: `${parcel.parcelId} launched "${check.normalized.title}" with a one-way portal here and requests a return leg.`,
+            payload: {
+              linkInput: {
+                title: `Return Portal: ${parcel.parcelId}`,
+                linkType: 'transport',
+                direction: 'bidirectional',
+                targetParcelId: parcel.parcelId,
+                surfaceAttachment: bidiPortal.surfaceAttachment
+              },
+              pairedOutgoingLinkId: res.materialized.links[0] || ''
+            },
+            user,
+            signerAddress,
+            proposerSignature,
+            isAgentRequest,
+            pairing,
+            lat,
+            lng,
+            accuracy,
+            notifyMobileFn
+          });
+          returnPortalStatus = 'pending_target_approval';
+          returnProposalId = retProp.proposal?.id || '';
+        }
+      } catch {
+        returnPortalStatus = 'one_way_only';
+      }
+    }
+
+    const cleanRow = await db.get('SELECT * FROM land_activities WHERE id = ?', [res.activity.id]);
     return {
       mode: 'created',
-      activity: res.activity,
+      activity: serializeActivityRow(cleanRow || res.activity),
       materialized: res.materialized,
+      ...(returnPortalStatus ? { returnPortalStatus, returnProposalId } : {}),
       stats: check.stats
     };
   }

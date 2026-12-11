@@ -1,0 +1,3 @@
+export { default as ActivityGalleryModal } from 'C:/Users/maxin/.gemini/antigravity/brain/67f7bc70-f5a7-4d00-8197-efbf87b736d7/scratch/wt-activities-core/client/src/components/ActivityGalleryModal.jsx';
+     export { default as ActivityBuilderModal } from 'C:/Users/maxin/.gemini/antigravity/brain/67f7bc70-f5a7-4d00-8197-efbf87b736d7/scratch/wt-activities-core/client/src/components/ActivityBuilderModal.jsx';
+     export { default as DaoStatsPanel } from 'C:/Users/maxin/.gemini/antigravity/brain/67f7bc70-f5a7-4d00-8197-efbf87b736d7/scratch/wt-activities-core/client/src/components/DaoStatsPanel.jsx';

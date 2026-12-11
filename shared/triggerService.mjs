@@ -68,8 +68,46 @@ export function normalizeChatCommand(raw) {
   return clean.startsWith('/') ? clean : `/${clean}`;
 }
 
+const ALLOWED_SURFACE_FACES = Object.freeze([
+  'north',
+  'south',
+  'east',
+  'west',
+  'top',
+  'bottom',
+  'front',
+  'back',
+  'surface'
+]);
+
+function normalizeTriggerSurfaceAttachment(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const faceRaw = String(raw.face || '').trim().toLowerCase();
+  if (!ALLOWED_SURFACE_FACES.includes(faceRaw)) return null;
+  return {
+    face: faceRaw,
+    shapeAnchor: String(raw.shapeAnchor || raw.shape_anchor || 'land').trim().slice(0, 40)
+  };
+}
+
+function clampMeters(raw, min = -50, max = 50, fallback = 0) {
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Number(n.toFixed(2)))) : fallback;
+}
+
+function shiftLatLngByNorthEastMeters(lat, lng, northM = 0, eastM = 0) {
+  const dLat = Number(northM || 0) / 111320;
+  const cosLat = Math.max(0.01, Math.cos((Number(lat) * Math.PI) / 180));
+  const dLng = Number(eastM || 0) / (111320 * cosLat);
+  return { lat: Number(lat) + dLat, lng: Number(lng) + dLng };
+}
+
 export function serializeTriggerRow(row, { includeSecretMeta = false } = {}) {
   if (!row) return null;
+  const rawPayload = parseJsonSafe(row.action_payload_json, {});
+  const spatial = rawPayload._spatial && typeof rawPayload._spatial === 'object' ? rawPayload._spatial : {};
+  const actionPayload = { ...rawPayload };
+  delete actionPayload._spatial;
   return {
     id: row.id,
     parcelId: row.parcel_id,
@@ -82,9 +120,12 @@ export function serializeTriggerRow(row, { includeSecretMeta = false } = {}) {
     unlockMode: row.unlock_mode || 'none',
     unlockHint: row.unlock_hint || '',
     chatCommand: row.is_hidden && !includeSecretMeta ? '' : row.chat_command || '',
-    proximityRadiusM: Number(row.proximity_radius_m || 4),
+    proximityRadiusM: Number(row.proximity_radius_m || 6),
+    offsetNorthM: Number(spatial.offsetNorthM || 0),
+    offsetEastM: Number(spatial.offsetEastM || 0),
+    surfaceAttachment: normalizeTriggerSurfaceAttachment(spatial.surfaceAttachment),
     actionType: row.action_type || 'notify',
-    actionPayload: parseJsonSafe(row.action_payload_json, {}),
+    actionPayload,
     physicsMeta: parseJsonSafe(row.physics_meta_json, {}),
     cooldownSec: Number(row.cooldown_sec || 0),
     enabled: Boolean(row.enabled),
@@ -179,7 +220,7 @@ export async function validateTriggerInput(db, { parcelId, input = /** @type {Re
     throw new McpServiceError('Hidden key-locked triggers require an unlockSecret.', 400);
   }
   const secretSource =
-    unlockSecretRaw || (isHidden && unlockModeRaw === 'chat_command' ? chatCommand : '');
+    unlockSecretRaw || (triggerType === 'chat_command' || unlockModeRaw === 'chat_command' ? chatCommand : '');
   const unlockSecretHash = secretSource ? await sha256Hex(secretSource.toLowerCase()) : '';
 
   let unlockHint = '';
@@ -210,12 +251,25 @@ export async function validateTriggerInput(db, { parcelId, input = /** @type {Re
     );
   }
 
-  const actionPayload =
+  const baseActionPayload =
     input.actionPayload && typeof input.actionPayload === 'object'
-      ? input.actionPayload
+      ? { ...input.actionPayload }
       : input.action_payload && typeof input.action_payload === 'object'
-        ? input.action_payload
+        ? { ...input.action_payload }
         : {};
+  const offsetNorthM = clampMeters(input.offsetNorthM ?? input.offset_north_m ?? baseActionPayload._spatial?.offsetNorthM, -50, 50, 0);
+  const offsetEastM = clampMeters(input.offsetEastM ?? input.offset_east_m ?? baseActionPayload._spatial?.offsetEastM, -50, 50, 0);
+  const surfaceAttachment = normalizeTriggerSurfaceAttachment(
+    input.surfaceAttachment ?? input.surface_attachment ?? (input.surfaceFace ? { face: input.surfaceFace } : baseActionPayload._spatial?.surfaceAttachment)
+  );
+  const actionPayload = { ...baseActionPayload };
+  if (offsetNorthM !== 0 || offsetEastM !== 0 || surfaceAttachment) {
+    actionPayload._spatial = {
+      offsetNorthM,
+      offsetEastM,
+      ...(surfaceAttachment ? { surfaceAttachment } : {})
+    };
+  }
   const actionPayloadJson = JSON.stringify(actionPayload);
   if (actionPayloadJson.length > 8192) {
     throw new McpServiceError('actionPayload exceeds maximum size (8 KB).', 400);
@@ -234,7 +288,7 @@ export async function validateTriggerInput(db, { parcelId, input = /** @type {Re
 
   const proximityRadiusM = Math.min(
     50,
-    Math.max(0.5, Number(input.proximityRadiusM ?? input.proximity_radius_m ?? 4))
+    Math.max(0.5, Number(input.proximityRadiusM ?? input.proximity_radius_m ?? 6))
   );
   const cooldownSec = Math.min(
     86400,
@@ -254,6 +308,9 @@ export async function validateTriggerInput(db, { parcelId, input = /** @type {Re
     unlockHint,
     chatCommand,
     proximityRadiusM,
+    offsetNorthM,
+    offsetEastM,
+    surfaceAttachment,
     actionType,
     actionPayload,
     actionPayloadJson,
@@ -484,6 +541,8 @@ export async function fireTrigger(
     unlockSecret = '',
     lat = null,
     lng = null,
+    accuracy = null,
+    testMode = false,
     eventData = {}
   }
 ) {
@@ -551,19 +610,41 @@ export async function fireTrigger(
     unlocked = true;
   }
 
-  // Chat command match check (for non-hidden chat_command triggers too)
-  if (row.trigger_type === 'chat_command' && row.chat_command) {
+  const isManager = !roleCtx.isAgent && (roleCtx.isLandholderPreDao || roleCtx.isDaoMember);
+  const canUseTestMode = Boolean(testMode) && isManager;
+
+  // Chat command match check (redact secret command whenever trigger is hidden!)
+  if (row.trigger_type === 'chat_command' && (row.unlock_secret_hash || row.chat_command)) {
     const normCmd = normalizeChatCommand(chatCommand || unlockSecret);
-    if (normCmd !== row.chat_command) {
-      throw new McpServiceError(`Trigger expects chat command "${row.chat_command}".`, 400, {
-        code: 'CHAT_COMMAND_MISMATCH'
+    const normHash = normCmd ? await sha256Hex(normCmd.toLowerCase()) : '';
+    const matches = row.unlock_secret_hash
+      ? normHash === row.unlock_secret_hash
+      : normCmd === normalizeChatCommand(row.chat_command);
+    if (!matches && !canUseTestMode) {
+      const msg = row.is_hidden
+        ? row.unlock_hint
+          ? `Nothing stirred — hint: ${row.unlock_hint}`
+          : 'Nothing stirred — try the matching slash command.'
+        : 'Slash command did not match this trigger.';
+      throw new McpServiceError(msg, 400, {
+        code: 'CHAT_COMMAND_MISMATCH',
+        ...(row.unlock_hint ? { unlockHint: row.unlock_hint } : {})
       });
     }
   }
 
-  // Proximity check (for proximity_enter triggers)
+  // Proximity check (supports custom N/E offset pin inside the Land + urban GPS drift cushion)
+  const rawPayloadObj = parseJsonSafe(row.action_payload_json, {});
+  const spatialMeta = rawPayloadObj._spatial && typeof rawPayloadObj._spatial === 'object' ? rawPayloadObj._spatial : {};
   let distanceMeters = null;
-  if (row.trigger_type === 'proximity_enter') {
+  let gpsDriftWarning = false;
+  let verifiedOnLand = false;
+  if (row.trigger_type === 'proximity_enter' && !canUseTestMode) {
+    if (roleCtx.isAgent) {
+      throw new McpServiceError('AI agents cannot satisfy live on-land GPS proximity triggers.', 403, {
+        code: 'AGENT_PROXIMITY_FORBIDDEN'
+      });
+    }
     if (
       lat === null ||
       lat === undefined ||
@@ -575,41 +656,80 @@ export async function fireTrigger(
       throw new McpServiceError('proximity_enter trigger requires valid lat and lng coordinates.', 400);
     }
     if (roleCtx.parcel.centerLat !== null && roleCtx.parcel.centerLng !== null) {
+      const targetCoords = shiftLatLngByNorthEastMeters(
+        roleCtx.parcel.centerLat,
+        roleCtx.parcel.centerLng,
+        Number(spatialMeta.offsetNorthM || 0),
+        Number(spatialMeta.offsetEastM || 0)
+      );
       distanceMeters = haversineDistanceMeters(
         Number(lat),
         Number(lng),
-        roleCtx.parcel.centerLat,
-        roleCtx.parcel.centerLng
+        targetCoords.lat,
+        targetCoords.lng
       );
-      const radius = Number(row.proximity_radius_m || 4);
-      if (distanceMeters > radius) {
+      const radius = Number(row.proximity_radius_m || 6);
+      const acc = Number(accuracy);
+      gpsDriftWarning = Number.isFinite(acc) && acc > 12;
+      const driftCushion = gpsDriftWarning ? Math.min(12, Math.round((acc - 12) * 0.4)) : 0;
+      if (distanceMeters > radius + driftCushion) {
         throw new McpServiceError(
           `Out of trigger proximity range (${distanceMeters.toFixed(1)}m > ${radius}m).`,
           403,
-          { code: 'OUT_OF_PROXIMITY', distanceMeters, proximityRadiusM: radius }
+          { code: 'OUT_OF_PROXIMITY', distanceMeters, proximityRadiusM: radius, driftCushionM: driftCushion, gpsDriftWarning }
         );
       }
+      verifiedOnLand = true;
     }
+  } else if (
+    !roleCtx.isAgent &&
+    lat !== null &&
+    lat !== undefined &&
+    lng !== null &&
+    lng !== undefined &&
+    Number.isFinite(Number(lat)) &&
+    Number.isFinite(Number(lng)) &&
+    roleCtx.parcel.centerLat !== null &&
+    roleCtx.parcel.centerLng !== null
+  ) {
+    const d = haversineDistanceMeters(Number(lat), Number(lng), roleCtx.parcel.centerLat, roleCtx.parcel.centerLng);
+    verifiedOnLand = d <= 35;
   }
 
   const now = new Date().toISOString();
-  await db.run(
-    'UPDATE land_triggers SET fire_count = fire_count + 1, last_fired_at = ?, updated_at = ? WHERE id = ?',
-    [now, now, row.id]
-  );
+  if (!canUseTestMode) {
+    await db.run(
+      'UPDATE land_triggers SET fire_count = fire_count + 1, last_fired_at = ?, updated_at = ? WHERE id = ?',
+      [now, now, row.id]
+    );
+  }
 
-  // If action reveals hidden links bound to this trigger, look them up
+  // If action reveals hidden links bound to this trigger, look them up and persist server-side per-user unlock
   const revealedLinks = await db
     .all(
-      'SELECT id, title, link_type, target_url, target_parcel_id, preview_url, full_res_policy FROM entity_links WHERE unlock_trigger_id = ? AND enabled = 1',
+      'SELECT id, title, link_type, target_url, full_res_url, target_parcel_id, preview_url, full_res_policy FROM entity_links WHERE unlock_trigger_id = ? AND enabled = 1',
       [row.id]
     )
     .catch(() => []);
 
+  if (!canUseTestMode && roleCtx.actorSub && revealedLinks.length > 0) {
+    for (const l of revealedLinks) {
+      await db
+        .run(
+          `INSERT INTO entity_link_user_unlocks (
+            id, link_id, parcel_id, user_sub, unlock_trigger_id, activity_id, unlocked_at
+          ) VALUES (?, ?, ?, ?, ?, '', ?)
+          ON CONFLICT(link_id, user_sub) DO UPDATE SET unlocked_at = excluded.unlocked_at`,
+          [generateFrameworkId('lulk'), l.id, row.parcel_id, roleCtx.actorSub, row.id, now]
+        )
+        .catch(() => {});
+    }
+  }
+
   await recordTriggerAudit(db, {
     triggerId: row.id,
     parcelId: row.parcel_id,
-    eventType: row.is_hidden ? 'unlocked' : 'fired',
+    eventType: canUseTestMode ? 'test_fired' : row.is_hidden ? 'unlocked' : 'fired',
     actorSub: roleCtx.actorSub,
     actorRole: roleCtx.role,
     actorAddress: roleCtx.actorAddress,
@@ -617,29 +737,40 @@ export async function fireTrigger(
       triggerType: row.trigger_type,
       actionType: row.action_type,
       distanceMeters,
+      testMode: canUseTestMode,
       revealedLinkCount: revealedLinks.length,
       eventKeys: Object.keys(eventData || {}).slice(0, 12)
     }
   });
 
+  const cleanOutcomePayload = { ...rawPayloadObj };
+  delete cleanOutcomePayload._spatial;
   const updated = await db.get('SELECT * FROM land_triggers WHERE id = ?', [row.id]);
   return {
     fired: true,
     unlocked,
+    testMode: canUseTestMode,
+    verifiedOnLand,
+    gpsDriftWarning,
     distanceMeters,
-    trigger: serializeTriggerRow(updated, { includeSecretMeta: unlocked }),
+    trigger: serializeTriggerRow(updated, { includeSecretMeta: unlocked && !row.is_hidden ? true : isManager }),
     outcome: {
       actionType: row.action_type,
-      actionPayload: parseJsonSafe(row.action_payload_json, {}),
-      revealedLinks: (revealedLinks || []).map((l) => ({
-        id: l.id,
-        title: l.title,
-        linkType: l.link_type,
-        targetUrl: l.target_url || '',
-        targetParcelId: l.target_parcel_id || '',
-        previewUrl: l.preview_url || '',
-        fullResPolicy: l.full_res_policy || 'creator_url'
-      }))
+      actionPayload: cleanOutcomePayload,
+      revealedLinks: (revealedLinks || []).map((l) => {
+        const lockedFullRes = String(l.full_res_policy || '') === 'on_land_unlock' && !verifiedOnLand && !isManager && !canUseTestMode;
+        return {
+          id: l.id,
+          title: l.title,
+          linkType: l.link_type,
+          targetUrl: lockedFullRes ? '' : l.target_url || '',
+          fullResUrl: lockedFullRes ? '' : l.full_res_url || l.target_url || '',
+          fullResLocked: lockedFullRes,
+          targetParcelId: l.target_parcel_id || '',
+          previewUrl: l.preview_url || '',
+          fullResPolicy: l.full_res_policy || 'creator_url'
+        };
+      })
     }
   };
 }

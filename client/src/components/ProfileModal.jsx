@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ProfileActivityBadgesShelf from './ProfileActivityBadgesShelf.jsx';
 import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import { buildWhatsNewUrl } from '../../../shared/featureCatalog.mjs';
 import { markWhatsNewReleaseSeen } from '../utils/whatsNewSeen.js';
@@ -1785,6 +1786,11 @@ export default function ProfileModal({
                     ) : (
                       <p className="profile-bio-placeholder">No bio added yet.</p>
                     )}
+                    <ProfileActivityBadgesShelf
+                      identifier={profile.username || profile.id || ''}
+                      isOwner={isOwner}
+                      isProfilePublic={isProfilePublic}
+                    />
                   </div>
                 )}
 

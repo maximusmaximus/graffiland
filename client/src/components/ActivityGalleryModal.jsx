@@ -7,6 +7,7 @@ import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import { DesktopWindowControls } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
+import { buildAgentDeployPrompt, getPlayDemoSpec } from '../../../shared/activityDemoSpecs.mjs';
 
 const GALLERY_FILTERS = [
   { key: 'all', label: 'All' },
@@ -119,7 +120,7 @@ export default function ActivityGalleryModal({
       setErrorMsg('Sign in with Google to deploy or propose an Activity on a Land.');
       return;
     }
-    if (!parcelId) {
+    if (!parcelId || tpl?.options?.requiresTargetParcel || tpl?.options?.requiresCustomSecretCommand) {
       onOpenBuilder?.(tpl);
       return;
     }
@@ -211,6 +212,9 @@ export default function ActivityGalleryModal({
             </InfoTip>
           </div>
           <div className="prim-header-actions">
+            <a href="/play" className="btn btn-sm btn-outline" title="Open all 8 public zero-login demos">
+              🌐 /play Hub
+            </a>
             {onOpenBuilder && (
               <button
                 type="button"
@@ -438,6 +442,32 @@ export default function ActivityGalleryModal({
                             onClick={() => handleStartPlay(tpl, false)}
                           >
                             ▶ Play
+                          </button>
+                          <a
+                            href={`/play/${tpl.templateId}`}
+                            className="btn btn-sm btn-outline"
+                            title="Open zero-login direct-slug interactive sandbox"
+                          >
+                            🎮 Demo
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline"
+                            title="Copy ready-to-run MCP prompt for your AI agent"
+                            onClick={() => {
+                              const spec = getPlayDemoSpec(tpl.templateId);
+                              if (!spec) return;
+                              const prompt = buildAgentDeployPrompt({
+                                spec,
+                                parcelId: parcelId || 'GLAND-YOUR_PARCEL',
+                                definition: tpl,
+                                origin: typeof window !== 'undefined' ? window.location.origin : 'https://spray.land'
+                              });
+                              navigator.clipboard?.writeText(prompt).catch(() => {});
+                              notifySettingsSaved?.(`Copied MCP Agent deploy prompt for ${tpl.title}`);
+                            }}
+                          >
+                            🤖 Agent
                           </button>
                           {onOpenBuilder && (
                             <button

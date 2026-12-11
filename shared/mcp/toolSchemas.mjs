@@ -1030,13 +1030,14 @@ export const MCP_TOOLS = [
   {
     name: 'create_activity',
     description:
-      'Propose (for agents/DAO/non-owners) or publish a declarative Activity / Game composition on a Land.',
+      'Create directly (on pre-DAO own Land or open_direct Land) or submit a proposal (default proposal_required / active DAO) for a declarative Activity / Game composition on any permitted Land (restricted rejects external actors). Supports offsetNorthM/offsetEastM proximity pins, face-anchored triggers, consensual cross-Land portals (valid targetParcelId required), unique custom slash commands for Secret Phrase Vault, and Build Jam options (jamTheme, endsAt, maxPendingPerActor).',
     inputSchema: {
       type: 'object',
       properties: {
         parcelId: { type: 'string' },
         definition: { type: 'object' },
         materializePrimitives: { type: 'boolean' },
+        proposeOnly: { type: 'boolean' },
         lat: { type: 'number' },
         lng: { type: 'number' }
       },
@@ -1059,12 +1060,44 @@ export const MCP_TOOLS = [
   {
     name: 'list_activity_templates',
     description:
-      'List the starter gallery of 7 playable spray-activity-v1 templates (discovery, collection, transport, chat_unlock, collaborative_build, consensus_key, physics_blueprint) ready to remix or propose onto any Land.',
+      'List the starter gallery of playable spray-activity-v1 templates ready to customize, deploy, or propose onto any permitted Land.',
     inputSchema: {
       type: 'object',
       properties: {
         category: { type: 'string' },
         difficulty: { type: 'string', enum: ['simple', 'medium', 'advanced'] }
+      }
+    }
+  },
+  {
+    name: 'list_play_demos',
+    description:
+      'List all 8 canonical public SPRAY.LAND /play/<slug> live interactive demos with direct URLs, required deployment fields, and MCP tool names.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'submit_land_chat_command',
+    description:
+      'Evaluate a private, ephemeral slash command (e.g. /clue) against a Land chat_command trigger without leaking the phrase to public chat. Honors chat_access_mode; AI agents cannot bypass on_land_unlock full-resolution archive gates.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        command: { type: 'string' }
+      },
+      required: ['parcelId', 'command']
+    }
+  },
+  {
+    name: 'list_user_activity_badges',
+    description: 'List persistent IRL-verified Activity Badges earned by the authenticated account.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer' }
       }
     }
   },

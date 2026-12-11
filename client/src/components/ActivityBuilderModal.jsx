@@ -571,6 +571,96 @@ export default function ActivityBuilderModal({
                         />
                         <span>Hidden</span>
                       </label>
+                      <select
+                        className="input"
+                        style={{ maxWidth: 120 }}
+                        aria-label={`Trigger ${idx + 1} surface face`}
+                        value={t.surfaceAttachment?.face || ''}
+                        onChange={(e) =>
+                          updateDef((p) => ({
+                            ...p,
+                            triggers: p.triggers.map((item, i) =>
+                              i === idx
+                                ? {
+                                    ...item,
+                                    surfaceAttachment: e.target.value
+                                      ? { face: e.target.value, shapeAnchor: 'land' }
+                                      : undefined
+                                  }
+                                : item
+                            )
+                          }))
+                        }
+                      >
+                        <option value="">Any face</option>
+                        <option value="front">Front</option>
+                        <option value="north">North</option>
+                        <option value="east">East</option>
+                        <option value="south">South</option>
+                        <option value="west">West</option>
+                        <option value="top">Top / Crown</option>
+                        <option value="back">Back</option>
+                      </select>
+                      {t.triggerType === 'proximity_enter' && (
+                        <>
+                          <input
+                            type="number"
+                            className="input mono"
+                            style={{ maxWidth: 82 }}
+                            min={2}
+                            max={15}
+                            title="Proximity radius in meters (default 6m)"
+                            placeholder="6m"
+                            value={t.proximityRadiusM ?? 6}
+                            onChange={(e) =>
+                              updateDef((p) => ({
+                                ...p,
+                                triggers: p.triggers.map((item, i) =>
+                                  i === idx ? { ...item, proximityRadiusM: Number(e.target.value) || 6 } : item
+                                )
+                              }))
+                            }
+                          />
+                          <input
+                            type="number"
+                            className="input mono"
+                            style={{ maxWidth: 82 }}
+                            min={-50}
+                            max={50}
+                            step={0.5}
+                            title="North offset in meters from Land center"
+                            placeholder="N m"
+                            value={t.offsetNorthM ?? 0}
+                            onChange={(e) =>
+                              updateDef((p) => ({
+                                ...p,
+                                triggers: p.triggers.map((item, i) =>
+                                  i === idx ? { ...item, offsetNorthM: Number(e.target.value) || 0 } : item
+                                )
+                              }))
+                            }
+                          />
+                          <input
+                            type="number"
+                            className="input mono"
+                            style={{ maxWidth: 82 }}
+                            min={-50}
+                            max={50}
+                            step={0.5}
+                            title="East offset in meters from Land center"
+                            placeholder="E m"
+                            value={t.offsetEastM ?? 0}
+                            onChange={(e) =>
+                              updateDef((p) => ({
+                                ...p,
+                                triggers: p.triggers.map((item, i) =>
+                                  i === idx ? { ...item, offsetEastM: Number(e.target.value) || 0 } : item
+                                )
+                              }))
+                            }
+                          />
+                        </>
+                      )}
                       {t.triggerType === 'chat_command' && (
                         <input
                           className="input mono"
