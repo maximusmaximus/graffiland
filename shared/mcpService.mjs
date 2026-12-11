@@ -171,6 +171,7 @@ import {
   createCheckpointGroupOrPropose,
   deleteCheckpointGroupOrPropose,
   deleteSingleCheckpoint,
+  getCheckpointLeaderboard,
   getCheckpointProgress,
   listCheckpointGroups,
   listCheckpoints,
@@ -321,6 +322,7 @@ export {
   deleteSingleCheckpoint,
   listCheckpointGroups,
   listCheckpoints,
+  getCheckpointLeaderboard,
   getCheckpointProgress,
   recordCheckpointCrossing,
   resetCheckpointProgress
@@ -1842,6 +1844,12 @@ export async function handleMcpJsonRpc(
         user: ownerUser,
         isAgentRequest: true,
         pairing
+      });
+    } else if (toolName === 'get_checkpoint_leaderboard') {
+      toolResult = await getCheckpointLeaderboard(db, {
+        groupId: args.groupId,
+        limit: args.limit || 10,
+        user: ownerUser
       });
     } else {
       throw new McpServiceError(`Unknown MCP tool: ${toolName}`, 404);

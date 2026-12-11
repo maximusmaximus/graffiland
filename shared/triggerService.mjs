@@ -710,8 +710,7 @@ export async function fireTrigger(
     }
   }
 
-  const isManager = !roleCtx.isAgent && (roleCtx.isLandholderPreDao || roleCtx.isDaoMember);
-  const canUseTestMode = Boolean(testMode) && isManager;
+  const canUseTestMode = Boolean(testMode) && !roleCtx.isAgent && isManager;
 
   // Chat command match check (redact secret command whenever trigger is hidden!)
   if (row.trigger_type === 'chat_command' && (row.unlock_secret_hash || row.chat_command)) {

@@ -336,6 +336,7 @@ import {
   deleteSingleCheckpoint,
   listCheckpointGroups,
   listCheckpoints,
+  getCheckpointLeaderboard,
   getCheckpointProgress,
   recordCheckpointCrossing,
   resetCheckpointProgress
@@ -4263,6 +4264,7 @@ export function createAppServer(serverOptions = {}) {
           accuracyM: req.body?.accuracyM ?? req.body?.accuracy,
           dwellMs: req.body?.dwellMs,
           detectionSource: req.body?.detectionSource,
+          altitudeCalibrated: req.body?.altitudeCalibrated,
           passNonce: req.body?.passNonce || '',
           sampledAt: req.body?.sampledAt || '',
           signerAddress: req.body?.signerAddress || ''
@@ -4281,6 +4283,17 @@ export function createAppServer(serverOptions = {}) {
           user: req.user
         }),
       { abuseScope: 'checkpoint_cross', resourceKey: (req) => req.params.groupId }
+    )
+  );
+
+  app.get(
+    '/api/checkpoint-groups/:groupId/leaderboard',
+    handleChatRoute((req) =>
+      getCheckpointLeaderboard(chatDb, {
+        groupId: req.params.groupId,
+        limit: Number(req.query?.limit || 10),
+        user: getAuthUserFromRequest(req)
+      })
     )
   );
 

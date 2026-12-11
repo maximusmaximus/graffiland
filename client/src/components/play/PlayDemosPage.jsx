@@ -14,6 +14,11 @@ import {
   NeighborhoodBuildJamDemo,
   SecretPhraseVaultDemo
 } from './SimpleAndMediumDemos.jsx';
+import {
+  LandCircuitRunDemo,
+  PhysicalKeyRelayDemo,
+  TactileGravityPedestalDemo
+} from './AdvancedCheckpointDemos.jsx';
 import './play.css';
 
 const DIFF_ORDER = [
@@ -38,6 +43,15 @@ function renderInteractiveDemo(slug, { muted, resetTick, onOpenDeploy, spec }) {
   }
   if (slug === 'neighborhood-build-jam') {
     return <NeighborhoodBuildJamDemo muted={muted} resetTick={resetTick} />;
+  }
+  if (slug === 'physical-key-relay') {
+    return <PhysicalKeyRelayDemo muted={muted} resetTick={resetTick} />;
+  }
+  if (slug === 'tactile-gravity-pedestal') {
+    return <TactileGravityPedestalDemo muted={muted} resetTick={resetTick} />;
+  }
+  if (slug === 'land-circuit-run') {
+    return <LandCircuitRunDemo muted={muted} resetTick={resetTick} />;
   }
   return (
     <div className={`play-upcoming theme-${spec.theme}`} data-testid={`demo-preview-${spec.slug}`}>

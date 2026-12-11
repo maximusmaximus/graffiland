@@ -5,7 +5,7 @@ import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
 import {
   MAX_BULK_GENERATE_COUNT,
-  exportCheckpointsToGeoJson,
+  exportCheckpointsToJson,
   generatePresetCheckpoints,
   parseBulkCheckpointsText
 } from '../utils/checkpointPresets.js';
@@ -343,7 +343,11 @@ export default function CheckpointsModal({
   };
 
   const handleStageBulkImport = (rawSource = null) => {
-    const text = typeof rawSource === 'string' ? rawSource : importText;
+    const text = String(typeof rawSource === 'string' ? rawSource : importText || '').trim();
+    if (!text.startsWith('[') && !text.startsWith('{')) {
+      setErrorMsg('Paste or upload a valid JSON array or { "checkpoints": [...] } file.');
+      return;
+    }
     const parsed = parseBulkCheckpointsText(text, {
       parcelVolume,
       startIndex: cpTotal + pendingDrafts.length,
@@ -360,8 +364,8 @@ export default function CheckpointsModal({
         requireAltitudeMatch: Boolean(draftReqAlt)
       }
     });
-    if (!parsed.ok) {
-      setErrorMsg(parsed.error || 'Could not parse checkpoint import.');
+    if (!parsed.ok || parsed.format !== 'json') {
+      setErrorMsg(parsed.ok ? 'Only JSON checkpoint arrays or { "checkpoints": [...] } files are supported here.' : parsed.error || 'Could not parse JSON checkpoint import.');
       return;
     }
     triggerHaptic('success');
@@ -394,15 +398,14 @@ export default function CheckpointsModal({
     e.target.value = '';
   };
 
-  const handleExportGeoJson = () => {
+  const handleExportJson = () => {
     const list = [...checkpoints, ...pendingDrafts];
     if (list.length === 0) return;
-    const fc = exportCheckpointsToGeoJson(list, {
+    const doc = exportCheckpointsToJson(list, {
       groupName: selectedGroup?.name || 'Checkpoints',
-      parcelId,
-      parcelVolume
+      parcelId
     });
-    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json' });
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -410,10 +413,10 @@ export default function CheckpointsModal({
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
-    a.download = `${slug || 'checkpoints'}.geojson`;
+    a.download = `${slug || 'checkpoints'}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice(`Exported ${list.length} checkpoint(s) as GeoJSON.`);
+    setNotice(`Exported ${list.length} checkpoint(s) as JSON.`);
   };
 
   const handleSavePendingDrafts = async () => {
@@ -1360,6 +1363,7 @@ export default function CheckpointsModal({
                             onChange={(e) => setBulkPreset(e.target.value)}
                             aria-label="Bulk generator preset shape"
                           >
+                            <option value="square">▢ 4-Corner Square</option>
                             <option value="ring">⭕ Ring</option>
                             <option value="spiral">🌀 Spiral</option>
                             <option value="grid">⊞ Grid</option>
@@ -1370,7 +1374,8 @@ export default function CheckpointsModal({
                             max={MAX_BULK_GENERATE_COUNT}
                             className="input mono"
                             style={{ maxWidth: 74 }}
-                            value={bulkCount}
+                            value={bulkPreset === 'square' ? 4 : bulkCount}
+                            disabled={bulkPreset === 'square'}
                             onChange={(e) => setBulkCount(e.target.value)}
                             aria-label="Bulk preset checkpoint count"
                           />
@@ -1380,11 +1385,11 @@ export default function CheckpointsModal({
                             data-testid="checkpoint-bulk-ring-btn"
                             onClick={handleGeneratePreset}
                           >
-                            + Generate ({bulkCount})
+                            + Generate ({bulkPreset === 'square' ? 4 : bulkCount})
                           </button>
                         </div>
 
-                        {/* Bulk CSV / GeoJSON / JSON Import & Export toolbar */}
+                        {/* Bulk JSON Import & Export toolbar (auto-chunked in batches of 200) */}
                         <div className="act-card-actions" style={{ marginTop: 4 }}>
                           <button
                             type="button"
@@ -1392,16 +1397,16 @@ export default function CheckpointsModal({
                             data-testid="checkpoint-toggle-import-btn"
                             onClick={() => setShowImportDrawer((v) => !v)}
                           >
-                            {showImportDrawer ? 'Close Import' : '📥 Import CSV / GeoJSON'}
+                            {showImportDrawer ? 'Close Import' : '📥 Import JSON'}
                           </button>
                           {(checkpoints.length > 0 || pendingDrafts.length > 0) && (
                             <button
                               type="button"
                               className="btn btn-xs btn-outline"
-                              data-testid="checkpoint-export-geojson-btn"
-                              onClick={handleExportGeoJson}
+                              data-testid="checkpoint-export-json-btn"
+                              onClick={handleExportJson}
                             >
-                              📤 Export GeoJSON
+                              📤 Export JSON
                             </button>
                           )}
                         </div>
@@ -1409,18 +1414,18 @@ export default function CheckpointsModal({
                         {showImportDrawer && (
                           <div className="act-row-box" data-testid="checkpoint-import-drawer" style={{ marginTop: 4 }}>
                             <div className="prim-form-head">
-                              <strong style={{ fontSize: 11 }}>Bulk CSV / TSV / GeoJSON / JSON</strong>
+                              <strong style={{ fontSize: 11 }}>Bulk Checkpoints JSON</strong>
                               <button
                                 type="button"
                                 className="btn btn-xs btn-outline"
                                 onClick={() => importFileRef.current?.click()}
                               >
-                                📂 Upload File
+                                📂 Upload JSON
                               </button>
                               <input
                                 ref={importFileRef}
                                 type="file"
-                                accept=".csv,.tsv,.geojson,.json,text/csv,application/geo+json,application/json"
+                                accept=".json,application/json"
                                 style={{ display: 'none' }}
                                 onChange={handleImportFileChange}
                               />
@@ -1430,7 +1435,7 @@ export default function CheckpointsModal({
                               rows={3}
                               style={{ fontSize: 11, marginTop: 4, resize: 'vertical' }}
                               data-testid="checkpoint-import-textarea"
-                              placeholder={'label,shape,dx,dy,dz,radiusM\nGate 1,cylinder,-3,0,2,1.5\nApex,sphere,1.2,2.2,-1,1.3\n(or paste GeoJSON FeatureCollection / LineString)'}
+                              placeholder={'[{"label":"Gate 1","shape":"cylinder","dx":-3,"dy":0,"dz":2,"radiusM":1.5},{"label":"Apex","shape":"sphere","dx":1.3,"dy":1.8,"dz":-1.1,"radiusM":0.6}]'}
                               value={importText}
                               onChange={(e) => setImportText(e.target.value)}
                             />

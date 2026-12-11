@@ -32,6 +32,8 @@ import { createNotification } from './notificationService.mjs';
 import { fireTrigger } from './triggerService.mjs';
 import { resolveViewportTransport } from './transportService.mjs';
 import { createProposal } from './proposalQueueService.mjs';
+import { awardActivityBadge, resolveEffectiveActivityReward } from './activityProgressService.mjs';
+import { evaluateConsensusCheckpointGate } from './checkpointService.mjs';
 
 export const PHYSICAL_KEY_CATEGORIES = Object.freeze([
   'sculpture',
@@ -415,34 +417,10 @@ export async function listPhysicalKeyObjects(db, { parcelId, includeDisabled = f
     }
     let checkpointGate = null;
     if (serialized.requiredCheckpointGroupId) {
-      const gRow = await db
-        .get(
-          'SELECT id, name, checkpoint_count, completion_mode, required_count FROM land_checkpoint_groups WHERE id = ? AND enabled = 1',
-          [serialized.requiredCheckpointGroupId]
-        )
-        .catch(() => null);
-      const pRow = actorSub
-        ? await db
-            .get(
-              `SELECT passed_count, required_count, status FROM checkpoint_user_progress
-               WHERE group_id = ? AND actor_sub = ? ORDER BY run_number DESC LIMIT 1`,
-              [serialized.requiredCheckpointGroupId, actorSub]
-            )
-            .catch(() => null)
-        : null;
-      const reqCount = Number(
-        pRow?.required_count ||
-          (gRow?.completion_mode === 'k_of_n' && gRow?.required_count > 0
-            ? gRow.required_count
-            : gRow?.checkpoint_count || 0)
-      );
-      checkpointGate = {
-        requiredCheckpointGroupId: serialized.requiredCheckpointGroupId,
-        groupName: gRow?.name || '',
-        armed: pRow?.status === 'completed',
-        passedCount: Number(pRow?.passed_count || 0),
-        requiredCount: reqCount
-      };
+      checkpointGate = await evaluateConsensusCheckpointGate(db, {
+        groupId: serialized.requiredCheckpointGroupId,
+        actorSub
+      });
     }
     keys.push({ ...serialized, activeSession: sessionSummary, checkpointGate });
   }
@@ -500,16 +478,53 @@ async function executeConsensusOutcome(db, { keyRow, sessionRow, attestations })
       queuedByConsensus: true
     };
   } else if (outcomeType === 'faucet_reward') {
+    const requestedEth = Math.max(0, Number(payload.rewardAmountEth ?? 0.002) || 0);
+    const eff = await resolveEffectiveActivityReward(db, {
+      parcelId: keyRow.parcel_id,
+      activity: {
+        rewards: [
+          {
+            rewardType: 'faucet_token',
+            label: String(payload.rewardLabel || 'Relay Consensus Faucet Drop'),
+            amountEth: requestedEth
+          }
+        ]
+      }
+    }).catch(() => null);
+    const fallbackApplied = Boolean(eff?.fallbackApplied && requestedEth > 0);
+    const finalLabel = fallbackApplied
+      ? String(eff?.reward?.label || 'Relay Verified')
+      : String(payload.rewardLabel || 'Consensus Key Reward');
+    const finalAmountEth = fallbackApplied ? 0 : requestedEth;
     result.faucetReward = {
-      rewardLabel: String(payload.rewardLabel || 'Consensus Key Reward'),
-      rewardAmountEth: Number(payload.rewardAmountEth || 0.001),
+      rewardLabel: finalLabel,
+      rewardAmountEth: finalAmountEth,
+      faucetFunded: !fallbackApplied && finalAmountEth > 0,
+      fallbackApplied,
+      fallbackBadge: fallbackApplied ? finalLabel : '',
       recipientCount: observerSubs.length,
       perUserGrants: observerSubs.map((sub) => ({
         recipientHashShort: ethers.keccak256(ethers.toUtf8Bytes(sub)).slice(0, 14),
-        rewardLabel: String(payload.rewardLabel || 'Consensus Key Reward'),
+        rewardLabel: finalLabel,
+        rewardAmountEth: finalAmountEth,
         grantedAt: now
       }))
     };
+    for (const sub of observerSubs) {
+      await awardActivityBadge(db, {
+        userSub: sub,
+        activityId: String(payload.activityId || keyRow.id),
+        parcelId: keyRow.parcel_id,
+        templateId: 'physical-key-relay',
+        badgeLabel: fallbackApplied ? 'Relay Verified' : finalLabel,
+        badgeDescription: fallbackApplied
+          ? 'Verified Physical Object Consensus on-land (auto-fallback while no Land Faucet is funded).'
+          : `Verified Physical Object Consensus on-land (${finalAmountEth} ETH drop).`,
+        hudTheme: 'emerald',
+        verifiedIrl: true,
+        allowReplayIncrement: true
+      }).catch(() => {});
+    }
   }
 
   // Notify every participating observer that physical consensus unlocked the outcome!
@@ -602,46 +617,43 @@ export async function submitConsensusAttestation(
     });
   }
 
-  // 0. Optional Spatial Checkpoint perimeter gate check before arming the camera scanner
+  // 0. Optional Spatial Checkpoint perimeter gate check before arming the camera scanner (with 15-min arming TTL + optional shared team relay)
   const keyOutcomePayload = parseJsonSafe(keyRow.outcome_payload_json, {});
   const requiredCheckpointGroupId = String(keyOutcomePayload.requiredCheckpointGroupId || '').trim();
   if (requiredCheckpointGroupId) {
-    const gateGroup = await db
-      .get(
-        'SELECT id, name, checkpoint_count FROM land_checkpoint_groups WHERE id = ? AND enabled = 1',
-        [requiredCheckpointGroupId]
-      )
-      .catch(() => null);
-    if (gateGroup) {
-      const actorSubPre = String(user.id || user.sub || '').trim();
-      const completedRow = await db
-        .get(
-          `SELECT id FROM checkpoint_user_progress
-           WHERE group_id = ? AND actor_sub = ? AND status = 'completed' LIMIT 1`,
-          [requiredCheckpointGroupId, actorSubPre]
-        )
-        .catch(() => null);
-      if (!completedRow) {
-        const latestRow = await db
-          .get(
-            `SELECT passed_count, required_count FROM checkpoint_user_progress
-             WHERE group_id = ? AND actor_sub = ? ORDER BY run_number DESC LIMIT 1`,
-            [requiredCheckpointGroupId, actorSubPre]
-          )
-          .catch(() => null);
-        const passed = Number(latestRow?.passed_count || 0);
-        const req = Number(latestRow?.required_count || gateGroup.checkpoint_count || 0);
+    const actorSubPre = String(user.id || user.sub || '').trim();
+    const gate = await evaluateConsensusCheckpointGate(db, {
+      groupId: requiredCheckpointGroupId,
+      actorSub: actorSubPre
+    });
+    if (gate && !gate.armed) {
+      if (gate.expired) {
+        const ttlMin = Math.max(1, Math.round((gate.armingTtlSec || 900) / 60));
         throw new McpServiceError(
-          `Complete checkpoint perimeter "${gateGroup.name}" (${passed}/${req} cleared) to arm this Physical Key scanner.`,
+          `Checkpoint arming window (${ttlMin} min) expired for "${gate.groupName}". Re-sweep the perimeter rings to re-arm the camera scanner.`,
           403,
           {
-            code: 'CONSENSUS_CHECKPOINT_GATE_LOCKED',
+            code: 'CONSENSUS_CHECKPOINT_GATE_EXPIRED',
             requiredCheckpointGroupId,
-            passedCount: passed,
-            requiredCount: req
+            armingTtlSec: gate.armingTtlSec,
+            expiredAgoSec: gate.expiredAgoSec || 0,
+            passedCount: gate.passedCount,
+            requiredCount: gate.requiredCount
           }
         );
       }
+      throw new McpServiceError(
+        `Complete checkpoint perimeter "${gate.groupName}" (${gate.passedCount}/${gate.requiredCount} cleared) to arm this Physical Key scanner.`,
+        403,
+        {
+          code: 'CONSENSUS_CHECKPOINT_GATE_LOCKED',
+          requiredCheckpointGroupId,
+          armingTtlSec: gate.armingTtlSec,
+          sharedTeamRelay: Boolean(gate.sharedTeamRelay),
+          passedCount: gate.passedCount,
+          requiredCount: gate.requiredCount
+        }
+      );
     }
   }
 

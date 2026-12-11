@@ -436,7 +436,10 @@ test('CP-3: Ordered sequence, dwell hold, visibility next_only, anti-teleport, n
   });
   assert.equal(p3.completedNow, true);
   assert.equal(p3.passedCount, 3);
-  assert.equal(p3.activationResult.reward.rewardAmountEth, 0.005);
+  // Unfunded Land Faucet honestly falls back to 0 ETH + Relay Verified badge (Round 6 rule)
+  assert.equal(p3.activationResult.reward.rewardAmountEth, 0);
+  assert.equal(p3.activationResult.reward.fallbackApplied, true);
+  assert.equal(p3.activationResult.reward.badgeLabel, 'Relay Verified');
   assert.ok(p3.progress.completionProofHash.length === 64);
 
   // Immediate repeat blocked by 120s cooldown
@@ -895,9 +898,9 @@ test('CP-7: Ring/Spiral/Grid presets, CSV & GeoJSON bulk import/export, paraboli
   });
   assert.equal(hops.length, 3);
   assert.equal(hops[0].isActiveHop, true);
-  const apexHop = hops[1]; // Gate 2 -> Gate 3 elevated sphere (2.2m)
+  const apexHop = hops[1]; // Gate 2 -> Gate 3 elevated sphere (1.8m comfort height)
   const midPt = apexHop.points[6];
-  assert.ok(midPt.y > apexHop.points[0].y && midPt.y > 2.2, `Expected parabolic lift > 2.2m, got ${midPt.y}`);
+  assert.ok(midPt.y > apexHop.points[0].y && midPt.y > 1.8, `Expected parabolic lift > 1.8m, got ${midPt.y}`);
 
   // MobileStudio.jsx auto-loads active Land checkpoint course into ARViewportCanvas
   const mobSrc = fs.readFileSync(path.join(ROOT, 'client', 'src', 'components', 'MobileStudio.jsx'), 'utf8');

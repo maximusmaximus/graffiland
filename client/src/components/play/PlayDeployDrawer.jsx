@@ -266,10 +266,6 @@ export default function PlayDeployDrawer({
       setErrorMsg('Enter your Land ID or any permitted destination Land (e.g. GLAND-…).');
       return;
     }
-    if (spec.requiresCheckpointsEngine && spec.templateId === 'land-circuit-run') {
-      setErrorMsg('Land Circuit Run deploys once the Spatial Checkpoints engine (PR B / PR #299) is merged.');
-      return;
-    }
     if (spec.templateId === 'cross-land-portal-hop' && !targetParcelId.trim()) {
       setErrorMsg('Choose a destination Land ID to link this portal.');
       return;

@@ -389,7 +389,10 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
         visibility: 'visible',
         presenceMode: 'gps_or_ar',
         resetWindowSec: 0,
-        repeatable: false,
+        repeatable: true,
+        cooldownSec: 0,
+        armingTtlSec: 900,
+        sharedTeamRelay: false,
         maxSpeedMps: 15,
         onCompleteActionType: 'unlock_consensus_key',
         targetConsensusKeyIndex: 0,
@@ -448,7 +451,7 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
         rewardType: 'faucet_token',
         label: 'Relay Consensus Faucet Drop',
         amountEth: 0.002,
-        description: 'Issued per participating on-land camera observer once perimeter gates clear and 2+ cameras agree.'
+        description: 'Issued per participating on-land camera observer once perimeter gates clear (15-min arming TTL) and 2+ cameras agree. Auto-falls back to the persistent Relay Verified Profile badge when no Land Faucet is funded.'
       }
     ],
     steps: [
@@ -528,6 +531,7 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
         resetWindowSec: 90,
         repeatable: true,
         cooldownSec: 10,
+        allowGps2dShadowFallback: true,
         maxSpeedMps: 15,
         onCompleteActionType: 'fire_trigger',
         targetTriggerIndex: 0,
@@ -571,13 +575,13 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
           {
             sortOrder: 2,
             label: 'Gate 3: Elevated Apex',
-            hint: 'Raise your calibrated AR device through the floating orb at 2.2m.',
+            hint: 'Raise your calibrated AR device through the floating orb at 1.8m (GPS-only phones use the 2D ground shadow ring).',
             color: '#f472b6',
             shape: 'sphere',
             dx: 1.3,
-            dy: 2.2,
+            dy: 1.8,
             dz: -1.1,
-            radiusM: 1.35,
+            radiusM: 0.6,
             requireAltitudeMatch: true,
             onPassMessage: 'Apex orb cleared — land on Catch Pad!',
             onPassHapticMs: 28
@@ -610,7 +614,7 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
     ],
     steps: [
       { order: 1, title: 'Inspect Physics & Hand Hooks', instruction: 'Review gravity, mass, restitution, and grab mode in the Visual Activity Builder.' },
-      { order: 2, title: 'Run the 4-Gate 3D Trajectory (90s)', instruction: 'Follow next-only breadcrumbs from Pedestal Dock → Mid-Arc Ring → Elevated Apex (2.2m) → Catch Pad.' },
+      { order: 2, title: 'Run the 4-Gate 3D Trajectory (90s)', instruction: 'Follow next-only breadcrumbs from Pedestal Dock → Mid-Arc Ring → Elevated Apex (1.8m) → Catch Pad (scales with Land width).' },
       { order: 3, title: 'Auto-Fire Move/Drag & Reveal Link', instruction: 'Clearing Gate 4 fires the move_drag impulse trigger and unlocks the hidden trajectory spec link.' },
       { order: 4, title: 'Swap Interfaces Freely', instruction: 'Future WebXR / Ray-Ban / headset Interfaces execute the exact same JSON hooks.' }
     ],
@@ -748,6 +752,7 @@ export const ACTIVITY_TEMPLATES = Object.freeze([
         resetWindowSec: 60,
         repeatable: true,
         cooldownSec: 15,
+        leaderboardEnabled: true,
         maxSpeedMps: 18,
         prerequisiteGroupIndex: 0,
         onCompleteActionType: 'reward',

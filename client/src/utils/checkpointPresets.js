@@ -82,13 +82,13 @@ export function generatePresetCheckpoints(
     requireAltitudeMatch = false
   } = {}
 ) {
-  const mode = ['ring', 'spiral', 'grid'].includes(String(kind || '').toLowerCase())
+  const mode = ['square', 'ring', 'spiral', 'grid'].includes(String(kind || '').toLowerCase())
     ? String(kind).toLowerCase()
     : 'ring';
   const cleanShape = CHECKPOINT_SHAPES.includes(String(shape || '').toLowerCase())
     ? String(shape).toLowerCase()
     : 'cylinder';
-  const n = Math.max(2, Math.min(MAX_BULK_GENERATE_COUNT, Math.floor(Number(count || 8))));
+  const n = mode === 'square' ? 4 : Math.max(2, Math.min(MAX_BULK_GENERATE_COUNT, Math.floor(Number(count || 8))));
   const halfW = Math.max(1, Number(parcelVolume?.widthMeters || 14) / 2);
   const halfD = Math.max(1, Number(parcelVolume?.depthMeters || 14) / 2);
   const maxH = Math.max(1, Number(parcelVolume?.heightMeters || 18));
@@ -102,6 +102,36 @@ export function generatePresetCheckpoints(
   const safeHeight = round2(Math.max(0.5, Math.min(maxH, Number(heightM || 3.0))));
   const baseDy = cleanShape === 'sphere' ? Math.max(0.6, Math.min(maxH - 0.5, Number(dy || 1.6))) : Math.max(0, Math.min(maxH - 0.5, Number(dy || 0)));
   const out = [];
+
+  if (mode === 'square') {
+    const corners = [
+      { label: 'NW Corner', dx: -spanX, dz: -spanZ, yawDeg: 90 },
+      { label: 'NE Corner', dx: spanX, dz: -spanZ, yawDeg: 0 },
+      { label: 'SE Corner', dx: spanX, dz: spanZ, yawDeg: -90 },
+      { label: 'SW Corner', dx: -spanX, dz: spanZ, yawDeg: 180 }
+    ];
+    for (let i = 0; i < corners.length; i += 1) {
+      const c = corners[i];
+      out.push({
+        sortOrder: startIndex + i,
+        label: c.label,
+        shape: cleanShape,
+        dx: round2(c.dx),
+        dy: round2(baseDy),
+        dz: round2(c.dz),
+        radiusM: safeRadius,
+        widthM: safeWidth,
+        depthM: safeDepth,
+        heightM: safeHeight,
+        yawDeg: c.yawDeg,
+        oneWay: cleanShape === 'gate_plane' ? Boolean(oneWay) : false,
+        dwellMs: Math.max(0, Math.floor(Number(dwellMs || 0))),
+        requireAltitudeMatch: cleanShape === 'sphere' ? true : Boolean(requireAltitudeMatch),
+        color: PRESET_PALETTE[(startIndex + i) % PRESET_PALETTE.length]
+      });
+    }
+    return out;
+  }
 
   if (mode === 'ring') {
     for (let i = 0; i < n; i += 1) {
@@ -611,5 +641,38 @@ export function exportCheckpointsToGeoJson(checkpoints, { groupName = 'SPRAY.LAN
     name: groupName,
     parcelId,
     features
+  };
+}
+
+/**
+ * Exports a list of checkpoints into a compact `spray-checkpoints-v1` JSON document
+ * ready to re-import (auto-chunked in batches of 200) or pass directly to MCP `add_checkpoints_batch`.
+ */
+export function exportCheckpointsToJson(checkpoints, { groupName = 'SPRAY.LAND Checkpoints', parcelId = '' } = {}) {
+  const ordered = [...(checkpoints || [])].sort(
+    (a, b) => Number(a.sortOrder ?? a.sort_order ?? 0) - Number(b.sortOrder ?? b.sort_order ?? 0)
+  );
+  return {
+    schemaVersion: 'spray-checkpoints-v1',
+    name: groupName,
+    parcelId,
+    checkpoints: ordered.map((cp, idx) => ({
+      sortOrder: Number(cp.sortOrder ?? cp.sort_order ?? idx),
+      label: cp.label || `Checkpoint ${idx + 1}`,
+      shape: cp.shape || 'cylinder',
+      dx: Number(cp.dx || 0),
+      dy: Number(cp.dy || 0),
+      dz: Number(cp.dz || 0),
+      radiusM: Number(cp.radiusM ?? cp.radius_m ?? 2.0),
+      widthM: Number(cp.widthM ?? cp.width_m ?? 2.5),
+      depthM: Number(cp.depthM ?? cp.depth_m ?? 2.5),
+      heightM: Number(cp.heightM ?? cp.height_m ?? 3.0),
+      yawDeg: Number(cp.yawDeg ?? cp.yaw_deg ?? 0),
+      oneWay: Boolean(cp.oneWay ?? cp.one_way),
+      dwellMs: Number(cp.dwellMs ?? cp.dwell_ms ?? 0),
+      requireAltitudeMatch: Boolean(cp.requireAltitudeMatch ?? cp.require_altitude_match),
+      color: cp.color || '#00f0ff',
+      hint: cp.hint || ''
+    }))
   };
 }

@@ -370,6 +370,7 @@ import {
   deleteSingleCheckpoint,
   listCheckpointGroups,
   listCheckpoints,
+  getCheckpointLeaderboard,
   getCheckpointProgress,
   recordCheckpointCrossing,
   resetCheckpointProgress
@@ -7111,6 +7112,7 @@ export default {
           accuracyM: body?.accuracyM ?? body?.accuracy,
           dwellMs: body?.dwellMs,
           detectionSource: body?.detectionSource,
+          altitudeCalibrated: body?.altitudeCalibrated,
           passNonce: body?.passNonce || '',
           sampledAt: body?.sampledAt || '',
           signerAddress: body?.signerAddress || ''
@@ -7138,6 +7140,26 @@ export default {
           user,
           scope: 'checkpoint_cross'
         });
+      }
+    }
+
+    const cpGroupLeaderboardMatch = pathname.match(/^\/api\/checkpoint-groups\/([^/]+)\/leaderboard$/);
+    if (cpGroupLeaderboardMatch && request.method === 'GET') {
+      try {
+        const groupId = decodeURIComponent(cpGroupLeaderboardMatch[1]);
+        const user = await getAuthUser(request, env, cfg).catch(() => null);
+        const out = await getCheckpointLeaderboard(d1Adapter, {
+          groupId,
+          limit: Number(url.searchParams.get('limit') || 10),
+          user
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Checkpoint leaderboard lookup failed' },
+          err?.statusCode || 400,
+          request
+        );
       }
     }
 

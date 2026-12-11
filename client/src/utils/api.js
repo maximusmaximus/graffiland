@@ -1122,5 +1122,7 @@ export const api = {
   getCheckpointProgress: (groupId, actorSub = '') => {
     const suffix = actorSub ? `?actorSub=${encodeURIComponent(actorSub)}` : '';
     return request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/progress${suffix}`);
-  }
+  },
+  getCheckpointLeaderboard: (groupId, limit = 10) =>
+    request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/leaderboard?limit=${encodeURIComponent(limit)}`)
 };

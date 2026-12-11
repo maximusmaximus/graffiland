@@ -9,6 +9,7 @@
  * Zero Node-only built-ins — runs identically on Cloudflare Workers (D1) and Node Express (SQLite).
  */
 import { sanitizeAndValidateText } from './textGuard.mjs';
+import { computeScaledTimerSec } from './activityDemoSpecs.mjs';
 import {
   McpServiceError,
   hashPayloadCanonical,
@@ -374,6 +375,11 @@ export function validateActivityDefinition(rawDef = {}) {
       visibility: CHECKPOINT_VISIBILITIES.includes(vis) ? vis : 'visible',
       presenceMode: CHECKPOINT_PRESENCE_MODES.includes(pMode) ? pMode : 'gps_or_ar',
       maxSpeedMps: Math.max(0, Math.min(50, Number(cg.maxSpeedMps ?? 15.0))),
+      ...(cg.armingTtlSec !== undefined ? { armingTtlSec: Math.max(60, Math.min(86400, Math.floor(Number(cg.armingTtlSec) || 900))) } : {}),
+      ...(cg.sharedTeamRelay !== undefined ? { sharedTeamRelay: Boolean(cg.sharedTeamRelay) } : {}),
+      ...(cg.leaderboardEnabled !== undefined ? { leaderboardEnabled: Boolean(cg.leaderboardEnabled) } : {}),
+      ...(cg.allowGps2dShadowFallback !== undefined ? { allowGps2dShadowFallback: Boolean(cg.allowGps2dShadowFallback) } : {}),
+      ...(cg.disableFootprintTimerScale !== undefined ? { disableFootprintTimerScale: Boolean(cg.disableFootprintTimerScale) } : {}),
       onCompleteActionType: CHECKPOINT_ACTION_TYPES.includes(aType) ? aType : 'notify',
       onCompleteTargetId: String(cg.onCompleteTargetId || '').trim().slice(0, 128),
       onCompletePayload:
@@ -699,10 +705,16 @@ export async function insertAndMaterializeActivity(
               autoScaleToParcel: true
             })
           );
+          const footprintSpanM = Math.max(Number(parcelVol.widthMeters || 14), Number(parcelVol.depthMeters || 14));
+          const scaledResetSec =
+            cg.resetWindowSec > 0 && !cg.disableFootprintTimerScale
+              ? computeScaledTimerSec(footprintSpanM, cg.resetWindowSec, { minSec: 30, maxSec: 600 })
+              : cg.resetWindowSec;
           const vGroup = await validateCheckpointGroupInput(db, {
             parcelId: parcel.parcelId,
             input: {
               ...cg,
+              resetWindowSec: scaledResetSec,
               activityId: id,
               onCompleteTargetId: resolvedTargetId,
               onCompletePayload: resolvedPayload,

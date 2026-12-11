@@ -1213,6 +1213,19 @@ export const MCP_TOOLS = [
     }
   },
   {
+    name: 'get_checkpoint_leaderboard',
+    description:
+      'Read the Top-10 IRL-verified completion leaderboard for a Spatial Checkpoint group (shows @username for public profiles and anonymized Runner #N for private profiles; excludes preview_sim, 2D GPS shadow-ring fallback runs, and AI agents).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        groupId: { type: 'string' },
+        limit: { type: 'integer' }
+      },
+      required: ['groupId']
+    }
+  },
+  {
     name: 'get_network_status',
     description:
       'Read live public SPRAY.LAND network status (zero-auth, zero-PII): overall operational state, 90-day uptime percentage, per-component latency & health (SPA, Worker API, D1, R2, IPFS/Pinata, Durable Object WS, Robinhood RPC, relayer, Web Push, MCP), recent incidents, and outage-proof static fallback URLs.',

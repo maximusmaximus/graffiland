@@ -25,6 +25,7 @@ import { createNotification } from './notificationService.mjs';
 import { fireTrigger } from './triggerService.mjs';
 import { resolveViewportTransport } from './transportService.mjs';
 import { createProposal } from './proposalQueueService.mjs';
+import { awardActivityBadge, resolveEffectiveActivityReward } from './activityProgressService.mjs';
 import {
   CHECKPOINT_SHAPES,
   checkpointLocalToWorldLatLng,
@@ -82,6 +83,116 @@ export const MAX_CHECKPOINTS_PER_BATCH = 200;
 export const MAX_COARSE_GPS_ACCURACY_M = 25;
 /** Max samples processed in a single `/cross` sync request. */
 export const MAX_CROSS_SAMPLES_PER_REQUEST = 50;
+/** Default Physical Key Consensus scanner arming TTL after clearing perimeter checkpoints (15 min). */
+export const DEFAULT_ARMING_TTL_SEC = 900;
+/** Anti-spam direct-add cap per request for non-owners (humans & AI agents) on `open_direct` Lands. */
+export const OPEN_DIRECT_MAX_BATCH_CHECKPOINTS = 50;
+/** Anti-spam cumulative direct-add cap per actor per Land on `open_direct` Lands before routing to queue. */
+export const OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS = 200;
+
+/**
+ * @param {Record<string, any>} [raw]
+ * @param {Record<string, any>} [fallback]
+ */
+function normalizeGroupOptions(raw = {}, fallback = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const fb = fallback && typeof fallback === 'object' ? fallback : {};
+  const rawTtl = src.armingTtlSec ?? src.arming_ttl_sec ?? fb.armingTtlSec ?? fb.arming_ttl_sec;
+  const armingTtlSec =
+    rawTtl === undefined || rawTtl === null || rawTtl === ''
+      ? DEFAULT_ARMING_TTL_SEC
+      : Math.max(60, Math.min(86400, Math.floor(Number(rawTtl) || DEFAULT_ARMING_TTL_SEC)));
+  const sharedTeamRelay = Boolean(
+    src.sharedTeamRelay ?? src.shared_team_relay ?? fb.sharedTeamRelay ?? fb.shared_team_relay ?? false
+  );
+  const rawLb = src.leaderboardEnabled ?? src.leaderboard_enabled ?? fb.leaderboardEnabled ?? fb.leaderboard_enabled;
+  const leaderboardEnabled = rawLb === undefined || rawLb === null ? true : Boolean(rawLb);
+  const rawShadow =
+    src.allowGps2dShadowFallback ??
+    src.allow_gps_2d_shadow_fallback ??
+    fb.allowGps2dShadowFallback ??
+    fb.allow_gps_2d_shadow_fallback;
+  const allowGps2dShadowFallback = rawShadow === undefined || rawShadow === null ? true : Boolean(rawShadow);
+  return {
+    armingTtlSec,
+    sharedTeamRelay,
+    leaderboardEnabled,
+    allowGps2dShadowFallback
+  };
+}
+
+async function upsertGroupOptionsRow(db, groupId, options, nowIso) {
+  await db
+    .run(
+      `INSERT INTO checkpoint_group_options (
+        group_id, arming_ttl_sec, shared_team_relay, leaderboard_enabled, allow_gps_2d_shadow_fallback, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(group_id) DO UPDATE SET
+        arming_ttl_sec = excluded.arming_ttl_sec,
+        shared_team_relay = excluded.shared_team_relay,
+        leaderboard_enabled = excluded.leaderboard_enabled,
+        allow_gps_2d_shadow_fallback = excluded.allow_gps_2d_shadow_fallback,
+        updated_at = excluded.updated_at`,
+      [
+        groupId,
+        options.armingTtlSec,
+        options.sharedTeamRelay ? 1 : 0,
+        options.leaderboardEnabled ? 1 : 0,
+        options.allowGps2dShadowFallback ? 1 : 0,
+        nowIso
+      ]
+    )
+    .catch(() => {});
+}
+
+async function readGroupOptions(db, groupRow) {
+  const rawPayload = parseJsonSafe(groupRow?.on_complete_payload_json, {});
+  const fromPayload = normalizeGroupOptions(rawPayload._groupOptions || {});
+  if (!groupRow?.id) return fromPayload;
+  const optRow = await db
+    .get('SELECT * FROM checkpoint_group_options WHERE group_id = ?', [groupRow.id])
+    .catch(() => null);
+  return optRow ? normalizeGroupOptions(optRow, fromPayload) : fromPayload;
+}
+
+async function checkAndTrackExternalOpenDirectAllowance(db, { parcelId, actorSub, batchCount }) {
+  const row = await db
+    .get(
+      'SELECT added_count FROM checkpoint_external_contributions WHERE parcel_id = ? AND actor_sub = ?',
+      [parcelId, actorSub]
+    )
+    .catch(() => null);
+  const priorCount = Number(row?.added_count || 0);
+  if (batchCount > OPEN_DIRECT_MAX_BATCH_CHECKPOINTS) {
+    return {
+      allowed: false,
+      priorCount,
+      reason: 'exceeds_open_direct_batch_cap_50'
+    };
+  }
+  if (priorCount + batchCount > OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS) {
+    return {
+      allowed: false,
+      priorCount,
+      reason: 'exceeds_open_direct_cumulative_cap_200'
+    };
+  }
+  return { allowed: true, priorCount, nextCount: priorCount + batchCount, reason: '' };
+}
+
+async function recordExternalOpenDirectContribution(db, { parcelId, actorSub, nextCount }) {
+  const nowIso = new Date().toISOString();
+  await db
+    .run(
+      `INSERT INTO checkpoint_external_contributions (parcel_id, actor_sub, added_count, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(parcel_id, actor_sub) DO UPDATE SET
+         added_count = excluded.added_count,
+         updated_at = excluded.updated_at`,
+      [parcelId, actorSub, nextCount, nowIso]
+    )
+    .catch(() => {});
+}
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 
@@ -130,6 +241,10 @@ export function serializeCheckpointGroupRow(row) {
     row.completion_mode === 'k_of_n' && rawReq > 0
       ? Math.min(rawReq, Math.max(1, checkpointCount || rawReq))
       : checkpointCount;
+  const rawPayload = parseJsonSafe(row.on_complete_payload_json, {});
+  const groupOptions = normalizeGroupOptions(rawPayload._groupOptions || {});
+  const onCompletePayload = { ...rawPayload };
+  delete onCompletePayload._groupOptions;
   return {
     id: row.id,
     parcelId: row.parcel_id,
@@ -146,9 +261,13 @@ export function serializeCheckpointGroupRow(row) {
     presenceMode: row.presence_mode || 'gps_or_ar',
     maxSpeedMps: Number(row.max_speed_mps ?? 15.0),
     requiredPrerequisiteGroupId: row.required_prerequisite_group_id || '',
+    armingTtlSec: groupOptions.armingTtlSec,
+    sharedTeamRelay: groupOptions.sharedTeamRelay,
+    leaderboardEnabled: groupOptions.leaderboardEnabled,
+    allowGps2dShadowFallback: groupOptions.allowGps2dShadowFallback,
     onCompleteActionType: row.on_complete_action_type || 'notify',
     onCompleteTargetId: row.on_complete_target_id || '',
-    onCompletePayload: parseJsonSafe(row.on_complete_payload_json, {}),
+    onCompletePayload,
     checkpointCount,
     completionCount: Number(row.completion_count || 0),
     enabled: Boolean(row.enabled),
@@ -340,13 +459,17 @@ export async function validateCheckpointGroupInput(db, { parcelId, input = {} })
     .trim()
     .slice(0, 128);
 
-  const onCompletePayload =
+  const rawOnCompletePayload =
     input.onCompletePayload && typeof input.onCompletePayload === 'object' && !Array.isArray(input.onCompletePayload)
-      ? input.onCompletePayload
+      ? { ...input.onCompletePayload }
       : input.on_complete_payload && typeof input.on_complete_payload === 'object' && !Array.isArray(input.on_complete_payload)
-        ? input.on_complete_payload
+        ? { ...input.on_complete_payload }
         : {};
-  const onCompletePayloadJson = JSON.stringify(onCompletePayload);
+  const groupOptions = normalizeGroupOptions(input, rawOnCompletePayload._groupOptions || {});
+  const onCompletePayload = { ...rawOnCompletePayload };
+  delete onCompletePayload._groupOptions;
+  const storedPayload = { ...onCompletePayload, _groupOptions: groupOptions };
+  const onCompletePayloadJson = JSON.stringify(storedPayload);
   if (onCompletePayloadJson.length > 8192) {
     throw new McpServiceError('onCompletePayload exceeds maximum size (8 KB).', 400);
   }
@@ -391,6 +514,7 @@ export async function validateCheckpointGroupInput(db, { parcelId, input = {} })
     onCompleteTargetId,
     onCompletePayload,
     onCompletePayloadJson,
+    groupOptions,
     checkpoints
   };
 }
@@ -588,6 +712,8 @@ export async function insertCheckpointGroupRecord(
     ]
   );
 
+  await upsertGroupOptionsRow(db, groupId, normalizeGroupOptions(validated.groupOptions || {}), now);
+
   let insertedCheckpoints = [];
   if (Array.isArray(validated.checkpoints) && validated.checkpoints.length > 0) {
     insertedCheckpoints = await insertCheckpointsBatchRecords(db, {
@@ -728,6 +854,8 @@ export async function updateCheckpointGroupRecord(
   if (!existing) {
     throw new McpServiceError('Checkpoint group not found.', 404);
   }
+  const existingPayloadRaw = parseJsonSafe(existing.on_complete_payload_json, {});
+  const mergedOptions = normalizeGroupOptions(patch, existingPayloadRaw._groupOptions || {});
   const merged = {
     name: patch.name !== undefined ? patch.name : existing.name,
     description: patch.description !== undefined ? patch.description : existing.description,
@@ -747,6 +875,10 @@ export async function updateCheckpointGroupRecord(
       patch.requiredPrerequisiteGroupId ??
       patch.required_prerequisite_group_id ??
       existing.required_prerequisite_group_id,
+    armingTtlSec: mergedOptions.armingTtlSec,
+    sharedTeamRelay: mergedOptions.sharedTeamRelay,
+    leaderboardEnabled: mergedOptions.leaderboardEnabled,
+    allowGps2dShadowFallback: mergedOptions.allowGps2dShadowFallback,
     onCompleteActionType:
       patch.onCompleteActionType ??
       patch.on_complete_action_type ??
@@ -758,7 +890,7 @@ export async function updateCheckpointGroupRecord(
     onCompletePayload:
       patch.onCompletePayload ??
       patch.on_complete_payload ??
-      parseJsonSafe(existing.on_complete_payload_json, {}),
+      existingPayloadRaw,
     activityId: existing.activity_id
   };
 
@@ -794,6 +926,7 @@ export async function updateCheckpointGroupRecord(
       cleanId
     ]
   );
+  await upsertGroupOptionsRow(db, cleanId, validated.groupOptions, now);
   const updated = await db.get('SELECT * FROM land_checkpoint_groups WHERE id = ?', [cleanId]);
   return serializeCheckpointGroupRow(updated);
 }
@@ -831,6 +964,16 @@ export async function createCheckpointGroupOrPropose(
     pairing
   });
 
+  const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
+  const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && editMode === 'restricted') {
+    throw new McpServiceError(
+      `Adding checkpoint courses is restricted on Land ${validated.parcelId}.`,
+      403,
+      { code: 'PUBLIC_EDITING_RESTRICTED' }
+    );
+  }
+
   if (!roleCtx.isAgent && roleCtx.isLandholderPreDao && !roleCtx.isDaoActive) {
     const res = await insertCheckpointGroupRecord(db, {
       validated,
@@ -838,6 +981,39 @@ export async function createCheckpointGroupOrPropose(
       createdByRole: roleCtx.role
     });
     return { mode: 'created', group: res.group, checkpoints: res.checkpoints };
+  }
+
+  /** @type {string} */
+  let routedToQueueReason = '';
+  /** @type {number | undefined} */
+  let externalContributionCount;
+  if (!roleCtx.isDaoActive && editMode === 'open_direct') {
+    const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
+      parcelId: validated.parcelId,
+      actorSub: roleCtx.actorSub,
+      batchCount: validated.checkpoints.length
+    });
+    if (allowance.allowed) {
+      const res = await insertCheckpointGroupRecord(db, {
+        validated,
+        createdBySub: roleCtx.actorSub,
+        createdByRole: roleCtx.role
+      });
+      await recordExternalOpenDirectContribution(db, {
+        parcelId: validated.parcelId,
+        actorSub: roleCtx.actorSub,
+        nextCount: Number(allowance.nextCount || 0)
+      });
+      return {
+        mode: 'created',
+        group: res.group,
+        checkpoints: res.checkpoints,
+        externalContributionCount: Number(allowance.nextCount || 0),
+        externalDirectCap: OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS
+      };
+    }
+    routedToQueueReason = allowance.reason;
+    externalContributionCount = allowance.priorCount;
   }
 
   const proposed = await createProposal(db, {
@@ -862,6 +1038,10 @@ export async function createCheckpointGroupOrPropose(
         presenceMode: validated.presenceMode,
         maxSpeedMps: validated.maxSpeedMps,
         requiredPrerequisiteGroupId: validated.requiredPrerequisiteGroupId,
+        armingTtlSec: validated.groupOptions.armingTtlSec,
+        sharedTeamRelay: validated.groupOptions.sharedTeamRelay,
+        leaderboardEnabled: validated.groupOptions.leaderboardEnabled,
+        allowGps2dShadowFallback: validated.groupOptions.allowGps2dShadowFallback,
         onCompleteActionType: validated.onCompleteActionType,
         onCompleteTargetId: validated.onCompleteTargetId,
         onCompletePayload: validated.onCompletePayload,
@@ -880,7 +1060,17 @@ export async function createCheckpointGroupOrPropose(
     polProof,
     notifyMobileFn
   });
-  return { mode: 'proposed', proposal: proposed.proposal };
+  return {
+    mode: 'proposed',
+    ...(routedToQueueReason
+      ? {
+          routedToQueueReason,
+          externalContributionCount,
+          externalDirectCap: OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS
+        }
+      : {}),
+    proposal: proposed.proposal
+  };
 }
 
 /**
@@ -946,6 +1136,16 @@ export async function addCheckpointsBatchOrPropose(
     })
   );
 
+  const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
+  const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && editMode === 'restricted') {
+    throw new McpServiceError(
+      `Adding checkpoints is restricted on Land ${groupRow.parcel_id}.`,
+      403,
+      { code: 'PUBLIC_EDITING_RESTRICTED' }
+    );
+  }
+
   if (!roleCtx.isAgent && roleCtx.isLandholderPreDao && !roleCtx.isDaoActive) {
     const added = await insertCheckpointsBatchRecords(db, {
       groupId: cleanGroupId,
@@ -961,6 +1161,43 @@ export async function addCheckpointsBatchOrPropose(
       addedCount: added.length,
       checkpoints: added
     };
+  }
+
+  /** @type {string} */
+  let routedToQueueReason = '';
+  /** @type {number | undefined} */
+  let externalContributionCount;
+  if (!roleCtx.isDaoActive && editMode === 'open_direct') {
+    const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
+      parcelId: groupRow.parcel_id,
+      actorSub: roleCtx.actorSub,
+      batchCount: validatedCheckpoints.length
+    });
+    if (allowance.allowed) {
+      const added = await insertCheckpointsBatchRecords(db, {
+        groupId: cleanGroupId,
+        parcelId: groupRow.parcel_id,
+        validatedCheckpoints
+      });
+      await recordExternalOpenDirectContribution(db, {
+        parcelId: groupRow.parcel_id,
+        actorSub: roleCtx.actorSub,
+        nextCount: Number(allowance.nextCount || 0)
+      });
+      const updatedGroup = await db.get('SELECT * FROM land_checkpoint_groups WHERE id = ?', [
+        cleanGroupId
+      ]);
+      return {
+        mode: 'created',
+        group: serializeCheckpointGroupRow(updatedGroup),
+        addedCount: added.length,
+        checkpoints: added,
+        externalContributionCount: Number(allowance.nextCount || 0),
+        externalDirectCap: OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS
+      };
+    }
+    routedToQueueReason = allowance.reason;
+    externalContributionCount = allowance.priorCount;
   }
 
   const proposed = await createProposal(db, {
@@ -984,7 +1221,17 @@ export async function addCheckpointsBatchOrPropose(
     polProof,
     notifyMobileFn
   });
-  return { mode: 'proposed', proposal: proposed.proposal };
+  return {
+    mode: 'proposed',
+    ...(routedToQueueReason
+      ? {
+          routedToQueueReason,
+          externalContributionCount,
+          externalDirectCap: OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS
+        }
+      : {}),
+    proposal: proposed.proposal
+  };
 }
 
 /**
@@ -1165,6 +1412,377 @@ export async function hasActorCompletedCheckpointGroup(db, { groupId, actorSub }
     )
     .catch(() => null);
   return Boolean(row?.id);
+}
+
+/**
+ * Evaluates whether a Spatial Checkpoint perimeter gate currently arms a Physical Object Consensus Key
+ * within its configured `armingTtlSec` (default 900s / 15 min). Supports optional `sharedTeamRelay`
+ * mode where distinct human on-land observers collectively clear all required rings inside the TTL window.
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ groupId: string, actorSub: string, nowMs?: number }} params
+ */
+export async function evaluateConsensusCheckpointGate(db, { groupId, actorSub, nowMs = Date.now() }) {
+  const gId = String(groupId || '').trim();
+  const sub = String(actorSub || '').trim();
+  if (!gId) return null;
+  const gRow = await db
+    .get('SELECT * FROM land_checkpoint_groups WHERE id = ? AND enabled = 1', [gId])
+    .catch(() => null);
+  if (!gRow) return null;
+
+  const opts = await readGroupOptions(db, gRow);
+  const serialized = serializeCheckpointGroupRow(gRow);
+  const reqCount = Math.max(1, Number(serialized?.effectiveRequiredCount || gRow.checkpoint_count || 1));
+  const ttlSec = opts.armingTtlSec;
+  let soloExpired = false;
+  let expiredAgoSec = 0;
+
+  if (sub) {
+    const doneRow = await db
+      .get(
+        `SELECT id, completed_at, passed_count, required_count
+         FROM checkpoint_user_progress
+         WHERE group_id = ? AND actor_sub = ? AND status = 'completed'
+         ORDER BY completed_at DESC, run_number DESC
+         LIMIT 1`,
+        [gId, sub]
+      )
+      .catch(() => null);
+    if (doneRow?.completed_at) {
+      const completedMs = Date.parse(doneRow.completed_at);
+      const ageSec = Number.isFinite(completedMs) ? Math.max(0, Math.floor((nowMs - completedMs) / 1000)) : 0;
+      if (ageSec <= ttlSec) {
+        return {
+          requiredCheckpointGroupId: gId,
+          groupName: gRow.name || '',
+          armed: true,
+          expired: false,
+          mode: 'solo',
+          remainingArmingSec: Math.max(0, ttlSec - ageSec),
+          armingTtlSec: ttlSec,
+          sharedTeamRelay: opts.sharedTeamRelay,
+          passedCount: reqCount,
+          requiredCount: reqCount,
+          code: ''
+        };
+      }
+      soloExpired = true;
+      expiredAgoSec = ageSec;
+    }
+  }
+
+  if (opts.sharedTeamRelay) {
+    const cutoffIso = new Date(nowMs - ttlSec * 1000).toISOString();
+    const recentPasses = await db
+      .all(
+        `SELECT checkpoint_id, actor_sub, MAX(crossed_at) AS latest_at
+         FROM checkpoint_passes
+         WHERE group_id = ?
+           AND crossed_at >= ?
+           AND detection_source != 'preview_sim'
+           AND actor_sub NOT LIKE 'agent:%'
+         GROUP BY checkpoint_id, actor_sub`,
+        [gId, cutoffIso]
+      )
+      .catch(() => []);
+    const cpLatest = new Map();
+    const contributors = new Set();
+    for (const r of recentPasses || []) {
+      const cpId = String(r.checkpoint_id || '');
+      if (!cpId) continue;
+      contributors.add(String(r.actor_sub || ''));
+      const ms = Date.parse(r.latest_at || '') || nowMs;
+      if (!cpLatest.has(cpId) || ms > cpLatest.get(cpId)) {
+        cpLatest.set(cpId, ms);
+      }
+    }
+    if (cpLatest.size >= reqCount) {
+      const sortedTimes = Array.from(cpLatest.values()).sort((a, b) => b - a).slice(0, reqCount);
+      const oldestNeededMs = sortedTimes[sortedTimes.length - 1] || nowMs;
+      const ageSec = Math.max(0, Math.floor((nowMs - oldestNeededMs) / 1000));
+      return {
+        requiredCheckpointGroupId: gId,
+        groupName: gRow.name || '',
+        armed: true,
+        expired: false,
+        mode: 'shared_team_relay',
+        teamContributorCount: contributors.size,
+        remainingArmingSec: Math.max(1, ttlSec - ageSec),
+        armingTtlSec: ttlSec,
+        sharedTeamRelay: true,
+        passedCount: cpLatest.size,
+        requiredCount: reqCount,
+        code: ''
+      };
+    }
+    return {
+      requiredCheckpointGroupId: gId,
+      groupName: gRow.name || '',
+      armed: false,
+      expired: soloExpired,
+      mode: 'shared_team_relay',
+      teamContributorCount: contributors.size,
+      remainingArmingSec: 0,
+      armingTtlSec: ttlSec,
+      sharedTeamRelay: true,
+      passedCount: cpLatest.size,
+      requiredCount: reqCount,
+      expiredAgoSec,
+      code: soloExpired ? 'CONSENSUS_CHECKPOINT_GATE_EXPIRED' : 'CONSENSUS_CHECKPOINT_GATE_LOCKED'
+    };
+  }
+
+  const latestRow = sub
+    ? await db
+        .get(
+          `SELECT passed_count, required_count, status
+           FROM checkpoint_user_progress
+           WHERE group_id = ? AND actor_sub = ?
+           ORDER BY run_number DESC LIMIT 1`,
+          [gId, sub]
+        )
+        .catch(() => null)
+    : null;
+  const activePassed = latestRow?.status === 'in_progress' ? Number(latestRow.passed_count || 0) : 0;
+  return {
+    requiredCheckpointGroupId: gId,
+    groupName: gRow.name || '',
+    armed: false,
+    expired: soloExpired,
+    mode: 'solo',
+    remainingArmingSec: 0,
+    armingTtlSec: ttlSec,
+    sharedTeamRelay: false,
+    passedCount: activePassed,
+    requiredCount: reqCount,
+    expiredAgoSec,
+    code: soloExpired ? 'CONSENSUS_CHECKPOINT_GATE_EXPIRED' : 'CONSENSUS_CHECKPOINT_GATE_LOCKED'
+  };
+}
+
+/**
+ * Records or improves a caller's personal-best IRL lap time on `checkpoint_circuit_leaderboard`.
+ * Strictly excludes `preview_sim`, GPS 2D ground shadow-ring fallback runs, and AI agents.
+ */
+async function upsertCircuitLeaderboardEntry(
+  db,
+  { groupRow, progressRow, actorSub, lapMs, proofHash, nowIso }
+) {
+  let stage1Ms = lapMs;
+  let stage2Ms = 0;
+  if (groupRow.required_prerequisite_group_id) {
+    const prereqRow = await db
+      .get(
+        `SELECT started_at, completed_at
+         FROM checkpoint_user_progress
+         WHERE group_id = ? AND actor_sub = ? AND status = 'completed'
+         ORDER BY completed_at DESC, run_number DESC
+         LIMIT 1`,
+        [groupRow.required_prerequisite_group_id, actorSub]
+      )
+      .catch(() => null);
+    if (prereqRow?.started_at && prereqRow?.completed_at) {
+      const pMs = Math.max(100, Date.parse(prereqRow.completed_at) - Date.parse(prereqRow.started_at));
+      if (Number.isFinite(pMs)) {
+        stage1Ms = Math.round(pMs);
+        stage2Ms = lapMs;
+      }
+    }
+  }
+  const totalMs = stage1Ms + stage2Ms;
+
+  const userRow = await db
+    .get('SELECT username, name, profile_public FROM users WHERE id = ?', [actorSub])
+    .catch(() => null);
+  const cleanHandle = String(userRow?.username || '')
+    .trim()
+    .replace(/^@+/, '')
+    .slice(0, 40);
+  const isPublicProfile = userRow && userRow.profile_public === 0 ? 0 : 1;
+
+  const existing = await db
+    .get(
+      'SELECT id, total_ms, stage1_ms, stage2_ms, proof_hash, run_number FROM checkpoint_circuit_leaderboard WHERE group_id = ? AND actor_sub = ?',
+      [groupRow.id, actorSub]
+    )
+    .catch(() => null);
+
+  if (!existing) {
+    const id = generateFrameworkId('cplb');
+    await db
+      .run(
+        `INSERT INTO checkpoint_circuit_leaderboard (
+          id, group_id, activity_id, parcel_id, actor_sub, display_handle, is_public_profile,
+          stage1_ms, stage2_ms, total_ms, proof_hash, run_number, verified_irl, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        [
+          id,
+          groupRow.id,
+          groupRow.activity_id || '',
+          groupRow.parcel_id,
+          actorSub,
+          cleanHandle,
+          isPublicProfile,
+          stage1Ms,
+          stage2Ms,
+          totalMs,
+          proofHash || '',
+          Number(progressRow.run_number || 1),
+          nowIso,
+          nowIso
+        ]
+      )
+      .catch(() => {});
+    return { personalBestMs: totalMs, isNewPersonalBest: true, stage1Ms, stage2Ms, totalMs };
+  }
+
+  const prevBest = Number(existing.total_ms || totalMs);
+  const isNewPersonalBest = totalMs < prevBest;
+  await db
+    .run(
+      `UPDATE checkpoint_circuit_leaderboard
+       SET display_handle = ?,
+           is_public_profile = ?,
+           stage1_ms = ?,
+           stage2_ms = ?,
+           total_ms = ?,
+           proof_hash = ?,
+           run_number = ?,
+           updated_at = ?
+       WHERE id = ?`,
+      [
+        cleanHandle,
+        isPublicProfile,
+        isNewPersonalBest ? stage1Ms : Number(existing.stage1_ms || stage1Ms),
+        isNewPersonalBest ? stage2Ms : Number(existing.stage2_ms || stage2Ms),
+        isNewPersonalBest ? totalMs : prevBest,
+        isNewPersonalBest ? proofHash || '' : String(existing.proof_hash || ''),
+        isNewPersonalBest ? Number(progressRow.run_number || 1) : Number(existing.run_number || 1),
+        nowIso,
+        existing.id
+      ]
+    )
+    .catch(() => {});
+  return {
+    personalBestMs: isNewPersonalBest ? totalMs : prevBest,
+    isNewPersonalBest,
+    stage1Ms,
+    stage2Ms,
+    totalMs
+  };
+}
+
+/**
+ * Returns the opt-in Top-10 IRL-verified completion leaderboard for a Spatial Checkpoint group.
+ * Public profiles display `@handle`; private profiles (or unset usernames) display anonymized `Runner #N`.
+ * Strictly excludes `preview_sim`, GPS 2D shadow-ring fallback runs, and AI agents (`verified_irl = 1`).
+ * @param {import('./types.d.ts').DbAdapter} db
+ * @param {{ groupId: string, limit?: number, user?: any }} params
+ */
+export async function getCheckpointLeaderboard(db, { groupId, limit = 10, user = null }) {
+  const cleanGroupId = String(groupId || '').trim();
+  const groupRow = await db.get(
+    'SELECT * FROM land_checkpoint_groups WHERE id = ? AND enabled = 1',
+    [cleanGroupId]
+  );
+  if (!groupRow) {
+    throw new McpServiceError('Checkpoint group not found or disabled.', 404);
+  }
+  const opts = await readGroupOptions(db, groupRow);
+  const cap = Math.max(1, Math.min(25, Math.floor(Number(limit || 10))));
+  const viewerSub = String(user?.id || user?.sub || '').trim();
+
+  if (!opts.leaderboardEnabled) {
+    return {
+      groupId: cleanGroupId,
+      groupName: groupRow.name,
+      parcelId: groupRow.parcel_id,
+      leaderboardEnabled: false,
+      entries: [],
+      myEntry: null,
+      total: 0
+    };
+  }
+
+  const rows = await db
+    .all(
+      `SELECT l.*, u.username AS live_username, u.profile_public AS live_profile_public
+       FROM checkpoint_circuit_leaderboard l
+       LEFT JOIN users u ON u.id = l.actor_sub
+       WHERE l.group_id = ?
+         AND l.verified_irl = 1
+         AND l.actor_sub NOT LIKE 'agent:%'
+       ORDER BY l.total_ms ASC, l.updated_at ASC
+       LIMIT ?`,
+      [cleanGroupId, cap]
+    )
+    .catch(() => []);
+
+  const totalRow = await db
+    .get(
+      `SELECT COUNT(*) AS cnt
+       FROM checkpoint_circuit_leaderboard
+       WHERE group_id = ? AND verified_irl = 1 AND actor_sub NOT LIKE 'agent:%'`,
+      [cleanGroupId]
+    )
+    .catch(() => ({ cnt: 0 }));
+
+  const formatEntry = (r, rank) => {
+    const livePub = r.live_profile_public !== null && r.live_profile_public !== undefined ? Number(r.live_profile_public) : Number(r.is_public_profile ?? 1);
+    const handle = String(r.live_username || r.display_handle || '')
+      .trim()
+      .replace(/^@+/, '')
+      .slice(0, 40);
+    const isPublic = livePub !== 0 && Boolean(handle);
+    return {
+      rank,
+      displayName: isPublic ? `@${handle}` : `Runner #${rank}`,
+      anonymized: !isPublic,
+      isYou: Boolean(viewerSub && r.actor_sub === viewerSub),
+      stage1Ms: Number(r.stage1_ms || 0),
+      stage2Ms: Number(r.stage2_ms || 0),
+      totalMs: Number(r.total_ms || 0),
+      runNumber: Number(r.run_number || 1),
+      proofHashShort: String(r.proof_hash || '').slice(0, 12),
+      updatedAt: r.updated_at
+    };
+  };
+
+  const entries = (rows || []).map((r, i) => formatEntry(r, i + 1));
+  let myEntry = entries.find((e) => e.isYou) || null;
+  if (!myEntry && viewerSub) {
+    const mine = await db
+      .get(
+        `SELECT l.*, u.username AS live_username, u.profile_public AS live_profile_public
+         FROM checkpoint_circuit_leaderboard l
+         LEFT JOIN users u ON u.id = l.actor_sub
+         WHERE l.group_id = ? AND l.actor_sub = ? AND l.verified_irl = 1`,
+        [cleanGroupId, viewerSub]
+      )
+      .catch(() => null);
+    if (mine) {
+      const ahead = await db
+        .get(
+          `SELECT COUNT(*) AS cnt
+           FROM checkpoint_circuit_leaderboard
+           WHERE group_id = ? AND verified_irl = 1 AND actor_sub NOT LIKE 'agent:%'
+             AND (total_ms < ? OR (total_ms = ? AND updated_at < ?))`,
+          [cleanGroupId, mine.total_ms, mine.total_ms, mine.updated_at]
+        )
+        .catch(() => ({ cnt: 0 }));
+      myEntry = formatEntry(mine, Number(ahead?.cnt || 0) + 1);
+    }
+  }
+
+  return {
+    groupId: cleanGroupId,
+    groupName: groupRow.name,
+    parcelId: groupRow.parcel_id,
+    leaderboardEnabled: true,
+    entries,
+    myEntry,
+    total: Number(totalRow?.cnt || entries.length)
+  };
 }
 
 /**
@@ -1644,14 +2262,48 @@ async function executeCheckpointActivation(
   } else if (actionType === 'reward') {
     const requestedEth = Math.max(0, Number(payload.rewardAmountEth || 0) || 0);
     // Remote preview simulator is strictly blocked from issuing Faucet ETH rewards
-    const grantFaucet = !isPreviewSim && groupRow.presence_mode !== 'allow_remote_preview' && requestedEth > 0;
+    let grantFaucet = !isPreviewSim && groupRow.presence_mode !== 'allow_remote_preview' && requestedEth > 0;
+    let faucetBlockedReason = !grantFaucet && requestedEth > 0 ? 'preview_mode_faucet_disabled' : '';
+    let fallbackBadge = '';
+    if (grantFaucet) {
+      const eff = await resolveEffectiveActivityReward(db, {
+        parcelId: groupRow.parcel_id,
+        activity: {
+          rewards: [
+            {
+              rewardType: 'faucet_token',
+              label: String(payload.badgeLabel || payload.rewardLabel || 'Relay Consensus Faucet Drop'),
+              amountEth: requestedEth
+            }
+          ]
+        }
+      }).catch(() => null);
+      if (eff?.fallbackApplied) {
+        grantFaucet = false;
+        faucetBlockedReason = eff.reason || 'unfunded_land_faucet';
+        fallbackBadge = eff.reward?.label || 'Relay Verified';
+      }
+    }
+    const badgeLabel = fallbackBadge || String(payload.badgeLabel || payload.rewardLabel || `${groupRow.name} Finisher`);
     result.reward = {
-      badgeLabel: String(payload.badgeLabel || payload.rewardLabel || `${groupRow.name} Finisher`),
+      badgeLabel,
       rewardAmountEth: grantFaucet ? requestedEth : 0,
-      faucetBlockedReason:
-        !grantFaucet && requestedEth > 0 ? 'preview_mode_faucet_disabled' : '',
+      faucetBlockedReason,
+      fallbackApplied: Boolean(fallbackBadge),
       grantedAt: nowIso
     };
+    if (!isPreviewSim && actorSub && !String(actorSub).startsWith('agent:')) {
+      await awardActivityBadge(db, {
+        userSub: actorSub,
+        activityId: groupRow.activity_id || groupRow.id,
+        parcelId: groupRow.parcel_id,
+        badgeLabel,
+        badgeDescription: String(payload.message || `Earned IRL by completing ${groupRow.name}.`),
+        hudTheme: 'cyber',
+        verifiedIrl: true,
+        allowReplayIncrement: Boolean(groupRow.repeatable)
+      }).catch(() => {});
+    }
   } else if (actionType === 'webhook_event') {
     result.webhookEvent = {
       eventName: String(payload.eventName || 'checkpoint_group_completed'),
@@ -1719,6 +2371,7 @@ async function executeCheckpointActivation(
  *   accuracyM?: number,
  *   dwellMs?: number,
  *   detectionSource?: string,
+ *   altitudeCalibrated?: boolean,
  *   passNonce?: string,
  *   sampledAt?: string,
  *   isAgentRequest?: boolean,
@@ -1745,6 +2398,7 @@ export async function recordCheckpointCrossing(
     accuracyM = 5,
     dwellMs = 0,
     detectionSource = 'gps',
+    altitudeCalibrated = undefined,
     passNonce = '',
     sampledAt = '',
     isAgentRequest = false,
@@ -1818,6 +2472,7 @@ export async function recordCheckpointCrossing(
             accuracyM,
             dwellMs,
             detectionSource,
+            altitudeCalibrated,
             passNonce,
             sampledAt
           }
@@ -1904,6 +2559,16 @@ export async function recordCheckpointCrossing(
       : new Date().toISOString();
     const nonce = String(s.passNonce ?? s.pass_nonce ?? '').trim().slice(0, 96);
 
+    const rawAltCal = s.altitudeCalibrated ?? s.altitude_calibrated ?? altitudeCalibrated;
+    const isCalibratedSrc = src === 'ar_pose' || src === 'webxr' || src === 'preview_sim';
+    const hasExplicitAlt =
+      (s.dy !== undefined && s.dy !== null && Number.isFinite(Number(s.dy))) ||
+      (s.altitudeM !== undefined && s.altitudeM !== null && Number.isFinite(Number(s.altitudeM)));
+    const sampleAltCalibrated =
+      rawAltCal === false
+        ? false
+        : rawAltCal === true || isCalibratedSrc || hasExplicitAlt;
+
     return {
       dx: local.dx,
       dy: local.dy,
@@ -1911,6 +2576,7 @@ export async function recordCheckpointCrossing(
       accuracyM: acc,
       dwellMs: dwell,
       detectionSource: src,
+      altitudeCalibrated: sampleAltCalibrated,
       sampledAt: tsIso,
       passNonce: nonce
     };
@@ -2103,10 +2769,39 @@ export async function recordCheckpointCrossing(
         }
       : null);
 
-  // Evaluate pure geometry segment intersections
-  const { hits, wrongDirections } = evaluateBatchCrossing(normalizedSamples, cpRows, {
-    initialPrevPoint
-  });
+  // Evaluate pure geometry segment intersections (with optional GPS-only 2D ground shadow-ring fallback)
+  const groupOpts = await readGroupOptions(db, groupRow);
+  const allowShadowFallback =
+    Boolean(groupOpts.allowGps2dShadowFallback) &&
+    groupRow.presence_mode !== 'ar_calibrated_strict';
+  const hasUncalibratedSample = normalizedSamples.some((s) => s.altitudeCalibrated === false);
+  let used2dShadowFallback = false;
+  const evalCpRows =
+    allowShadowFallback && hasUncalibratedSample
+      ? cpRows.map((c) =>
+          c.require_altitude_match
+            ? { ...c, require_altitude_match: 0, requireAltitudeMatch: false, _shadowFallbackApplied: true }
+            : c
+        )
+      : cpRows;
+  const hits = [];
+  const wrongDirections = [];
+  let segPrev = initialPrevPoint;
+  for (let si = 0; si < normalizedSamples.length; si += 1) {
+    const smp = normalizedSamples[si];
+    const targetCps = allowShadowFallback && smp.altitudeCalibrated === false ? evalCpRows : cpRows;
+    const stepRes = evaluateBatchCrossing([smp], targetCps, { initialPrevPoint: segPrev });
+    for (const h of stepRes.hits) {
+      if (h.checkpoint?._shadowFallbackApplied && smp.altitudeCalibrated === false) {
+        used2dShadowFallback = true;
+      }
+      hits.push({ ...h, sampleIndex: si });
+    }
+    for (const w of stepRes.wrongDirections) {
+      wrongDirections.push({ ...w, sampleIndex: si });
+    }
+    segPrev = smp;
+  }
 
   const existingPassRows = await db.all(
     'SELECT checkpoint_id FROM checkpoint_passes WHERE progress_id = ? ORDER BY crossed_at ASC',
@@ -2186,8 +2881,10 @@ export async function recordCheckpointCrossing(
     usedNoncesThisCall.add(sample.passNonce || passNonceFinal);
 
     const passId = generateFrameworkId('cpa');
-    const sourceTag =
-      initialPrevPoint || hit.sampleIndex > 0
+    const hitUsedShadow = Boolean(cp._shadowFallbackApplied && sample.altitudeCalibrated === false);
+    const sourceTag = hitUsedShadow
+      ? 'gps_2d_shadow'
+      : initialPrevPoint || hit.sampleIndex > 0
         ? sample.detectionSource === 'gps'
           ? 'segment_cross'
           : sample.detectionSource
@@ -2270,6 +2967,7 @@ export async function recordCheckpointCrossing(
   // Atomic gate completion check (`activation_executed = 0 -> 1` prevents double-firing rewards!)
   let completedNow = false;
   let activationResult = null;
+  let leaderboardRecord = null;
   if (passedCount >= requiredCount) {
     const proofHash = await sha256Hex(
       `spray-checkpoint-complete:${cleanGroupId}:${progressRow.id}:${roleCtx.actorSub}:${Array.from(passedSet).sort().join(',')}:${nowIso}`
@@ -2294,6 +2992,45 @@ export async function recordCheckpointCrossing(
         user,
         isPreviewSim: anyPreviewSim
       });
+      const startedMs = Date.parse(progressRow.started_at || '') || nowMs;
+      const lapMs = Math.max(100, Math.round(nowMs - startedMs));
+      const priorShadowRow = await db
+        .get(
+          "SELECT id FROM checkpoint_passes WHERE progress_id = ? AND detection_source IN ('preview_sim', 'gps_2d_shadow') LIMIT 1",
+          [progressRow.id]
+        )
+        .catch(() => null);
+      const runUsedShadowOrSim = anyPreviewSim || used2dShadowFallback || Boolean(priorShadowRow?.id);
+      if (activationResult && typeof activationResult === 'object') {
+        activationResult.lapMs = lapMs;
+        activationResult.used2dShadowFallback = Boolean(used2dShadowFallback || priorShadowRow?.id);
+      }
+      if (!runUsedShadowOrSim && !roleCtx.isAgent && groupOpts.leaderboardEnabled) {
+        leaderboardRecord = await upsertCircuitLeaderboardEntry(db, {
+          groupRow,
+          progressRow,
+          actorSub: roleCtx.actorSub,
+          lapMs,
+          proofHash,
+          nowIso
+        });
+        if (activationResult && leaderboardRecord) {
+          activationResult.personalBestMs = leaderboardRecord.personalBestMs;
+          activationResult.isNewPersonalBest = leaderboardRecord.isNewPersonalBest;
+        }
+      }
+      if (!anyPreviewSim && !roleCtx.isAgent && groupRow.on_complete_action_type === 'fire_trigger' && payloadMeta.badgeLabel) {
+        await awardActivityBadge(db, {
+          userSub: roleCtx.actorSub,
+          activityId: groupRow.activity_id || groupRow.id,
+          parcelId: groupRow.parcel_id,
+          badgeLabel: String(payloadMeta.badgeLabel),
+          badgeDescription: String(payloadMeta.message || `Earned IRL by completing ${groupRow.name}.`),
+          hudTheme: 'violet',
+          verifiedIrl: true,
+          allowReplayIncrement: Boolean(groupRow.repeatable)
+        }).catch(() => {});
+      }
       await db.run(
         'UPDATE checkpoint_user_progress SET activation_result_json = ?, updated_at = ? WHERE id = ?',
         [JSON.stringify(activationResult || {}), nowIso, progressRow.id]
@@ -2314,6 +3051,9 @@ export async function recordCheckpointCrossing(
     alreadyCompleted: false,
     runExpiredAndRestarted: runExpired,
     completedNow,
+    used2dShadowFallback,
+    personalBestMs: leaderboardRecord?.personalBestMs ?? null,
+    isNewPersonalBest: Boolean(leaderboardRecord?.isNewPersonalBest),
     newlyPassed,
     rejected,
     passedCount,

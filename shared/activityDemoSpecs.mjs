@@ -123,12 +123,12 @@ export const PLAY_DEMO_SPECS = Object.freeze([
     category: 'consensus_key',
     theme: 'emerald',
     estimatedMinutes: 8,
-    sandboxReady: false,
+    sandboxReady: true,
     requiresCheckpointsEngine: true,
     accentHex: '#34d399',
     tagline: 'Sweep 3→∞ perimeter checkpoints (15-min arming TTL) to arm the live camera scanner for 2+ human visual consensus.',
     ogDescription:
-      'Preview Physical Key Relay — 3-ring perimeter Spatial Checkpoints arming multi-camera Physical Object Consensus (2+ humans / 120s, zero raw photo PII) with honest Relay Verified badge fallback.',
+      'Try Physical Key Relay live with zero sign-in — sweep 3-ring triangle or 4-corner square perimeter Spatial Checkpoints (15-min arming TTL, solo or shared team relay) to arm multi-camera consensus with honest Relay Verified badge fallback.',
     primitives: ['Spatial Checkpoints Gate (3→∞)', 'Physical Object Consensus (120s)', 'Faucet / Badge Fallback'],
     badgeLabel: 'Relay Verified',
     mcpTools: ['create_checkpoint_group', 'add_checkpoints_batch', 'register_consensus_key', 'get_consensus_status'],
@@ -144,12 +144,12 @@ export const PLAY_DEMO_SPECS = Object.freeze([
     category: 'physics_blueprint',
     theme: 'violet',
     estimatedMinutes: 6,
-    sandboxReady: false,
+    sandboxReady: true,
     requiresCheckpointsEngine: true,
     accentHex: '#a78bfa',
     tagline: 'Ordered 4-gate 3D trajectory course (with GPS-only 2D ground shadow fallback) powering typed post-v1 WebXR physics hooks.',
     ogDescription:
-      'Preview Tactile Gravity Pedestal — ordered 4-gate 3D trajectory checkpoints with footprint-scaled timers, 1.8m comfort Apex Orb, dashed guide arc, and live physicsMeta/handInteraction JSON hooks.',
+      'Try Tactile Gravity Pedestal live with zero sign-in — walk an ordered 4-gate 3D trajectory course with footprint-scaled timer, 1.8m comfort Apex Orb, GPS-only 2D ground shadow fallback, dashed parabolic guide arc, and live physicsMeta JSON hooks.',
     primitives: ['Ordered 4-Gate Checkpoints (next_only)', 'Trigger (move_drag)', 'Typed physicsMeta + WebXR Hooks'],
     badgeLabel: 'Spatial Physics Pioneer',
     mcpTools: ['create_activity', 'create_checkpoint_group', 'add_checkpoints_batch', 'get_checkpoint_progress'],
@@ -165,15 +165,15 @@ export const PLAY_DEMO_SPECS = Object.freeze([
     category: 'checkpoint_course',
     theme: 'cyber',
     estimatedMinutes: 5,
-    sandboxReady: false,
+    sandboxReady: true,
     requiresCheckpointsEngine: true,
     accentHex: '#38bdf8',
     tagline: 'Chained Stage 1 one-way arches → Stage 2 Boost Arch + 800ms Finish Pad dwell with Spatial LOD and Top-10 IRL leaderboard.',
     ogDescription:
-      'Preview Land Circuit Run — unlimited chained Spatial Checkpoint speedrun courses (Ring/Spiral/Grid generators, 200/batch upload, Spatial LOD ≤19 meshes, offline retry queue, and opt-in Top-10 board).',
+      'Try Land Circuit Run live with zero sign-in — race chained one-way Spatial Checkpoint arches, trigger 800ms Finish Pad dwell, preview Ring/Spiral/Grid generators with Spatial LOD ≤19, offline passNonce retry queue, and Top-10 IRL leaderboard.',
     primitives: ['Chained 1-Way Gate Arches (∞)', '800ms Finish Dwell + LOD ≤19', 'Top-10 IRL Leaderboard'],
     badgeLabel: 'Circuit Record Holder',
-    mcpTools: ['create_checkpoint_group', 'add_checkpoints_batch', 'list_checkpoints', 'get_checkpoint_progress'],
+    mcpTools: ['create_checkpoint_group', 'add_checkpoints_batch', 'list_checkpoints', 'get_checkpoint_progress', 'get_checkpoint_leaderboard'],
     requiredDeployFields: []
   }
 ]);
