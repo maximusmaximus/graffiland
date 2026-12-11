@@ -52,11 +52,15 @@ import {
   CHECKPOINT_SHAPES,
   CHECKPOINT_VISIBILITIES,
   MAX_CHECKPOINTS_PER_BATCH,
+  OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS,
+  checkAndTrackExternalOpenDirectAllowance,
   extractParcelVolumeMetrics,
   insertCheckpointGroupRecord,
+  recordExternalOpenDirectContribution,
   validateCheckpointGroupInput,
   validateSingleCheckpointInput
 } from './checkpointService.mjs';
+import { recordUserActionEvent } from './adminSecurity.mjs';
 
 export const ACTIVITY_SCHEMA_VERSION = 'spray-activity-v1';
 
@@ -594,6 +598,8 @@ export async function insertAndMaterializeActivity(
     consensusKeys: [],
     checkpointGroups: []
   };
+  /** @type {string[]} */
+  const materializationWarnings = [];
 
   if (materializePrimitives) {
     const triggerIdsByIndex = [];
@@ -618,8 +624,9 @@ export async function insertAndMaterializeActivity(
         if (!firstRevealTriggerId && vTrig.actionType === 'reveal_hidden') {
           firstRevealTriggerId = createdTrig.id;
         }
-      } catch {
+      } catch (err) {
         triggerIdsByIndex[ti] = '';
+        materializationWarnings.push(`Trigger "${trig.name}": ${err?.message || 'skipped during materialization'}`);
       }
     }
 
@@ -654,8 +661,8 @@ export async function insertAndMaterializeActivity(
           createdByRole
         });
         materialized.links.push(createdLink.id);
-      } catch {
-        // Keep resilient for draft/blueprint links
+      } catch (err) {
+        materializationWarnings.push(`Link "${lnk.title}": ${err?.message || 'skipped during materialization'}`);
       }
     }
 
@@ -816,7 +823,8 @@ export async function insertAndMaterializeActivity(
   const row = await db.get('SELECT * FROM land_activities WHERE id = ?', [id]);
   return {
     activity: serializeActivityRow(row),
-    materialized
+    materialized,
+    materializationWarnings
   };
 }
 
@@ -905,9 +913,16 @@ export async function createActivityOrPropose(
     }
   }
 
-  // Cross-Land parity rule (Round 1 Q2): honor Land public_edit_mode equally for humans & AI agents
+  // Cross-Land parity rule (Round 1 Q2): honor Land public_edit_mode & freeze equally for humans & AI agents
   const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
   const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && roleCtx.landSettings?.frozen) {
+    throw new McpServiceError(
+      `Adding activities is paused because Land ${parcel.parcelId} placements are frozen.`,
+      403,
+      { code: 'LAND_PLACEMENTS_FROZEN' }
+    );
+  }
   if (isExternalActor && editMode === 'restricted') {
     throw new McpServiceError(
       `Adding activities is restricted on Land ${parcel.parcelId}.`,
@@ -916,10 +931,33 @@ export async function createActivityOrPropose(
     );
   }
 
-  const canPublishDirectly =
-    !proposeOnly &&
-    !roleCtx.isDaoActive &&
-    ((!roleCtx.isAgent && roleCtx.isLandholderPreDao) || editMode === 'open_direct');
+  const isDirectOwner = !roleCtx.isAgent && roleCtx.isLandholderPreDao && !roleCtx.isDaoActive;
+  const totalInlineCheckpoints = (check.normalized.checkpointGroups || []).reduce(
+    (sum, g) => sum + (Array.isArray(g.checkpoints) ? g.checkpoints.length : 0),
+    0
+  );
+  /** @type {string} */
+  let routedToQueueReason = '';
+  /** @type {number | undefined} */
+  let externalContributionCount;
+  let nextExternalCpCount = -1;
+
+  let canPublishDirectly = !proposeOnly && !roleCtx.isDaoActive && (isDirectOwner || editMode === 'open_direct');
+  if (canPublishDirectly && !isDirectOwner && editMode === 'open_direct' && totalInlineCheckpoints > 0) {
+    const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
+      parcelId: parcel.parcelId,
+      actorSub: roleCtx.actorSub,
+      batchCount: totalInlineCheckpoints
+    });
+    if (allowance.allowed) {
+      nextExternalCpCount = Number(allowance.nextCount || 0);
+      externalContributionCount = nextExternalCpCount;
+    } else {
+      canPublishDirectly = false;
+      routedToQueueReason = allowance.reason;
+      externalContributionCount = allowance.priorCount;
+    }
+  }
 
   // Scrub raw hidden secrets before saving into definition_json stored in land_activities
   const sanitizedDefForStorage = {
@@ -1029,11 +1067,43 @@ export async function createActivityOrPropose(
       }
     }
 
+    if (nextExternalCpCount >= 0) {
+      await recordExternalOpenDirectContribution(db, {
+        parcelId: parcel.parcelId,
+        actorSub: roleCtx.actorSub,
+        nextCount: nextExternalCpCount
+      });
+    }
+    await recordUserActionEvent(db, {
+      userId: roleCtx.actorSub,
+      agentId: roleCtx.isAgent ? String(pairing?.code || roleCtx.actorSub) : '',
+      actorLabel: String(pairing?.agentName || user?.username || user?.name || ''),
+      actorType: roleCtx.isAgent ? 'agent' : 'user',
+      action: 'activity_created',
+      category: 'activity',
+      parcelId: parcel.parcelId,
+      meta: {
+        activityId: res.activity.id,
+        templateId: check.normalized.templateId || 'custom',
+        category: check.normalized.category,
+        difficulty: check.normalized.difficulty,
+        createdByRole: roleCtx.role,
+        triggersCount: res.materialized.triggers.length,
+        linksCount: res.materialized.links.length,
+        checkpointGroupsCount: res.materialized.checkpointGroups.length,
+        totalInlineCheckpoints
+      }
+    });
+
     const cleanRow = await db.get('SELECT * FROM land_activities WHERE id = ?', [res.activity.id]);
     return {
       mode: 'created',
       activity: serializeActivityRow(cleanRow || res.activity),
       materialized: res.materialized,
+      ...(res.materializationWarnings?.length ? { materializationWarnings: res.materializationWarnings } : {}),
+      ...(externalContributionCount !== undefined
+        ? { externalContributionCount, externalDirectCap: OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS }
+        : {}),
       ...(returnPortalStatus ? { returnPortalStatus, returnProposalId } : {}),
       stats: check.stats
     };
@@ -1064,8 +1134,34 @@ export async function createActivityOrPropose(
     notifyMobileFn
   });
 
+  await recordUserActionEvent(db, {
+    userId: roleCtx.actorSub,
+    agentId: roleCtx.isAgent ? String(pairing?.code || roleCtx.actorSub) : '',
+    actorLabel: String(pairing?.agentName || user?.username || user?.name || ''),
+    actorType: roleCtx.isAgent ? 'agent' : 'user',
+    action: 'activity_proposed',
+    category: 'activity',
+    parcelId: parcel.parcelId,
+    meta: {
+      proposalId: proposed.proposal?.id || '',
+      templateId: check.normalized.templateId || 'custom',
+      category: check.normalized.category,
+      difficulty: check.normalized.difficulty,
+      proposerRole: roleCtx.role,
+      routedToQueueReason,
+      totalInlineCheckpoints
+    }
+  });
+
   return {
     mode: 'proposed',
+    ...(routedToQueueReason
+      ? {
+          routedToQueueReason,
+          externalContributionCount,
+          externalDirectCap: OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS
+        }
+      : {}),
     proposal: proposed.proposal,
     stats: check.stats
   };

@@ -57,7 +57,18 @@ function classifyTableDomain(tableName) {
   if (t.startsWith('sculpture') || t === 'camera_snapshots' || t === 'catalog_model_usage') {
     return '3D Artworks & Media';
   }
-  if (t.startsWith('land_trigger') || t.startsWith('trigger_') || t === 'entity_links' || t.startsWith('transport_') || t.startsWith('physical_key') || t === 'land_activities' || t.startsWith('land_quest')) {
+  if (
+    t.startsWith('land_trigger') ||
+    t.startsWith('trigger_') ||
+    t.startsWith('entity_link') ||
+    t.startsWith('transport_') ||
+    t.startsWith('physical_key') ||
+    t === 'land_activities' ||
+    t.startsWith('activity_') ||
+    t.startsWith('land_checkpoint') ||
+    t.startsWith('checkpoint_') ||
+    t.startsWith('land_quest')
+  ) {
     return 'Interactive Primitives';
   }
   if (t.startsWith('land_') || t.startsWith('parcel_')) {

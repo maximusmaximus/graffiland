@@ -373,9 +373,16 @@ import {
   getCheckpointLeaderboard,
   getCheckpointProgress,
   recordCheckpointCrossing,
-  resetCheckpointProgress
+  resetCheckpointProgress,
+  inspectLandActivitySpace,
+  validateActivityForParcel
 } from '../../shared/mcpService.mjs';
 import { PLAY_DEMO_SPECS, parsePlayLocation } from '../../shared/activityDemoSpecs.mjs';
+import { buildActivityGuideMarkdown } from '../../shared/activityGuideDoc.mjs';
+import {
+  getAdminActivityAnalytics,
+  getAdminLandActivityDetail
+} from '../../shared/adminActivityAnalytics.mjs';
 import { requireExistingParcel } from '../../shared/frameworkPermissions.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
 import {
@@ -1820,6 +1827,22 @@ export default {
 
     if (isReadMethod && pathname === '/primitives.md') {
       const body = buildPrimitivesSpecMarkdown({
+        publicOrigin: discoveryOrigin,
+        apiOrigin: discoveryApiOrigin
+      });
+      return makeGetOrHeadResponse(body, {
+        method: request.method,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'x-markdown-tokens': String(estimateMarkdownTokens(body)),
+          'Cache-Control': 'public, max-age=3600',
+          ...discoveryHeaders()
+        }
+      });
+    }
+
+    if (isReadMethod && pathname === '/activities-guide.md') {
+      const body = buildActivityGuideMarkdown({
         publicOrigin: discoveryOrigin,
         apiOrigin: discoveryApiOrigin
       });
@@ -7192,10 +7215,26 @@ export default {
       return jsonResponse(out, 200, request);
     }
 
+    const landActivitySpaceMatch = pathname.match(/^\/api\/lands\/([^/]+)\/activity-space$/);
+    if (landActivitySpaceMatch && request.method === 'GET') {
+      try {
+        const parcelId = decodeURIComponent(landActivitySpaceMatch[1]);
+        const user = await getAuthUser(request, env, cfg).catch(() => null);
+        const out = await inspectLandActivitySpace(d1Adapter, { parcelId, user });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Land space preflight failed' }, err?.statusCode || 400, request);
+      }
+    }
+
     if (pathname === '/api/activities/validate' && request.method === 'POST') {
       try {
         const body = await request.json().catch(() => ({}));
-        const out = validateActivityDefinition(body?.definition || body);
+        const parcelId = String(body?.parcelId || url.searchParams.get('parcelId') || '').trim();
+        const def = body?.definition || body;
+        const out = parcelId
+          ? await validateActivityForParcel(d1Adapter, { parcelId, definition: def })
+          : validateActivityDefinition(def);
         return jsonResponse(out, out.valid ? 200 : 400, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Activity validation failed' }, 400, request);
@@ -9139,6 +9178,31 @@ export default {
         return jsonResponse(dossier, 200, request);
       }
 
+      if (pathname === '/api/admin/v2/activities/analytics' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:lands:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const out = await getAdminActivityAnalytics(d1Adapter, {
+          query: String(url.searchParams.get('q') || ''),
+          feature: String(url.searchParams.get('feature') || 'all'),
+          templateId: String(url.searchParams.get('templateId') || 'all'),
+          creatorRole: String(url.searchParams.get('creatorRole') || 'all'),
+          sinceHours: Number(url.searchParams.get('sinceHours') || 168),
+          limit: Number(url.searchParams.get('limit') || 60),
+          offset: Number(url.searchParams.get('offset') || 0)
+        });
+        return jsonResponse(out, 200, request);
+      }
+
+      const adminLandActDetailMatch = pathname.match(/^\/api\/admin\/v2\/activities\/lands\/([^/]+)$/);
+      if (adminLandActDetailMatch && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:lands:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const parcelId = decodeURIComponent(adminLandActDetailMatch[1]);
+        const detail = await getAdminLandActivityDetail(d1Adapter, parcelId);
+        if (!detail) return jsonResponse({ error: 'Land not found' }, 404, request);
+        return jsonResponse(detail, 200, request);
+      }
+
       if (pathname === '/api/admin/v2/lands' && request.method === 'GET') {
         const adm = await requireAdminRequest('admin:lands:read');
         if (adm.errorResponse) return adm.errorResponse;
@@ -10313,18 +10377,29 @@ export default {
             const rawHtml = await fullHtmlRes.text();
             const basePublic = String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '');
             const spec = playRoute.spec;
-            const targetUrl = spec ? `${basePublic}/play/${spec.slug}` : `${basePublic}/play`;
+            const isGuide = Boolean(playRoute.isGuide);
+            const targetUrl = isGuide
+              ? `${basePublic}/play/guide`
+              : spec
+                ? `${basePublic}/play/${spec.slug}`
+                : `${basePublic}/play`;
             const rewritten = injectOgMetaIntoSpaHtml(rawHtml, {
-              ogTitle: spec
-                ? `${spec.emoji} ${spec.title} — Live Demo · SPRAY.LAND`
-                : '🎮 Play SPRAY.LAND — 8 Interactive AR Activity Demos',
-              ogDescription: spec
-                ? spec.ogDescription
-                : 'Jump straight into 8 interactive spatial activities — proximity hunts, 3D face stamp rallies, cross-Land portals, ephemeral chat vaults, DAO build jams, and checkpoint speedruns — with zero sign-in.',
+              ogTitle: isGuide
+                ? '📖 Activity & Custom Level Builder Guide — SPRAY.LAND'
+                : spec
+                  ? `${spec.emoji} ${spec.title} — Live Demo · SPRAY.LAND`
+                  : '🎮 Play SPRAY.LAND — 8 Interactive AR Activity Demos',
+              ogDescription: isGuide
+                ? 'Step-by-step guide for humans and AI Agents to check Land space, compose custom multi-stage spray-activity-v1 levels, validate bounds, gather stakeholder approval, and deploy live.'
+                : spec
+                  ? spec.ogDescription
+                  : 'Jump straight into 8 interactive spatial activities — proximity hunts, 3D face stamp rallies, cross-Land portals, ephemeral chat vaults, DAO build jams, and checkpoint speedruns — with zero sign-in.',
               ogImageUrl: `${basePublic}/og-image.png`,
-              ogImageAlt: spec
-                ? `${spec.title} interactive sandbox demo on SPRAY.LAND`
-                : 'SPRAY.LAND Play Hub — 8 interactive AR activity demos',
+              ogImageAlt: isGuide
+                ? 'SPRAY.LAND Activity & Custom Level Builder Guide for humans and AI agents'
+                : spec
+                  ? `${spec.title} interactive sandbox demo on SPRAY.LAND`
+                  : 'SPRAY.LAND Play Hub — 8 interactive AR activity demos',
               targetAppUrl: targetUrl,
               sharePageUrl: targetUrl
             });

@@ -1016,12 +1016,25 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'validate_activity',
+    name: 'inspect_land_activity_space',
     description:
-      'Validate a declarative spray-activity-v1 JSON definition (Triggers, Links, Transports, Consensus Keys, Rewards, physicsMeta/handInteraction hooks) without writing.',
+      'Preflight a Land before building a custom multi-stage activity or level: returns oriented 3D volume bounds (dx/dy/dz, width/depth/height, rotation), visible sculptures/pieces projected into parcel-local meters (ready to bind via sculptureId), estimated free floor area, suggested open (dx, dz) coordinates, existing primitive counts, footprint-scaled default timer hints, governance/stakeholder verification path (public_edit_mode, frozen flag, First-Spark Co-Curator, active Land DAO quorum), and remaining open_direct external checkpoint allowance (50/batch, 200 cumulative).',
     inputSchema: {
       type: 'object',
       properties: {
+        parcelId: { type: 'string' }
+      },
+      required: ['parcelId']
+    }
+  },
+  {
+    name: 'validate_activity',
+    description:
+      'Validate a declarative spray-activity-v1 JSON definition (Triggers, Links, Transports, Consensus Keys, Checkpoint Groups, Rewards, physicsMeta/handInteraction hooks) without writing. Pass optional parcelId to dry-run spatial checkpoint 3D bounds, verify referenced sculptureId bindings on that Land, check live portal/vault guardrails, and preview footprint-scaled timers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
         definition: { type: 'object' }
       },
       required: ['definition']

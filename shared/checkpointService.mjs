@@ -26,6 +26,7 @@ import { fireTrigger } from './triggerService.mjs';
 import { resolveViewportTransport } from './transportService.mjs';
 import { createProposal } from './proposalQueueService.mjs';
 import { awardActivityBadge, resolveEffectiveActivityReward } from './activityProgressService.mjs';
+import { recordUserActionEvent } from './adminSecurity.mjs';
 import {
   CHECKPOINT_SHAPES,
   checkpointLocalToWorldLatLng,
@@ -155,7 +156,7 @@ async function readGroupOptions(db, groupRow) {
   return optRow ? normalizeGroupOptions(optRow, fromPayload) : fromPayload;
 }
 
-async function checkAndTrackExternalOpenDirectAllowance(db, { parcelId, actorSub, batchCount }) {
+export async function checkAndTrackExternalOpenDirectAllowance(db, { parcelId, actorSub, batchCount }) {
   const row = await db
     .get(
       'SELECT added_count FROM checkpoint_external_contributions WHERE parcel_id = ? AND actor_sub = ?',
@@ -180,7 +181,7 @@ async function checkAndTrackExternalOpenDirectAllowance(db, { parcelId, actorSub
   return { allowed: true, priorCount, nextCount: priorCount + batchCount, reason: '' };
 }
 
-async function recordExternalOpenDirectContribution(db, { parcelId, actorSub, nextCount }) {
+export async function recordExternalOpenDirectContribution(db, { parcelId, actorSub, nextCount }) {
   const nowIso = new Date().toISOString();
   await db
     .run(
@@ -966,6 +967,13 @@ export async function createCheckpointGroupOrPropose(
 
   const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
   const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && roleCtx.landSettings?.frozen) {
+    throw new McpServiceError(
+      `Land ${validated.parcelId} placements are currently frozen.`,
+      403,
+      { code: 'LAND_PLACEMENTS_FROZEN' }
+    );
+  }
   if (isExternalActor && editMode === 'restricted') {
     throw new McpServiceError(
       `Adding checkpoint courses is restricted on Land ${validated.parcelId}.`,
@@ -979,6 +987,14 @@ export async function createCheckpointGroupOrPropose(
       validated,
       createdBySub: roleCtx.actorSub,
       createdByRole: roleCtx.role
+    });
+    await recordUserActionEvent(db, {
+      userId: roleCtx.actorSub,
+      actorType: roleCtx.isAgent ? 'agent' : 'user',
+      action: 'checkpoint_group_created',
+      category: 'activity',
+      parcelId: validated.parcelId,
+      meta: { groupId: res.group?.id || '', name: validated.name, checkpointsCount: res.checkpoints.length }
     });
     return { mode: 'created', group: res.group, checkpoints: res.checkpoints };
   }
@@ -1138,6 +1154,13 @@ export async function addCheckpointsBatchOrPropose(
 
   const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
   const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && roleCtx.landSettings?.frozen) {
+    throw new McpServiceError(
+      `Land ${groupRow.parcel_id} placements are currently frozen.`,
+      403,
+      { code: 'LAND_PLACEMENTS_FROZEN' }
+    );
+  }
   if (isExternalActor && editMode === 'restricted') {
     throw new McpServiceError(
       `Adding checkpoints is restricted on Land ${groupRow.parcel_id}.`,
@@ -3039,6 +3062,22 @@ export async function recordCheckpointCrossing(
         'UPDATE land_checkpoint_groups SET completion_count = completion_count + 1, updated_at = ? WHERE id = ?',
         [nowIso, cleanGroupId]
       );
+      await recordUserActionEvent(db, {
+        userId: roleCtx.actorSub,
+        actorType: roleCtx.isAgent ? 'agent' : 'user',
+        action: anyPreviewSim ? 'checkpoint_group_completed_sim' : 'checkpoint_group_completed',
+        category: 'activity',
+        parcelId: groupRow.parcel_id,
+        meta: {
+          groupId: cleanGroupId,
+          groupName: groupRow.name,
+          activityId: groupRow.activity_id || '',
+          actionType: groupRow.on_complete_action_type || 'notify',
+          passedCount,
+          requiredCount,
+          used2dShadowFallback: Boolean(used2dShadowFallback || priorShadowRow?.id)
+        }
+      });
     }
   }
 
