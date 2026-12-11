@@ -146,6 +146,12 @@ async function main() {
     return;
   }
 
+  if (cmd === 'activities' && positional[0] === 'demos') {
+    const res = await fetch(`${apiUrl}/api/activities/demos`);
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+
   if (cmd === 'prefab') {
     const out = generateVoxelPrefab({
       prefab: flags.type || flags.prefab || 'plinth',
@@ -464,7 +470,9 @@ async function main() {
     const out = await callMcpTool(apiUrl, token, 'list_proposals', {
       parcelId: flags.parcel || '',
       queueType: flags.queue || '',
-      status: flags.status || ''
+      status: flags.status || '',
+      proposerRole: flags.role || '',
+      activityId: flags.activity || ''
     });
     console.log(JSON.stringify(out, null, 2));
     return;
@@ -540,10 +548,50 @@ async function main() {
     }
     if (sub === 'validate' || sub === 'create') {
       const fs = await import('node:fs');
-      const raw = flags.file ? fs.readFileSync(flags.file, 'utf8') : flags.json || '{}';
-      const definition = JSON.parse(raw);
+      let definition;
+      if (flags.template) {
+        const { getActivityTemplate } = await import('../shared/activityTemplates.mjs');
+        const base = getActivityTemplate(flags.template);
+        if (!base) throw new Error(`Unknown template "${flags.template}".`);
+        definition = JSON.parse(JSON.stringify(base));
+        if (flags.title) definition.title = String(flags.title);
+        if (flags['target-parcel']) {
+          const dest = String(flags['target-parcel']).trim().toUpperCase();
+          if (definition.links?.[0]?.linkType === 'transport') definition.links[0].targetParcelId = dest;
+          if (definition.transports?.[0]) definition.transports[0].targetParcelId = dest;
+        }
+        if (flags.secret) {
+          const cmdTrig = (definition.triggers || []).find((t) => t.triggerType === 'chat_command');
+          if (cmdTrig) cmdTrig.chatCommand = String(flags.secret).trim();
+        }
+        if (flags.hint) {
+          const cmdTrig = (definition.triggers || []).find((t) => t.triggerType === 'chat_command');
+          if (cmdTrig) cmdTrig.unlockHint = String(flags.hint).trim();
+        }
+        if (flags.theme) {
+          definition.options = { ...(definition.options || {}), jamTheme: String(flags.theme).trim() };
+          if (definition.triggers?.[0]) {
+            definition.triggers[0].actionPayload = {
+              ...(definition.triggers[0].actionPayload || {}),
+              message: `Build Jam theme: ${String(flags.theme).trim()} — propose your remix!`
+            };
+          }
+        }
+        if (flags['ends-at']) {
+          definition.options = { ...(definition.options || {}), endsAt: String(flags['ends-at']).trim() };
+        }
+        if (flags.replayable) {
+          definition.options = { ...(definition.options || {}), replayablePerVisit: true };
+        }
+      } else {
+        const raw = flags.file ? fs.readFileSync(flags.file, 'utf8') : flags.json || '{}';
+        definition = JSON.parse(raw);
+      }
       const toolName = sub === 'validate' ? 'validate_activity' : 'create_activity';
-      const args = sub === 'validate' ? { definition } : { parcelId: flags.parcel, definition };
+      const args =
+        sub === 'validate'
+          ? { definition }
+          : { parcelId: flags.parcel, definition, proposeOnly: Boolean(flags['propose-only']) };
       const out = await callMcpTool(apiUrl, token, toolName, args);
       console.log(JSON.stringify(out, null, 2));
       return;

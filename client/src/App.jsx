@@ -45,11 +45,17 @@ import { installWebMcpTools } from './utils/webMcpBridge.js';
 import { setDetectedRegionCountry } from './utils/measurementUnits.js';
 import { loadUserActionHistory, recordUserAction } from './utils/userHistory.js';
 import { markWhatsNewReleaseSeen } from './utils/whatsNewSeen.js';
+import { parsePlayLocation } from '../../shared/activityDemoSpecs.mjs';
 
 const DesktopHub = lazy(() => import('./components/DesktopHub.jsx'));
 const MobileStudio = lazy(() => import('./components/MobileStudio.jsx'));
 const WhatsNewPage = lazy(() => import('./components/WhatsNewPage.jsx'));
 const DaoGuidePage = lazy(() => import('./components/DaoGuidePage.jsx'));
+const PlayDemosPage = lazy(() => import('./components/play/PlayDemosPage.jsx'));
+
+export function isPlayDemoLocation(loc = typeof window !== 'undefined' ? window.location : null) {
+  return parsePlayLocation(loc).isPlay;
+}
 
 export function isDaoGuideLocation(loc = typeof window !== 'undefined' ? window.location : null) {
   if (!loc) return false;
@@ -84,7 +90,8 @@ function isDirectLinkLocation() {
 export default function App() {
   const isWhatsNew = useMemo(() => isWhatsNewLocation(), []);
   const isDaoGuide = useMemo(() => isDaoGuideLocation(), []);
-  const isStandaloneGuide = isWhatsNew || isDaoGuide;
+  const isPlayDemo = useMemo(() => isPlayDemoLocation(), []);
+  const isStandaloneGuide = isWhatsNew || isDaoGuide || isPlayDemo;
   const [config, setConfig] = useState(null);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(() => !isStandaloneGuide);
@@ -484,6 +491,17 @@ export default function App() {
       <Suspense fallback={lazyFallback}>
         <DaoGuidePage user={user} />
       </Suspense>
+    );
+  }
+
+  if (isPlayDemo) {
+    return (
+      <>
+        <Suspense fallback={lazyFallback}>
+          <PlayDemosPage user={user} onRequestSignIn={() => setDirectLoginOpen(true)} />
+        </Suspense>
+        {directLoginModal}
+      </>
     );
   }
 

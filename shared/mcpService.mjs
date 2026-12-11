@@ -69,6 +69,15 @@ import {
   updateUserStarredLand
 } from './starredLandsService.mjs';
 import {
+  evaluateOnLandPresence,
+  evaluateParcelChatCommand,
+  getUserActivityProgress,
+  listUserActivityBadges,
+  recordUserActivityInteraction,
+  resolveEffectiveActivityReward
+} from './activityProgressService.mjs';
+import { PLAY_DEMO_SPECS } from './activityDemoSpecs.mjs';
+import {
   addLandChatWhitelistMember,
   addLandContributor,
   applyCreateSculptureOnLand,
@@ -423,7 +432,8 @@ export async function handleMcpJsonRpc(
       propose_transport: 'transport_propose',
       execute_transport: 'transport_execute',
       register_consensus_key: 'proposal_create',
-      create_activity: 'activity_create'
+      create_activity: 'activity_create',
+      submit_land_chat_command: 'trigger_fire'
     };
     let domainScope = MCP_TOOL_ABUSE_SCOPE[toolName] || '';
     if (toolName === 'land_chat') {
@@ -1559,7 +1569,7 @@ export async function handleMcpJsonRpc(
         isAgentRequest: true,
         pairing,
         includeHidden: Boolean(args.includeHidden),
-        unlockedTriggerIds: Array.isArray(args.unlockedTriggerIds) ? args.unlockedTriggerIds : []
+        verifiedOnLand: false
       });
     } else if (toolName === 'delete_link') {
       toolResult = await deleteLinkOrPropose(db, {
@@ -1575,6 +1585,8 @@ export async function handleMcpJsonRpc(
         queueType: args.queueType || '',
         status: args.status || '',
         proposerSub: args.mineOnly ? ownerUser?.id || '' : '',
+        proposerRole: args.proposerRole || '',
+        activityId: args.activityId || '',
         limit: args.limit || 50
       });
     } else if (toolName === 'get_proposal_status') {
@@ -1713,6 +1725,7 @@ export async function handleMcpJsonRpc(
         parcelId: args.parcelId,
         definition: args.definition || {},
         materializePrimitives: args.materializePrimitives !== false,
+        proposeOnly: Boolean(args.proposeOnly),
         user: ownerUser,
         isAgentRequest: true,
         pairing,
@@ -1731,6 +1744,28 @@ export async function handleMcpJsonRpc(
       toolResult = listActivityTemplates({
         category: args.category || '',
         difficulty: args.difficulty || ''
+      });
+    } else if (toolName === 'list_play_demos') {
+      toolResult = {
+        hubUrl: 'https://spray.land/play',
+        demos: PLAY_DEMO_SPECS.map((d) => ({
+          ...d,
+          url: `https://spray.land/play/${d.slug}`
+        })),
+        total: PLAY_DEMO_SPECS.length
+      };
+    } else if (toolName === 'submit_land_chat_command') {
+      toolResult = await evaluateParcelChatCommand(db, {
+        parcelId: args.parcelId,
+        command: args.command || '',
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing
+      });
+    } else if (toolName === 'list_user_activity_badges') {
+      toolResult = await listUserActivityBadges(db, {
+        userSub: ownerUser?.id || ownerUser?.sub || '',
+        limit: args.limit || 40
       });
     } else {
       throw new McpServiceError(`Unknown MCP tool: ${toolName}`, 404);
@@ -1761,3 +1796,12 @@ export async function handleMcpJsonRpc(
 
   throw new McpServiceError(`Unsupported MCP method: ${method}`, 400);
 }
+
+export {
+  evaluateOnLandPresence,
+  evaluateParcelChatCommand,
+  getUserActivityProgress,
+  listUserActivityBadges,
+  recordUserActivityInteraction,
+  resolveEffectiveActivityReward
+};

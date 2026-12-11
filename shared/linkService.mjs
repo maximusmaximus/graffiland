@@ -448,7 +448,9 @@ export async function listLinks(
     isAgentRequest = false,
     pairing = null,
     includeHidden = false,
-    unlockedTriggerIds = []
+    unlockedTriggerIds = [],
+    unlockedLinkIds = [],
+    verifiedOnLand = false
   }
 ) {
   const roleCtx = await resolveActorLandRole(db, {
@@ -461,6 +463,20 @@ export async function listLinks(
   const canSeeHidden =
     Boolean(includeHidden) && (roleCtx.isLandholderPreDao || roleCtx.isDaoMember);
   const unlockedSet = new Set((unlockedTriggerIds || []).map((x) => String(x || '').trim()));
+  const unlockedLinkSet = new Set((unlockedLinkIds || []).map((x) => String(x || '').trim()));
+
+  // Include server-persisted per-user hidden link unlocks (never relying solely on query strings)
+  if (roleCtx.actorSub) {
+    const dbUnlocks = await db
+      .all(
+        'SELECT link_id FROM entity_link_user_unlocks WHERE parcel_id = ? AND user_sub = ?',
+        [roleCtx.parcel.parcelId, roleCtx.actorSub]
+      )
+      .catch(() => []);
+    for (const u of dbUnlocks || []) {
+      if (u?.link_id) unlockedLinkSet.add(String(u.link_id));
+    }
+  }
 
   const cleanSculptureId = String(sculptureId || '').trim();
   const rows = cleanSculptureId
@@ -473,18 +489,33 @@ export async function listLinks(
         [roleCtx.parcel.parcelId]
       );
 
+  const isManager = !roleCtx.isAgent && (roleCtx.isLandholderPreDao || roleCtx.isDaoMember);
   const links = [];
   let hiddenCount = 0;
 
   for (const row of rows || []) {
     if (row.is_hidden) {
-      const unlocked = Boolean(row.unlock_trigger_id && unlockedSet.has(row.unlock_trigger_id));
+      const unlocked =
+        unlockedLinkSet.has(String(row.id)) ||
+        Boolean(row.unlock_trigger_id && unlockedSet.has(row.unlock_trigger_id));
       if (!canSeeHidden && !unlocked) {
         hiddenCount += 1;
         continue;
       }
     }
-    links.push(serializeLinkRow(row));
+    const serialized = serializeLinkRow(row);
+    const fullResLocked =
+      serialized.media.fullResPolicy === 'on_land_unlock' && !verifiedOnLand && !isManager;
+    if (fullResLocked) {
+      serialized.media.fullResUrl = '';
+      serialized.media.fullResLocked = true;
+      if (serialized.linkType === 'old_medium' || serialized.linkType === 'media') {
+        serialized.targetUrl = '';
+      }
+    } else {
+      serialized.media.fullResLocked = false;
+    }
+    links.push(serialized);
   }
 
   return {

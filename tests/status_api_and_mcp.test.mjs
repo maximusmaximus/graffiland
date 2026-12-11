@@ -189,7 +189,7 @@ describe('Public Status API, Probe History, MCP Status Tools & Discovery', () =>
 
   test('4 new public MCP status tools execute with zero auth while protected tools still enforce auth', async () => {
     const db = createSeededStatusDb();
-    assert.equal(MCP_TOOLS.length, 64);
+    assert.equal(MCP_TOOLS.length, 67);
 
     const callAnon = (name, args = {}) =>
       handleMcpJsonRpc(db, {
