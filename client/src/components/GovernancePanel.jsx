@@ -69,6 +69,12 @@ const QUEUE_FILTER_OPTIONS = [
     label: 'Activity',
     emoji: '🎮',
     hint: 'Playable games, quests, and interactive activities proposed for a land.'
+  },
+  {
+    key: 'checkpoint',
+    label: 'Checkpoints',
+    emoji: '🚩',
+    hint: 'Spatial checkpoint courses and pass-through gate zones proposed for a land.'
   }
 ];
 
@@ -79,7 +85,8 @@ const QUEUE_LABELS = {
   dao_config: 'DAO Config',
   dao_treasury: 'Treasury',
   transport: 'Transport',
-  activity: 'Activity'
+  activity: 'Activity',
+  checkpoint: 'Checkpoints'
 };
 
 const QUEUE_DESCRIPTIONS = {
@@ -89,7 +96,8 @@ const QUEUE_DESCRIPTIONS = {
   dao_config: 'Changes governance rules, editing mode, or on-land presence requirements for this Land DAO.',
   dao_treasury: 'Spends shared Land DAO treasury funds once enough members vote Accept.',
   transport: 'Moves a 3D object between lands and lets you choose whether its Triggers and Links stay attached.',
-  activity: 'Deploys or updates a playable Activity (such as a hunt or interactive game) on this land.'
+  activity: 'Deploys or updates a playable Activity (such as a hunt or interactive game) on this land.',
+  checkpoint: 'Creates, expands, or updates Spatial Checkpoint gate courses on this land.'
 };
 
 function formatStatusBadge(status) {

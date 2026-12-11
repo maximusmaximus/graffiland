@@ -229,6 +229,8 @@ export default function MobileStudio({
   const [activityBuilderTemplate, setActivityBuilderTemplate] = useState(null);
   const [arLandTriggers, setArLandTriggers] = useState([]);
   const [arLandLinks, setArLandLinks] = useState([]);
+  const [arCheckpointCourse, setArCheckpointCourse] = useState(null);
+  const [arCheckpointBump, setArCheckpointBump] = useState(0);
   const firedProximityTriggersRef = useRef(new Set());
   const [archiveOpen, setArchiveOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
@@ -4826,6 +4828,95 @@ export default function MobileStudio({
     };
   }, [arActiveParcelId, arIsInsideActiveLand, pol.location?.lat, pol.location?.lng]);
 
+  // Primitive 2.7: Auto-load the active Land's best unlocked Spatial Checkpoint course into AR view
+  useEffect(() => {
+    if (!arActiveParcelId || typeof api.listCheckpointGroups !== 'function') {
+      setArCheckpointCourse(null);
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const grpRes = await api.listCheckpointGroups(arActiveParcelId, { limit: 25 });
+        if (cancelled) return;
+        const groups = Array.isArray(grpRes?.groups) ? grpRes.groups : [];
+        const eligible = groups.filter(
+          (g) => g && g.enabled !== false && Number(g.checkpointCount || 0) > 0 && g.prerequisiteMet !== false
+        );
+        if (eligible.length === 0) {
+          setArCheckpointCourse(null);
+          return;
+        }
+        const chosen =
+          eligible.find((g) => g.myProgress?.status === 'in_progress') ||
+          eligible.find((g) => g.myProgress?.status !== 'completed') ||
+          eligible.find((g) => g.repeatable) ||
+          eligible[0];
+
+        // Paginate smoothly up to 2,000 checkpoints for fast client-side spatial LOD evaluation
+        const MAX_CLIENT_CPS = 2000;
+        const PAGE_LIMIT = 200;
+        const loadedCheckpoints = [];
+        let offset = 0;
+        let hasMore = true;
+        let resolvedVolume = grpRes?.parcelVolume || null;
+        while (hasMore && loadedCheckpoints.length < MAX_CLIENT_CPS) {
+          const cpRes = await api.listCheckpoints(chosen.id, { offset, limit: PAGE_LIMIT });
+          if (cancelled) return;
+          if (!resolvedVolume && cpRes?.parcelVolume) resolvedVolume = cpRes.parcelVolume;
+          const batch = Array.isArray(cpRes?.checkpoints) ? cpRes.checkpoints : [];
+          loadedCheckpoints.push(...batch);
+          hasMore = Boolean(cpRes?.hasMore) && batch.length > 0;
+          offset += batch.length;
+        }
+        const progRes = await api.getCheckpointProgress(chosen.id).catch(() => ({ progress: chosen.myProgress || null }));
+        if (cancelled) return;
+        setArCheckpointCourse({
+          parcelId: arActiveParcelId,
+          group: chosen,
+          checkpoints: loadedCheckpoints,
+          parcelVolume: resolvedVolume,
+          progress: progRes?.progress || chosen.myProgress || null,
+          showParabolicArc: chosen.completionMode === 'all_ordered'
+        });
+      } catch {
+        if (!cancelled) setArCheckpointCourse(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [arActiveParcelId, arCheckpointBump]);
+
+  const handleArCheckpointCourseEvent = useCallback(
+    (evt) => {
+      if (!evt) return;
+      if (evt.type === 'local_pass' && evt.checkpoint) {
+        const msg =
+          evt.checkpoint.onPassMessage ||
+          `🚩 Passed ${evt.checkpoint.label} (${evt.info?.passedCount || 0}/${evt.info?.total || 0})`;
+        notifySettingsSaved(msg);
+      } else if (evt.type === 'sync_result' && evt.result?.completedNow) {
+        const actMsg =
+          evt.result?.activationResult?.message ||
+          `All checkpoints cleared on ${arActiveParcelId}!`;
+        notifySettingsSaved(`⚡ ${actMsg}`);
+        // Auto-refresh Land triggers/links & promote chained Stage 2 checkpoint group immediately
+        setArCheckpointBump((n) => n + 1);
+        if (arActiveParcelId && typeof api.listTriggers === 'function') {
+          Promise.all([
+            api.listTriggers(arActiveParcelId).catch(() => null),
+            api.listLinks(arActiveParcelId).catch(() => null)
+          ]).then(([tRes, lRes]) => {
+            if (Array.isArray(tRes?.triggers)) setArLandTriggers(tRes.triggers);
+            if (Array.isArray(lRes?.links)) setArLandLinks(lRes.links);
+          });
+        }
+      }
+    },
+    [arActiveParcelId]
+  );
+
   const handleFireArTrigger = async (trg) => {
     if (!trg?.id || typeof api.fireTrigger !== 'function') return;
     triggerHaptic('tap');
@@ -5280,6 +5371,8 @@ export default function MobileStudio({
         onVideoMounted={pol.reattachVideoStream}
         onCameraRefreshNeeded={pol.refreshCamera}
         onArLandGuidance={ar.setArLandGuidance}
+        activeCheckpointCourse={arCheckpointCourse}
+        onCheckpointCourseEvent={handleArCheckpointCourseEvent}
         fadeOtherItemsRef={fadeOtherItemsRef}
         isolatePublishArt={isolatePublishArt}
         isolatePublishArtRef={isolatePublishArtRef}

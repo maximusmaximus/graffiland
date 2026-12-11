@@ -458,6 +458,47 @@ export default function ConsensusKeyModal({
                     <h3 className="gov-prop-title">{k.name}</h3>
                     {k.description && <p className="gov-prop-summary">{k.description}</p>}
 
+                    {/* Optional Spatial Checkpoint Perimeter Gate Arming Bar */}
+                    {k.checkpointGate && (
+                      <div
+                        className="consensus-meter-box"
+                        data-testid={`consensus-checkpoint-gate-${k.id}`}
+                        style={{ marginBottom: 8 }}
+                      >
+                        <div className="consensus-meter-head">
+                          <span>
+                            🚩 Perimeter Gate:{' '}
+                            <strong>
+                              {k.checkpointGate.passedCount}/{k.checkpointGate.requiredCount}
+                            </strong>{' '}
+                            angles cleared
+                          </span>
+                          <span className="mono">
+                            {k.checkpointGate.armed ? '✅ ARMED' : '🔒 Walk zones to arm'}
+                          </span>
+                        </div>
+                        <div className="gov-quorum-bar" aria-label="Checkpoint perimeter arming progress">
+                          <div
+                            className="gov-quorum-fill"
+                            style={{
+                              width: `${
+                                k.checkpointGate.requiredCount > 0
+                                  ? Math.min(
+                                      100,
+                                      Math.round(
+                                        (k.checkpointGate.passedCount /
+                                          k.checkpointGate.requiredCount) *
+                                          100
+                                      )
+                                    )
+                                  : 0
+                              }%`
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     {/* Live Multi-Camera Quorum Meter */}
                     <div className="consensus-meter-box">
                       <div className="consensus-meter-head">

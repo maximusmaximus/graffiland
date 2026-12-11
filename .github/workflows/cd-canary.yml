@@ -117,6 +117,7 @@ jobs:
           retry_d1 run_d1_alter_cmd "ALTER TABLE users ADD COLUMN show_agent_names INTEGER NOT NULL DEFAULT 0;"
           retry_d1 run_d1_alter_cmd "ALTER TABLE sculpture_layers ADD COLUMN agent_name TEXT NOT NULL DEFAULT '';"
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0023_user_tried_features.sql --yes
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0023_spatial_checkpoints.sql --yes
           retry_d1 run_d1_alter_cmd "ALTER TABLE land_volumes ADD COLUMN anchor_altitude_msl_m REAL;"
           retry_d1 run_d1_alter_cmd "ALTER TABLE land_volumes ADD COLUMN altitude_accuracy_m REAL;"
           retry_d1 run_d1_alter_cmd "ALTER TABLE land_volumes ADD COLUMN altitude_source TEXT NOT NULL DEFAULT '';"

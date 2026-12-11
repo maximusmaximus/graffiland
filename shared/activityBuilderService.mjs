@@ -44,6 +44,18 @@ import {
   validatePhysicalKeyInput
 } from './consensusKeyService.mjs';
 import { createProposal } from './proposalQueueService.mjs';
+import {
+  CHECKPOINT_ACTION_TYPES,
+  CHECKPOINT_COMPLETION_MODES,
+  CHECKPOINT_PRESENCE_MODES,
+  CHECKPOINT_SHAPES,
+  CHECKPOINT_VISIBILITIES,
+  MAX_CHECKPOINTS_PER_BATCH,
+  extractParcelVolumeMetrics,
+  insertCheckpointGroupRecord,
+  validateCheckpointGroupInput,
+  validateSingleCheckpointInput
+} from './checkpointService.mjs';
 
 export const ACTIVITY_SCHEMA_VERSION = 'spray-activity-v1';
 
@@ -55,6 +67,7 @@ export const ACTIVITY_CATEGORIES = Object.freeze([
   'collaborative_build',
   'consensus_key',
   'physics_blueprint',
+  'checkpoint_course',
   'custom'
 ]);
 
@@ -289,6 +302,111 @@ export function validateActivityDefinition(rawDef = {}) {
     });
   }
 
+  // Validate optional checkpointGroups[] (unlimited total via batch endpoint; up to 200 inline per group)
+  const rawCpGroups = Array.isArray(rawDef.checkpointGroups) ? rawDef.checkpointGroups : [];
+  const checkpointGroups = [];
+  let totalInlineCheckpoints = 0;
+  for (let i = 0; i < rawCpGroups.length; i += 1) {
+    const cg = rawCpGroups[i] || {};
+    const cMode = String(cg.completionMode || 'all_any_order').trim().toLowerCase();
+    if (!CHECKPOINT_COMPLETION_MODES.includes(cMode)) {
+      errors.push(`checkpointGroups[${i}].completionMode "${cg.completionMode}" is invalid.`);
+    }
+    const vis = String(cg.visibility || 'visible').trim().toLowerCase();
+    if (!CHECKPOINT_VISIBILITIES.includes(vis)) {
+      errors.push(`checkpointGroups[${i}].visibility "${cg.visibility}" is invalid.`);
+    }
+    const pMode = String(cg.presenceMode || 'gps_or_ar').trim().toLowerCase();
+    if (!CHECKPOINT_PRESENCE_MODES.includes(pMode)) {
+      errors.push(`checkpointGroups[${i}].presenceMode "${cg.presenceMode}" is invalid.`);
+    }
+    const aType = String(cg.onCompleteActionType || 'notify').trim().toLowerCase();
+    if (!CHECKPOINT_ACTION_TYPES.includes(aType)) {
+      errors.push(
+        `checkpointGroups[${i}].onCompleteActionType "${cg.onCompleteActionType}" is invalid.`
+      );
+    }
+    const rawCps = Array.isArray(cg.checkpoints) ? cg.checkpoints : [];
+    if (rawCps.length > MAX_CHECKPOINTS_PER_BATCH) {
+      errors.push(
+        `checkpointGroups[${i}].checkpoints has ${rawCps.length} inline items (max ${MAX_CHECKPOINTS_PER_BATCH} inline; append unlimited more via POST /api/checkpoint-groups/:groupId/checkpoints/batch).`
+      );
+    }
+    const normCps = rawCps.slice(0, MAX_CHECKPOINTS_PER_BATCH).map((cp, ci) => {
+      const shp = String(cp?.shape || 'cylinder').trim().toLowerCase();
+      if (!CHECKPOINT_SHAPES.includes(shp)) {
+        errors.push(`checkpointGroups[${i}].checkpoints[${ci}].shape "${cp?.shape}" is invalid.`);
+      }
+      return {
+        sortOrder: Math.max(0, Math.floor(Number(cp?.sortOrder ?? ci))),
+        label: String(cp?.label || `Checkpoint ${ci + 1}`).trim().slice(0, 64),
+        hint: String(cp?.hint || '').trim().slice(0, 160),
+        color: String(cp?.color || '#00f0ff').trim().slice(0, 16),
+        shape: CHECKPOINT_SHAPES.includes(shp) ? shp : 'cylinder',
+        dx: Number(cp?.dx ?? 0) || 0,
+        dy: Number(cp?.dy ?? 0) || 0,
+        dz: Number(cp?.dz ?? 0) || 0,
+        radiusM: Math.max(0.5, Math.min(60, Number(cp?.radiusM ?? 2.0) || 2.0)),
+        widthM: Math.max(0.5, Math.min(120, Number(cp?.widthM ?? 2.5) || 2.5)),
+        depthM: Math.max(0.2, Math.min(120, Number(cp?.depthM ?? (shp === 'gate_plane' ? 0.5 : 2.5)) || 2.5)),
+        heightM: Math.max(0.5, Math.min(120, Number(cp?.heightM ?? 3.0) || 3.0)),
+        yawDeg: Number(cp?.yawDeg ?? 0) || 0,
+        oneWay: Boolean(cp?.oneWay),
+        dwellMs: Math.max(0, Math.min(60000, Math.floor(Number(cp?.dwellMs ?? 0) || 0))),
+        requireAltitudeMatch: Boolean(cp?.requireAltitudeMatch),
+        onPassMessage: String(cp?.onPassMessage || '').trim().slice(0, 160),
+        onPassHapticMs: Math.max(0, Math.min(200, Math.floor(Number(cp?.onPassHapticMs ?? 22))))
+      };
+    });
+    totalInlineCheckpoints += normCps.length;
+    const reqCount = Math.max(0, Math.floor(Number(cg.requiredCount ?? 0) || 0));
+    if (cMode === 'k_of_n' && reqCount < 1) {
+      errors.push(`checkpointGroups[${i}] with completionMode "k_of_n" requires requiredCount >= 1.`);
+    }
+    checkpointGroups.push({
+      name: String(cg.name || `Checkpoint Course ${i + 1}`).trim().slice(0, 80),
+      description: String(cg.description || '').slice(0, 360),
+      completionMode: CHECKPOINT_COMPLETION_MODES.includes(cMode) ? cMode : 'all_any_order',
+      requiredCount: reqCount,
+      resetWindowSec: Math.max(0, Math.min(86400 * 7, Math.floor(Number(cg.resetWindowSec ?? 0) || 0))),
+      repeatable: Boolean(cg.repeatable),
+      cooldownSec: Math.max(0, Math.min(86400, Math.floor(Number(cg.cooldownSec ?? 0) || 0))),
+      visibility: CHECKPOINT_VISIBILITIES.includes(vis) ? vis : 'visible',
+      presenceMode: CHECKPOINT_PRESENCE_MODES.includes(pMode) ? pMode : 'gps_or_ar',
+      maxSpeedMps: Math.max(0, Math.min(50, Number(cg.maxSpeedMps ?? 15.0))),
+      onCompleteActionType: CHECKPOINT_ACTION_TYPES.includes(aType) ? aType : 'notify',
+      onCompleteTargetId: String(cg.onCompleteTargetId || '').trim().slice(0, 128),
+      onCompletePayload:
+        cg.onCompletePayload && typeof cg.onCompletePayload === 'object' ? cg.onCompletePayload : {},
+      targetTriggerIndex:
+        cg.targetTriggerIndex !== undefined && cg.targetTriggerIndex !== null
+          ? Number(cg.targetTriggerIndex)
+          : null,
+      targetLinkIndex:
+        cg.targetLinkIndex !== undefined && cg.targetLinkIndex !== null
+          ? Number(cg.targetLinkIndex)
+          : null,
+      targetConsensusKeyIndex:
+        cg.targetConsensusKeyIndex !== undefined && cg.targetConsensusKeyIndex !== null
+          ? Number(cg.targetConsensusKeyIndex)
+          : null,
+      targetCheckpointGroupIndex:
+        cg.targetCheckpointGroupIndex !== undefined && cg.targetCheckpointGroupIndex !== null
+          ? Number(cg.targetCheckpointGroupIndex)
+          : null,
+      prerequisiteGroupIndex:
+        cg.prerequisiteGroupIndex !== undefined && cg.prerequisiteGroupIndex !== null
+          ? Number(cg.prerequisiteGroupIndex)
+          : null,
+      revealLinkIndex:
+        cg.revealLinkIndex !== undefined && cg.revealLinkIndex !== null
+          ? Number(cg.revealLinkIndex)
+          : null,
+      gateConsensusKey: Boolean(cg.gateConsensusKey),
+      checkpoints: normCps
+    });
+  }
+
   // Validate rewards[]
   const rawRewards = Array.isArray(rawDef.rewards) ? rawDef.rewards : [];
   const rewards = rawRewards.slice(0, 10).map((r, i) => {
@@ -315,10 +433,11 @@ export function validateActivityDefinition(rawDef = {}) {
     links.length === 0 &&
     transports.length === 0 &&
     consensusKeys.length === 0 &&
+    checkpointGroups.length === 0 &&
     steps.length === 0
   ) {
     errors.push(
-      'Activity must include at least one primitive (trigger, link, transport, consensusKey) or player step.'
+      'Activity must include at least one primitive (trigger, link, transport, consensusKey, checkpointGroup) or player step.'
     );
   }
 
@@ -367,6 +486,7 @@ export function validateActivityDefinition(rawDef = {}) {
     transports,
     consensusKeys,
     options,
+    ...(checkpointGroups.length > 0 ? { checkpointGroups } : {}),
     rewards,
     steps,
     physicsMeta,
@@ -380,6 +500,8 @@ export function validateActivityDefinition(rawDef = {}) {
     linksCount: links.length,
     transportsCount: transports.length,
     consensusKeysCount: consensusKeys.length,
+    checkpointGroupsCount: checkpointGroups.length,
+    checkpointsCount: totalInlineCheckpoints,
     rewardsCount: rewards.length,
     stepsCount: steps.length,
     hasPhysicsHooks: physicsMeta.gravityEnabled || handInteraction.interactionMode !== 'none'
@@ -458,11 +580,13 @@ export async function insertAndMaterializeActivity(
     });
   }
 
+  const id = generateFrameworkId('act');
   const def = check.normalized;
   const materialized = {
     triggers: [],
     links: [],
-    consensusKeys: []
+    consensusKeys: [],
+    checkpointGroups: []
   };
 
   if (materializePrimitives) {
@@ -545,9 +669,102 @@ export async function insertAndMaterializeActivity(
         // Keep resilient
       }
     }
+
+    const defCpGroups = Array.isArray(def.checkpointGroups) ? def.checkpointGroups : [];
+    if (defCpGroups.length > 0) {
+      const parcelVol = extractParcelVolumeMetrics(parcel);
+      /** @type {Array<{ groupId: string, defGroup: any }>} */
+      const createdGroups = [];
+      for (const cg of defCpGroups) {
+        try {
+          let resolvedTargetId = String(cg.onCompleteTargetId || '');
+          if (cg.targetTriggerIndex !== null && materialized.triggers[cg.targetTriggerIndex]) {
+            resolvedTargetId = materialized.triggers[cg.targetTriggerIndex];
+          } else if (cg.targetLinkIndex !== null && materialized.links[cg.targetLinkIndex]) {
+            resolvedTargetId = materialized.links[cg.targetLinkIndex];
+          } else if (
+            cg.targetConsensusKeyIndex !== null &&
+            materialized.consensusKeys[cg.targetConsensusKeyIndex]
+          ) {
+            resolvedTargetId = materialized.consensusKeys[cg.targetConsensusKeyIndex];
+          }
+          const resolvedPayload = { ...(cg.onCompletePayload || {}) };
+          if (cg.revealLinkIndex !== null && materialized.links[cg.revealLinkIndex]) {
+            resolvedPayload.revealLinkId = materialized.links[cg.revealLinkIndex];
+          }
+          const scaledCheckpoints = (cg.checkpoints || []).map((cp, ci) =>
+            validateSingleCheckpointInput(cp, {
+              parcelVolume: parcelVol,
+              defaultOrder: ci,
+              autoScaleToParcel: true
+            })
+          );
+          const vGroup = await validateCheckpointGroupInput(db, {
+            parcelId: parcel.parcelId,
+            input: {
+              ...cg,
+              activityId: id,
+              onCompleteTargetId: resolvedTargetId,
+              onCompletePayload: resolvedPayload,
+              checkpoints: []
+            }
+          });
+          vGroup.checkpoints = scaledCheckpoints;
+          const res = await insertCheckpointGroupRecord(db, {
+            validated: vGroup,
+            createdBySub,
+            createdByRole
+          });
+          materialized.checkpointGroups.push(res.group.id);
+          createdGroups.push({ groupId: res.group.id, defGroup: cg });
+
+          // If this checkpoint gate arms a materialized Physical Consensus Key, bind it back
+          if (
+            cg.onCompleteActionType === 'unlock_consensus_key' &&
+            cg.gateConsensusKey &&
+            resolvedTargetId
+          ) {
+            const pkRow = await db
+              .get('SELECT outcome_payload_json FROM physical_key_objects WHERE id = ?', [
+                resolvedTargetId
+              ])
+              .catch(() => null);
+            if (pkRow) {
+              const pkPayload = parseJsonSafe(pkRow.outcome_payload_json, {});
+              pkPayload.requiredCheckpointGroupId = res.group.id;
+              await db.run(
+                'UPDATE physical_key_objects SET outcome_payload_json = ?, updated_at = ? WHERE id = ?',
+                [JSON.stringify(pkPayload), new Date().toISOString(), resolvedTargetId]
+              );
+            }
+          }
+        } catch {
+          // Keep resilient for draft/blueprint checkpoint groups
+        }
+      }
+
+      // Second pass: wire cross-group chaining (targetCheckpointGroupIndex & prerequisiteGroupIndex)
+      const wireNow = new Date().toISOString();
+      for (const entry of createdGroups) {
+        const { groupId, defGroup } = entry;
+        const tIdx = defGroup.targetCheckpointGroupIndex;
+        const pIdx = defGroup.prerequisiteGroupIndex;
+        if (tIdx !== null && materialized.checkpointGroups[tIdx]) {
+          await db.run(
+            'UPDATE land_checkpoint_groups SET on_complete_target_id = ?, updated_at = ? WHERE id = ?',
+            [materialized.checkpointGroups[tIdx], wireNow, groupId]
+          );
+        }
+        if (pIdx !== null && materialized.checkpointGroups[pIdx]) {
+          await db.run(
+            'UPDATE land_checkpoint_groups SET required_prerequisite_group_id = ?, updated_at = ? WHERE id = ?',
+            [materialized.checkpointGroups[pIdx], wireNow, groupId]
+          );
+        }
+      }
+    }
   }
 
-  const id = generateFrameworkId('act');
   const now = new Date().toISOString();
   const slug = slugifyTitle(def.title) || id;
   const scrubbedDef = {
