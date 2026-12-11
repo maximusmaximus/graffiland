@@ -139,6 +139,35 @@ import {
   ingestTelemetryBatch,
   rollupAndPruneTelemetry
 } from '../../shared/telemetryService.mjs';
+import { reportWorkerExceptionToSentry } from '../../shared/observabilityScrub.mjs';
+import { handleUxAgentMcpJsonRpc } from '../../shared/uxAgentMcpService.mjs';
+import {
+  addUxAgentCredential,
+  computeAndStorePostShipDeltas,
+  exchangeUxAgentToken,
+  expireStaleUxAgentLeasesAndClaims,
+  getUxAgentDetail,
+  getUxAgentGuardrails,
+  getUxAgentMatrixCsv,
+  getUxAgentRecertificationQueue,
+  listUxAgentRequests,
+  listUxAgents,
+  listUxFeedbackClusters,
+  previewRedactedInboxPromotion,
+  promoteInboxMessageToUxCluster,
+  recordUxProposalOutcome,
+  registerUxAgent,
+  reviewUxAgentRequest,
+  revokeUxAgentCredential,
+  setGlobalUxAgentPause,
+  setUxAgentStatus,
+  syncGitHubIssuesToClusters,
+  terminateUxAgentSession,
+  testUxAgentPath,
+  transferUxAgentOwner,
+  updateUxAgentGrant,
+  updateUxAgentGuardrails
+} from '../../shared/uxAgentService.mjs';
 import {
   resolveGooglePlaceDetails,
   reverseGeocodeLocation,
@@ -7871,7 +7900,7 @@ export default {
             parcelId: effectiveParcelId,
             detail: err?.message || 'Worker publish pipeline failure'
           }).catch(() => {});
-          throw err;
+      throw err;
         }
 
         await recordOpsEvent(d1Adapter, {
@@ -8288,6 +8317,82 @@ export default {
     }
 
     // =========================================================================
+    // Isolated UX Evolution Agent Auth & Scoped MCP Gateway (`/api/ux-agent/*`)
+    // Strictly separated from `/api/admin/*` and 14-day self-registered steward wallets.
+    // =========================================================================
+    if (pathname === '/api/ux-agent/auth/token' && request.method === 'POST') {
+      try {
+        const body = await request.json().catch(() => ({}));
+        const grantType = String(body?.grant_type || 'client_credentials');
+        let verifiedCfAccessClientId = '';
+        if (grantType === 'cf_service_token') {
+          if (!cfg.cfAccessConfigured) {
+            return jsonResponse(
+              { error: 'Cloudflare Access is not configured for cf_service_token exchange.', code: 'CF_ACCESS_NOT_CONFIGURED' },
+              503,
+              request
+            );
+          }
+          const assertion = String(request.headers.get('Cf-Access-Jwt-Assertion') || '').trim();
+          const cfRes = await verifyCloudflareAccessJwt(assertion, {
+            teamDomain: cfg.cfAccessTeamDomain,
+            audience: cfg.cfAccessAud
+          });
+          if (!cfRes.valid || !cfRes.isServiceToken) {
+            return jsonResponse({ error: 'Valid Cloudflare Access Service Token required.', code: 'CF_ACCESS_REQUIRED' }, 401, request);
+          }
+          verifiedCfAccessClientId = String(cfRes.commonName || request.headers.get('CF-Access-Client-Id') || '').trim();
+        }
+        const ipHash = await hashClientIp(clientIp, String(cfg.sessionSecret || 'sprayland').slice(0, 16));
+        const oidcAllowedIssuers = String(env.UX_OIDC_ALLOWED_ISSUERS || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const out = await exchangeUxAgentToken(d1Adapter, {
+          grantType,
+          clientId: String(body?.client_id || ''),
+          clientSecret: String(body?.client_secret || ''),
+          agentSlug: String(body?.agent_slug || ''),
+          assertion: String(body?.assertion || body?.subject_token || ''),
+          clientAssertion: String(body?.client_assertion || ''),
+          clientAssertionType: String(body?.client_assertion_type || ''),
+          oidcAllowedIssuers: oidcAllowedIssuers.length > 0 ? oidcAllowedIssuers : null,
+          verifiedCfAccessClientId,
+          clientVersion: String(body?.client_version || request.headers.get('User-Agent') || '').slice(0, 64),
+          skillVersion: String(body?.skill_version || '').slice(0, 24),
+          ipHash,
+          cfColo: String(request.cf?.colo || ''),
+          jwtSecret: String(env.UX_AGENT_JWT_SECRET || '')
+        });
+        return jsonResponse(out, 200, request, { 'Cache-Control': 'no-store' });
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Token exchange failed.', code: err?.code || 'AUTH_FAILED' },
+          err?.statusCode || 400,
+          request,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+    }
+
+    if (pathname === '/api/ux-agent/mcp' && request.method === 'POST') {
+      const authHdr = String(request.headers.get('Authorization') || '');
+      const bearerToken = authHdr.toLowerCase().startsWith('bearer ') ? authHdr.slice(7).trim() : '';
+      if (!bearerToken) {
+        return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Bearer ux_agent+jwt required.' } }, 401, request);
+      }
+      const rpcBody = await request.json().catch(() => null);
+      const ipHash = await hashClientIp(clientIp, String(cfg.sessionSecret || 'sprayland').slice(0, 16));
+      const rpcRes = await handleUxAgentMcpJsonRpc(d1Adapter, rpcBody, {
+        bearerToken,
+        env,
+        ipHash,
+        cfColo: String(request.cf?.colo || '')
+      });
+      return jsonResponse(rpcRes.body, rpcRes.httpStatus, request, { 'Cache-Control': 'no-store' });
+    }
+
+    // =========================================================================
     // God-Mode Admin Portal & Read-Only Ops MCP (Cloudflare Access + RBAC + Passkey Step-Up + Hash-Chained Audit)
     // =========================================================================
     const isAnyAdminApi = pathname === '/api/admin' || pathname.startsWith('/api/admin/');
@@ -8536,6 +8641,42 @@ export default {
         return jsonResponse(rpcOut, 200, request);
       }
 
+      const inboxPromoteMatch = pathname.match(/^\/api\/admin\/v2\/inbox\/messages\/([^/]+)\/promote-ux-cluster$/);
+      if (inboxPromoteMatch && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const preview = await previewRedactedInboxPromotion(d1Adapter, decodeURIComponent(inboxPromoteMatch[1]));
+          return jsonResponse(preview, 200, request);
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'Could not preview promotion' }, err?.statusCode || 400, request);
+        }
+      }
+      if (inboxPromoteMatch && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:moderate');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const out = await promoteInboxMessageToUxCluster(
+            d1Adapter,
+            decodeURIComponent(inboxPromoteMatch[1]),
+            body,
+            {
+              userId: adm.user.id,
+              email: adm.user.email || '',
+              role: adm.rbac.primaryRole || 'admin',
+              accessMode: adm.accessMode,
+              stepUpId: adm.stepUp?.valid ? adm.stepUp.id : '',
+              ipHash: adm.ipHash,
+              cfColo: adm.cfColo
+            }
+          );
+          return jsonResponse(out, 201, request);
+        } catch (err) {
+          return jsonResponse({ error: err?.message || 'Could not promote message to UX cluster' }, err?.statusCode || 400, request);
+        }
+      }
+
       if (pathname === '/api/admin/v2/me' && request.method === 'GET') {
         const adm = await requireAdminRequest('admin:read');
         if (adm.errorResponse) return adm.errorResponse;
@@ -8682,6 +8823,7 @@ export default {
         return jsonResponse(scrubForbiddenAdminFields(out), 200, request);
       }
 
+
       const adminUserMatch = pathname.match(/^\/api\/admin\/v2\/users\/([^/]+)$/);
       if (adminUserMatch && request.method === 'GET') {
         const adm = await requireAdminRequest('admin:users:read_redacted');
@@ -8813,6 +8955,227 @@ export default {
           redactPii: !canSeeFull
         });
         return jsonResponse(scrubForbiddenAdminFields(out), 200, request);
+      }
+
+      // UX Evolution Agents control plane (`/api/admin/v2/ux-agents/*`)
+      if (pathname === '/api/admin/v2/ux-agents' || pathname.startsWith('/api/admin/v2/ux-agents/')) {
+        const toActor = (adm) => ({
+          userId: adm.user.id,
+          email: adm.user.email || '',
+          role: adm.rbac.primaryRole || 'admin',
+          accessMode: adm.accessMode,
+          stepUpId: adm.stepUp?.valid ? adm.stepUp.id : '',
+          ipHash: adm.ipHash,
+          cfColo: adm.cfColo
+        });
+        try {
+          if (pathname === '/api/admin/v2/ux-agents' && request.method === 'GET') {
+            const adm = await requireAdminRequest('admin:ux_agents:read');
+            if (adm.errorResponse) return adm.errorResponse;
+            if (url.searchParams.get('format') === 'csv') {
+              const csv = await getUxAgentMatrixCsv(d1Adapter);
+              return new Response(csv, {
+                status: 200,
+                headers: {
+                  'Content-Type': 'text/csv; charset=utf-8',
+                  'Content-Disposition': `attachment; filename="sprayland-ux-agents-${Date.now()}.csv"`,
+                  'Cache-Control': 'private, no-store',
+                  ...corsHeaders(request)
+                }
+              });
+            }
+            const out = await listUxAgents(d1Adapter, {
+              q: String(url.searchParams.get('q') || ''),
+              status: String(url.searchParams.get('status') || 'all'),
+              role: String(url.searchParams.get('role') || 'all'),
+              env: String(url.searchParams.get('env') || 'all'),
+              limit: Number(url.searchParams.get('limit') || 100)
+            });
+            return jsonResponse(scrubForbiddenAdminFields(out), 200, request);
+          }
+          if (pathname === '/api/admin/v2/ux-agents' && request.method === 'POST') {
+            const baseAdm = await requireAdminRequest('admin:ux_agents:write');
+            if (baseAdm.errorResponse) return baseAdm.errorResponse;
+            const body = await request.json().catch(() => ({}));
+            const needsStepUp =
+              body?.rolePreset === 'ux_proposer' ||
+              (Array.isArray(body?.scopes) && body.scopes.includes('repo:draft_pr'));
+            const adm = needsStepUp
+              ? await requireAdminRequest('admin:ux_agents:write', { requireStepUp: true })
+              : baseAdm;
+            if (adm.errorResponse) return adm.errorResponse;
+            const created = await registerUxAgent(d1Adapter, body, toActor(adm));
+            return jsonResponse(created, 201, request, { 'Cache-Control': 'no-store' });
+          }
+          if (pathname === '/api/admin/v2/ux-agents/guardrails' && request.method === 'GET') {
+            const adm = await requireAdminRequest('admin:ux_agents:read');
+            if (adm.errorResponse) return adm.errorResponse;
+            return jsonResponse(await getUxAgentGuardrails(d1Adapter), 200, request);
+          }
+          if (pathname === '/api/admin/v2/ux-agents/guardrails' && request.method === 'PATCH') {
+            const adm = await requireAdminRequest('admin:ux_agents:write', { requireStepUp: true });
+            if (adm.errorResponse) return adm.errorResponse;
+            const body = await request.json().catch(() => ({}));
+            return jsonResponse(await updateUxAgentGuardrails(d1Adapter, body, toActor(adm)), 200, request);
+          }
+          if (pathname === '/api/admin/v2/ux-agents/global-pause' && request.method === 'POST') {
+            const adm = await requireAdminRequest('admin:ux_agents:kill_switch', { requireStepUp: true });
+            if (adm.errorResponse) return adm.errorResponse;
+            const body = await request.json().catch(() => ({}));
+            return jsonResponse(
+              await setGlobalUxAgentPause(d1Adapter, { paused: Boolean(body?.paused), reason: body?.reason || '' }, toActor(adm)),
+              200,
+              request
+            );
+          }
+          if (pathname === '/api/admin/v2/ux-agents/reviews' && request.method === 'GET') {
+            const adm = await requireAdminRequest('admin:ux_agents:read');
+            if (adm.errorResponse) return adm.errorResponse;
+            const items = await getUxAgentRecertificationQueue(d1Adapter);
+            return jsonResponse({ items }, 200, request);
+          }
+          if (pathname === '/api/admin/v2/ux-agents/requests' && request.method === 'GET') {
+            const adm = await requireAdminRequest('admin:ux_agents:read');
+            if (adm.errorResponse) return adm.errorResponse;
+            const requests = await listUxAgentRequests(d1Adapter, {
+              status: String(url.searchParams.get('status') || 'pending')
+            });
+            return jsonResponse({ requests }, 200, request);
+          }
+          const uxReqMatch = pathname.match(/^\/api\/admin\/v2\/ux-agents\/requests\/([^/]+)\/review$/);
+          if (uxReqMatch && request.method === 'POST') {
+            const adm = await requireAdminRequest('admin:ux_agents:write', { requireStepUp: true });
+            if (adm.errorResponse) return adm.errorResponse;
+            const body = await request.json().catch(() => ({}));
+            const out = await reviewUxAgentRequest(d1Adapter, decodeURIComponent(uxReqMatch[1]), body, toActor(adm));
+            return jsonResponse(out, 200, request, { 'Cache-Control': 'no-store' });
+          }
+          if (pathname === '/api/admin/v2/ux-agents/clusters' && request.method === 'GET') {
+            const adm = await requireAdminRequest('admin:ux_agents:read');
+            if (adm.errorResponse) return adm.errorResponse;
+            const clusters = await listUxFeedbackClusters(d1Adapter, {
+              kind: String(url.searchParams.get('kind') || 'all'),
+              status: String(url.searchParams.get('status') || 'open'),
+              severity: String(url.searchParams.get('severity') || 'all'),
+              limit: Number(url.searchParams.get('limit') || 40)
+            });
+            return jsonResponse({ clusters, githubSyncConfigured: Boolean(env.GITHUB_ISSUES_READ_TOKEN) }, 200, request);
+          }
+          if (pathname === '/api/admin/v2/ux-agents/clusters/sync-github' && request.method === 'POST') {
+            const adm = await requireAdminRequest('admin:ux_agents:write');
+            if (adm.errorResponse) return adm.errorResponse;
+            const out = await syncGitHubIssuesToClusters(d1Adapter, { token: String(env.GITHUB_ISSUES_READ_TOKEN || '') });
+            await logAdminAudit(adm, {
+              action: 'admin:ux_agents:sync_github_issues',
+              targetType: 'ux_feedback_cluster',
+              targetId: 'github',
+              meta: out
+            });
+            return jsonResponse(out, 200, request);
+          }
+          if (pathname === '/api/admin/v2/ux-agents/test-path' && request.method === 'POST') {
+            const adm = await requireAdminRequest('admin:ux_agents:read');
+            if (adm.errorResponse) return adm.errorResponse;
+            const body = await request.json().catch(() => ({}));
+            return jsonResponse(await testUxAgentPath(d1Adapter, body), 200, request);
+          }
+          if (pathname === '/api/admin/v2/ux-agents/proposals/recompute-deltas' && request.method === 'POST') {
+            const adm = await requireAdminRequest('admin:ux_agents:write');
+            if (adm.errorResponse) return adm.errorResponse;
+            return jsonResponse(await computeAndStorePostShipDeltas(d1Adapter), 200, request);
+          }
+          const uxPropMatch = pathname.match(/^\/api\/admin\/v2\/ux-agents\/proposals\/([^/]+)$/);
+          if (uxPropMatch && request.method === 'PATCH') {
+            const adm = await requireAdminRequest('admin:ux_agents:write');
+            if (adm.errorResponse) return adm.errorResponse;
+            const body = await request.json().catch(() => ({}));
+            return jsonResponse(
+              await recordUxProposalOutcome(d1Adapter, decodeURIComponent(uxPropMatch[1]), body, toActor(adm)),
+              200,
+              request
+            );
+          }
+          const uxCredDel = pathname.match(/^\/api\/admin\/v2\/ux-agents\/([^/]+)\/credentials\/([^/]+)$/);
+          if (uxCredDel && request.method === 'DELETE') {
+            const adm = await requireAdminRequest('admin:ux_agents:kill_switch', { requireStepUp: true });
+            if (adm.errorResponse) return adm.errorResponse;
+            const out = await revokeUxAgentCredential(
+              d1Adapter,
+              decodeURIComponent(uxCredDel[1]),
+              decodeURIComponent(uxCredDel[2]),
+              String(url.searchParams.get('reason') || ''),
+              toActor(adm)
+            );
+            return jsonResponse(out, 200, request);
+          }
+          const uxSessDel = pathname.match(/^\/api\/admin\/v2\/ux-agents\/([^/]+)\/sessions\/([^/]+)$/);
+          if (uxSessDel && request.method === 'DELETE') {
+            const adm = await requireAdminRequest('admin:ux_agents:kill_switch');
+            if (adm.errorResponse) return adm.errorResponse;
+            const out = await terminateUxAgentSession(
+              d1Adapter,
+              decodeURIComponent(uxSessDel[1]),
+              decodeURIComponent(uxSessDel[2]),
+              toActor(adm)
+            );
+            return jsonResponse(out, 200, request);
+          }
+          const uxSub = pathname.match(/^\/api\/admin\/v2\/ux-agents\/([^/]+)\/(grant|status|owner|credentials)$/);
+          if (uxSub) {
+            const agentId = decodeURIComponent(uxSub[1]);
+            const sub = uxSub[2];
+            if (sub === 'grant' && request.method === 'PATCH') {
+              const baseAdm = await requireAdminRequest('admin:ux_agents:write');
+              if (baseAdm.errorResponse) return baseAdm.errorResponse;
+              const body = await request.json().catch(() => ({}));
+              const needsStepUp =
+                body?.rolePreset === 'ux_proposer' ||
+                (Array.isArray(body?.scopes) && body.scopes.includes('repo:draft_pr'));
+              const adm = needsStepUp
+                ? await requireAdminRequest('admin:ux_agents:write', { requireStepUp: true })
+                : baseAdm;
+              if (adm.errorResponse) return adm.errorResponse;
+              return jsonResponse(await updateUxAgentGrant(d1Adapter, agentId, body, toActor(adm)), 200, request);
+            }
+            if (sub === 'status' && request.method === 'POST') {
+              const baseAdm = await requireAdminRequest('admin:ux_agents:kill_switch');
+              if (baseAdm.errorResponse) return baseAdm.errorResponse;
+              const body = await request.json().catch(() => ({}));
+              const adm =
+                body?.status === 'revoked'
+                  ? await requireAdminRequest('admin:ux_agents:kill_switch', { requireStepUp: true })
+                  : baseAdm;
+              if (adm.errorResponse) return adm.errorResponse;
+              return jsonResponse(await setUxAgentStatus(d1Adapter, agentId, body, toActor(adm)), 200, request);
+            }
+            if (sub === 'owner' && request.method === 'POST') {
+              const adm = await requireAdminRequest('admin:ux_agents:write');
+              if (adm.errorResponse) return adm.errorResponse;
+              const body = await request.json().catch(() => ({}));
+              return jsonResponse(await transferUxAgentOwner(d1Adapter, agentId, body, toActor(adm)), 200, request);
+            }
+            if (sub === 'credentials' && request.method === 'POST') {
+              const adm = await requireAdminRequest('admin:ux_agents:write', { requireStepUp: true });
+              if (adm.errorResponse) return adm.errorResponse;
+              const body = await request.json().catch(() => ({}));
+              return jsonResponse(await addUxAgentCredential(d1Adapter, agentId, body, toActor(adm)), 201, request, {
+                'Cache-Control': 'no-store'
+              });
+            }
+          }
+          const uxDetail = pathname.match(/^\/api\/admin\/v2\/ux-agents\/([^/]+)$/);
+          if (uxDetail && request.method === 'GET') {
+            const adm = await requireAdminRequest('admin:ux_agents:read');
+            if (adm.errorResponse) return adm.errorResponse;
+            return jsonResponse(await getUxAgentDetail(d1Adapter, decodeURIComponent(uxDetail[1])), 200, request);
+          }
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'UX agent governance request failed.', code: err?.code || 'UX_AGENT_ERROR' },
+            err?.statusCode || 400,
+            request
+          );
+        }
       }
 
       if (pathname === '/api/admin/v2/actions' && request.method === 'GET') {
@@ -10040,6 +10403,13 @@ export default {
           request
         );
       }
+      ctx?.waitUntil?.(
+        reportWorkerExceptionToSentry(env, err, {
+          method: request.method,
+          url: request.url,
+          cfColo: String(request.cf?.colo || '')
+        })
+      );
       throw err;
     }
   },
@@ -10067,6 +10437,13 @@ export default {
       basinConfigured: Boolean(basinEndpoint)
     }).catch(() => {});
     await pruneExpiredAbuseRecords(d1Adapter).catch(() => {});
+    await expireStaleUxAgentLeasesAndClaims(d1Adapter).catch(() => {});
+    await computeAndStorePostShipDeltas(d1Adapter).catch(() => {});
+    if (env.GITHUB_ISSUES_READ_TOKEN) {
+      await syncGitHubIssuesToClusters(d1Adapter, {
+        token: String(env.GITHUB_ISSUES_READ_TOKEN)
+      }).catch(() => {});
+    }
     await pruneExpiredPublishIdempotencyKeys(d1Adapter).catch(() => {});
     await compactSignatureRequestsMaintenance(d1Adapter, { stagedBlobStore }).catch(() => {});
     await recordScheduledStatusProbe(d1Adapter, {

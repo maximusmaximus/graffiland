@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.internal/schemas/tier3-feature-rfc.schema.json",
+  "title": "Tier 3 New Feature Opportunity Brief Payload",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tier",
+    "lease_id",
+    "repo",
+    "head_sha",
+    "title",
+    "problem_statement",
+    "cluster_ids",
+    "query_receipt_ids",
+    "unique_requesting_accounts",
+    "scoring",
+    "user_stories",
+    "non_goals",
+    "codebase_touchpoints",
+    "privacy_security_considerations",
+    "experiment_plan",
+    "requires_pm_approval",
+    "body_markdown"
+  ],
+  "properties": {
+    "tier": { "const": "tier3_feature_rfc" },
+    "lease_id": { "type": "string", "minLength": 8 },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "title": { "type": "string", "minLength": 10, "maxLength": 120 },
+    "problem_statement": { "type": "string", "minLength": 40, "maxLength": 1200 },
+    "cluster_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "query_receipt_ids": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^rcpt_[A-Za-z0-9_-]{12,}$" }
+    },
+    "unique_requesting_accounts": { "type": "integer", "minimum": 1 },
+    "scoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reach", "impact", "confidence", "severity", "effort", "novelty_factor", "churn_factor", "score"],
+      "properties": {
+        "reach": { "type": "number", "minimum": 1, "maximum": 5 },
+        "impact": { "type": "number", "minimum": 0.5, "maximum": 3 },
+        "confidence": { "type": "number", "minimum": 0.3, "maximum": 1 },
+        "severity": { "type": "number", "minimum": 1, "maximum": 3 },
+        "effort": { "type": "integer", "enum": [4, 8] },
+        "novelty_factor": { "type": "number", "minimum": 0.1, "maximum": 1 },
+        "churn_factor": { "type": "number", "minimum": 0.4, "maximum": 1 },
+        "score": { "type": "number", "minimum": 0 }
+      }
+    },
+    "user_stories": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string" } },
+    "non_goals": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string" } },
+    "codebase_touchpoints": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "privacy_security_considerations": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "experiment_plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rollout_strategy", "primary_metric", "guardrail_metrics", "kill_criteria", "evaluation_window_days"],
+      "properties": {
+        "rollout_strategy": { "type": "string", "minLength": 10 },
+        "primary_metric": { "type": "string", "minLength": 3 },
+        "guardrail_metrics": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "kill_criteria": { "type": "string", "minLength": 10 },
+        "evaluation_window_days": { "type": "integer", "enum": [14, 30, 60] }
+      }
+    },
+    "requires_pm_approval": { "type": "boolean", "const": true },
+    "body_markdown": { "type": "string", "minLength": 200, "maxLength": 40000 }
+  }
+}

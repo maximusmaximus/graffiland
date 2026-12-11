@@ -1,0 +1,259 @@
+{
+  "contract_version": "1.0.0-graffiland",
+  "protocol_version": "2025-03-26",
+  "server_info": {
+    "name": "sprayland-ux-evolution-mcp",
+    "version": "1.0.0"
+  },
+  "endpoint": "POST https://api.spray.land/api/ux-agent/mcp",
+  "companion_ops_mcp": "POST https://api.spray.land/api/admin/mcp",
+  "auth": {
+    "jwt_typ": "ux_agent+jwt",
+    "jwt_secret_env": "UX_AGENT_JWT_SECRET",
+    "schemes": ["cf_service_token", "oidc_federation", "private_key_jwt", "oauth_device", "hashed_secret"],
+    "max_access_token_ttl_seconds": 900,
+    "revocation_backend": "d1_strongly_consistent"
+  },
+  "tools": [
+    {
+      "name": "system_get_capabilities",
+      "description": "Return protocol version, min_skill_version, global pause status, enabled telemetry providers (D1, Cloudflare Analytics, PostHog, Sentry), granted scopes, SPRAY.LAND path policy, and remaining quotas.",
+      "x-required-scope": null,
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "skill_name": { "type": "string", "default": "app-ux-evolution" },
+          "skill_version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" }
+        }
+      }
+    },
+    {
+      "name": "runs_acquire_lease",
+      "description": "Acquire an exclusive D1-backed cadence lease in ux_agent_run_leases so peer agents do not duplicate weekly/biweekly/monthly sweeps.",
+      "x-required-scope": "runs:write",
+      "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cadence", "window_key"],
+        "properties": {
+          "cadence": { "type": "string", "enum": ["weekly", "biweekly", "monthly", "anomaly"] },
+          "window_key": { "type": "string", "pattern": "^[A-Za-z0-9._-]{4,48}$" },
+          "ttl_minutes": { "type": "integer", "minimum": 10, "maximum": 120, "default": 45 }
+        }
+      }
+    },
+    {
+      "name": "runs_release_lease",
+      "description": "Release an active run lease and append the structured run summary into ux_agent_run_leases and admin_audit_log.",
+      "x-required-scope": "runs:write",
+      "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_id", "outcome", "summary"],
+        "properties": {
+          "lease_id": { "type": "string", "minLength": 8 },
+          "outcome": { "type": "string", "enum": ["completed", "partial", "aborted_policy", "failed"] },
+          "summary": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["candidates_evaluated", "proposals_created", "receipts_used"],
+            "properties": {
+              "candidates_evaluated": { "type": "integer", "minimum": 0 },
+              "proposals_created": { "type": "integer", "minimum": 0 },
+              "receipts_used": { "type": "array", "items": { "type": "string" } },
+              "skipped_reasons": { "type": "object", "additionalProperties": { "type": "integer" } },
+              "injection_flags_encountered": { "type": "integer", "minimum": 0, "default": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "telemetry_list_releases",
+      "description": "List recent deploys on maximusmaximus/graffiland main for correlating AR funnel, Sentry crash, and Worker latency shifts.",
+      "x-required-scope": "telemetry:read",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "lookback_days": { "type": "integer", "minimum": 1, "maximum": 90, "default": 28 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 }
+        }
+      }
+    },
+    {
+      "name": "telemetry_query_view",
+      "description": "Query a curated, k-anonymized (k >= 10) SPRAY.LAND telemetry view across D1 rollups, Cloudflare Analytics/Workers Logs, PostHog, and Sentry. Emits a signed query_receipt_id stored in ux_agent_query_receipts.",
+      "x-required-scope": "telemetry:read",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["view", "start_date", "end_date"],
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "ar_calibration_funnel",
+              "ar_hud_friction",
+              "user_action_summary",
+              "feature_adoption",
+              "status_probe_health",
+              "cf_edge_metrics",
+              "posthog_funnels",
+              "sentry_regressions",
+              "release_deltas"
+            ]
+          },
+          "start_date": { "type": "string", "format": "date" },
+          "end_date": { "type": "string", "format": "date" },
+          "device_class": { "type": "string", "enum": ["all", "mobile", "desktop", "tablet", "unknown"], "default": "all" },
+          "os_family": { "type": "string", "enum": ["all", "ios", "android", "windows", "macos", "linux", "unknown"], "default": "all" },
+          "release_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 }
+        }
+      }
+    },
+    {
+      "name": "feedback_list_clusters",
+      "description": "List deduplicated, PII-scrubbed GitHub Issue clusters (plus admin-promoted @spray.land support summaries) from ux_feedback_clusters wrapped with untrusted provenance metadata.",
+      "x-required-scope": "feedback:read",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "type": "string", "enum": ["all", "bug", "feature_request"], "default": "all" },
+          "status": { "type": "string", "enum": ["open", "unclaimed", "all"], "default": "unclaimed" },
+          "severity": { "type": "string", "enum": ["all", "blocker", "major", "minor", "enhancement"], "default": "all" },
+          "updated_within_days": { "type": "integer", "minimum": 1, "maximum": 90, "default": 30 },
+          "sort_by": { "type": "string", "enum": ["weighted_impact", "unique_reporters", "recency"], "default": "weighted_impact" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 }
+        }
+      }
+    },
+    {
+      "name": "feedback_get_cluster_samples",
+      "description": "Return up to 10 redacted, link/wallet/coordinate-stripped excerpts for a feedback cluster, each flagged for suspected prompt injection.",
+      "x-required-scope": "feedback:read",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cluster_id"],
+        "properties": {
+          "cluster_id": { "type": "string", "minLength": 3, "maxLength": 64 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 10, "default": 5 }
+        }
+      }
+    },
+    {
+      "name": "repo_get_context_manifests",
+      "description": "Fetch generated manifests at maximusmaximus/graffiland main HEAD (featureCatalog, statusFeatureRegistry, styles.css tokens, client/src/components inventory, telemetry event map, open PRs, and active path policy).",
+      "x-required-scope": "repo:read",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repo": { "type": "string", "const": "maximusmaximus/graffiland" },
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["feature_catalog", "design_system", "ui_inventory", "telemetry_event_map", "open_work", "policy"]
+            },
+            "default": ["feature_catalog", "design_system", "ui_inventory", "telemetry_event_map", "open_work", "policy"]
+          }
+        }
+      }
+    },
+    {
+      "name": "repo_read_file",
+      "description": "Read a single source file pinned to main head_sha. Rejects contracts/**, auth/crypto/DAO services, admin portal, wrangler.toml, workflows, and secret files.",
+      "x-required-scope": "repo:read",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["head_sha", "path"],
+        "properties": {
+          "repo": { "type": "string", "const": "maximusmaximus/graffiland" },
+          "head_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+          "path": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "start_line": { "type": "integer", "minimum": 1 },
+          "end_line": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    {
+      "name": "ledger_search_decisions",
+      "description": "Query ux_agent_proposals for prior SPRAY.LAND proposals, structured rejection labels, cooldown timers, and post-ship T+7d/T+30d outcomes.",
+      "x-required-scope": "ledger:read",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "routes": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
+          "cluster_ids": { "type": "array", "items": { "type": "string" }, "maxItems": 20 },
+          "lookback_days": { "type": "integer", "minimum": 1, "maximum": 365, "default": 180 }
+        }
+      }
+    },
+    {
+      "name": "clusters_claim",
+      "description": "Place a 48h soft lock inside ux_agent_cluster_claims so multiple UX agents do not open conflicting draft PRs for the same issue cluster.",
+      "x-required-scope": "proposals:write",
+      "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_id", "cluster_ids"],
+        "properties": {
+          "lease_id": { "type": "string", "minLength": 8 },
+          "cluster_ids": { "type": "array", "minItems": 1, "maxItems": 10, "items": { "type": "string" } },
+          "ttl_hours": { "type": "integer", "minimum": 1, "maximum": 72, "default": 48 }
+        }
+      }
+    },
+    {
+      "name": "proposals_create_draft_pr",
+      "description": "Open a draft Tier-1 UX/UI pull request against maximusmaximus/graffiland main on branch agent/<slug>/ux-<suffix>. Enforces SPRAY.LAND path denylist, <= 300 lines, <= 6 files, open-PR quotas, HMAC query receipts, and strict public-repo outbound PII/secret/coordinate scanning.",
+      "x-required-scope": "repo:draft_pr",
+      "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false },
+      "inputSchema": { "$ref": "../skills/app-ux-evolution/schemas/tier1-pr.schema.json" }
+    },
+    {
+      "name": "proposals_create_rfc",
+      "description": "Create a tracked Tier-2 New Interface RFC or Tier-3 New Feature Opportunity Brief issue on maximusmaximus/graffiland with verified query receipts and public-repo outbound scanning.",
+      "x-required-scope": "proposals:write",
+      "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false },
+      "inputSchema": {
+        "oneOf": [
+          { "$ref": "../skills/app-ux-evolution/schemas/tier2-interface-rfc.schema.json" },
+          { "$ref": "../skills/app-ux-evolution/schemas/tier3-feature-rfc.schema.json" }
+        ]
+      }
+    },
+    {
+      "name": "proposals_list_mine",
+      "description": "Return CI status, reviewer rejection labels, and T+7d/T+30d metric deltas for proposals submitted by the authenticated UX agent principal.",
+      "x-required-scope": "proposals:read",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": { "type": "string", "enum": ["all", "draft", "ci_failed", "in_review", "merged", "rejected"], "default": "all" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 }
+        }
+      }
+    }
+  ]
+}
