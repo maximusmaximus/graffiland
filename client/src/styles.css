@@ -28579,6 +28579,96 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   color: #ffffff;
 }
 
+/* Prominent side-by-side Manage Land + Chat pair on published/created Land receipt */
+.publish-receipt-land-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+
+.publish-receipt-land-pair.is-two-col {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+.publish-receipt-land-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  min-height: 54px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  text-align: center;
+  line-height: 1.2;
+  transition: transform 0.14s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.publish-receipt-land-btn:hover {
+  transform: translateY(-1px);
+}
+
+.publish-receipt-land-btn.is-manage {
+  border-color: rgba(255, 209, 102, 0.72);
+  background: linear-gradient(135deg, rgba(255, 209, 102, 0.16), rgba(255, 179, 71, 0.08));
+  color: var(--accent-gold);
+  box-shadow: 0 4px 16px rgba(255, 209, 102, 0.12);
+}
+
+.publish-receipt-land-btn.is-manage:hover {
+  border-color: rgba(255, 209, 102, 0.96);
+  background: linear-gradient(135deg, rgba(255, 209, 102, 0.24), rgba(255, 179, 71, 0.14));
+}
+
+.publish-receipt-land-btn.is-chat {
+  border-color: rgba(0, 245, 212, 0.72);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.16), rgba(56, 189, 248, 0.1));
+  color: var(--accent);
+  box-shadow: 0 4px 16px rgba(0, 245, 212, 0.14);
+}
+
+.publish-receipt-land-btn.is-chat:hover {
+  border-color: rgba(0, 245, 212, 0.96);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.24), rgba(56, 189, 248, 0.16));
+  color: #ffffff;
+}
+
+.publish-receipt-land-btn-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  max-width: 100%;
+}
+
+.publish-receipt-land-btn-sub {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.88;
+  max-width: 100%;
+}
+
+.publish-receipt-footer-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.publish-receipt-return-btn {
+  width: 100%;
+  justify-content: center;
+}
+
 /* 1.25s Celebration Overlay: SPRAY.LAND Logo Zoom + Radial Confetti Explosion */
 .publish-celebration-burst {
   position: fixed;
