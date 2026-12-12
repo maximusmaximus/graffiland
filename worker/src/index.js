@@ -25,6 +25,7 @@ import { queryPublicActivityFeed } from '../../shared/activityFeed.mjs';
 import {
   createLowNoiseJsonRpcProvider,
   extractTokenIdFromLogs,
+  fetchErc20TokenMetadata,
   fetchReceiptFromBlockscoutExplorer,
   formatChainRpcError,
   sendMintTxResilient,
@@ -6559,6 +6560,48 @@ export default {
       }
     }
 
+    if (pathname === '/api/chain/token-metadata' && request.method === 'GET') {
+      try {
+        const tokenAddress = String(url.searchParams.get('address') || '').trim();
+        const requestedChainId = Number(url.searchParams.get('chainId') || cfg.network.chainId);
+        const targetNet =
+          requestedChainId === Number(ROBINHOOD_NETWORKS.mainnet.chainId)
+            ? {
+                ...ROBINHOOD_NETWORKS.mainnet,
+                rpcUrl: env.ROBINHOOD_MAINNET_RPC || ROBINHOOD_NETWORKS.mainnet.rpcUrl
+              }
+            : requestedChainId === Number(ROBINHOOD_NETWORKS.testnet.chainId)
+              ? {
+                  ...ROBINHOOD_NETWORKS.testnet,
+                  rpcUrl: env.ROBINHOOD_TESTNET_RPC || ROBINHOOD_NETWORKS.testnet.rpcUrl
+                }
+              : cfg.network;
+        const meta = await fetchErc20TokenMetadata({
+          rpcUrl: targetNet.rpcUrl,
+          chainId: targetNet.chainId,
+          tokenAddress,
+          nativeSymbol: targetNet.nativeCurrency || 'ETH',
+          networkName: targetNet.name || 'Robinhood Chain'
+        });
+        const explorerBase = String(targetNet.explorerUrl || '').replace(/\/$/, '');
+        return jsonResponse(
+          {
+            ...meta,
+            explorerAddressUrl:
+              !meta.isNative && explorerBase ? `${explorerBase}/address/${meta.tokenAddress}` : ''
+          },
+          200,
+          request
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Could not load ERC-20 token metadata.', code: err?.extra?.code || '' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
     const landDaoTreasuryDepositMatch = pathname.match(/^\/api\/lands\/([^/]+)\/dao\/treasury\/deposits$/);
     if (landDaoTreasuryDepositMatch && request.method === 'POST') {
       const user = await getAuthUser(request, env, cfg);
@@ -6569,12 +6612,16 @@ export default {
         await guardWorkerWrite('social_write', { user, resourceKey: parcelId });
         const out = await recordTreasuryDeposit(d1Adapter, {
           parcelId,
-          tokenSymbol: body?.tokenSymbol || 'ETH',
+          tokenSymbol: body?.tokenSymbol || '',
           tokenAddress: body?.tokenAddress || '',
+          tokenDecimals: body?.tokenDecimals ?? null,
           amountWei: body?.amountWei,
           fromAddress: body?.fromAddress || '',
           txHash: body?.txHash || '',
-          user
+          user,
+          rpcUrl: cfg.network.rpcUrl,
+          explorerUrl: cfg.network.explorerUrl,
+          requireOnChainWhenVaultActive: true
         });
         return jsonResponse(out, 200, request);
       } catch (err) {

@@ -28,6 +28,10 @@ import {
   sortQuorumSignaturesAscending
 } from './daoTreasuryCrypto.mjs';
 import {
+  fetchErc20TokenMetadata,
+  verifyTreasuryDepositOnChain
+} from './chainRpc.mjs';
+import {
   generateFrameworkId,
   getActiveLandDaoRecord,
   requireExistingParcel,
@@ -1312,7 +1316,68 @@ export async function activateLandDao(
 }
 
 /**
+ * Normalizes an ERC-20 decimal count (`0..36`), always forcing `18` for the native gas token.
+ * @param {number | string | null | undefined} rawDecimals
+ * @param {string} [tokenAddress]
+ * @returns {number}
+ */
+export function normalizeTokenDecimals(rawDecimals, tokenAddress = NATIVE_TOKEN_ADDRESS) {
+  const isNative =
+    !tokenAddress ||
+    String(tokenAddress).trim().toLowerCase() === NATIVE_TOKEN_ADDRESS.toLowerCase();
+  if (isNative) return 18;
+  if (rawDecimals === undefined || rawDecimals === null || rawDecimals === '') return 18;
+  const n = Number(rawDecimals);
+  if (!Number.isInteger(n) || n < 0 || n > 36) {
+    throw new McpServiceError('tokenDecimals must be an integer between 0 and 36.', 400);
+  }
+  return n;
+}
+
+/**
+ * Infers exact ERC-20 decimals from a persisted `(amount_wei, amount_display)` pair with zero
+ * schema migrations. Always returns `18` for native gas token or non-positive/unparseable pairs.
+ * @param {string} tokenAddress
+ * @param {string | number | bigint} amountWeiRaw
+ * @param {string | number} amountDisplayRaw
+ * @returns {number}
+ */
+export function inferTokenDecimals(tokenAddress, amountWeiRaw, amountDisplayRaw) {
+  if (
+    !tokenAddress ||
+    String(tokenAddress).trim().toLowerCase() === NATIVE_TOKEN_ADDRESS.toLowerCase()
+  ) {
+    return 18;
+  }
+  let wei;
+  try {
+    wei = BigInt(String(amountWeiRaw || '0').trim());
+  } catch {
+    return 18;
+  }
+  if (wei <= 0n) return 18;
+  const disp = String(amountDisplayRaw || '').trim();
+  if (!/^\d+(?:\.\d+)?$/.test(disp)) return 18;
+  const [intPart, fracPart = ''] = disp.split('.');
+  const mantissaStr = `${intPart}${fracPart}`.replace(/^0+/, '');
+  if (!mantissaStr) return 18;
+  const mantissa = BigInt(mantissaStr);
+  if (mantissa <= 0n) return 18;
+  const scaled = wei * 10n ** BigInt(fracPart.length);
+  if (scaled % mantissa !== 0n) return 18;
+  const factor = scaled / mantissa;
+  const factorStr = factor.toString();
+  if (/^10*$/.test(factorStr)) {
+    const inferred = factorStr.length - 1;
+    if (inferred >= 0 && inferred <= 36) return inferred;
+  }
+  return 18;
+}
+
+/**
  * Computes Land DAO treasury balances grouped by token from `land_dao_treasury_ledger`.
+ * Only `confirmed` deposits count toward spendable balance; `pending_verification` deposits are
+ * reported separately so unverified entries cannot inflate spendable funds.
  */
 export async function getLandDaoTreasurySummary(db, parcelId) {
   const cleanParcelId = normalizeParcelId(parcelId);
@@ -1325,21 +1390,35 @@ export async function getLandDaoTreasurySummary(db, parcelId) {
 
   const byToken = new Map();
   for (const r of rows || []) {
-    const key = String(r.token_address || NATIVE_TOKEN_ADDRESS).toLowerCase();
+    const tokenAddr = String(r.token_address || NATIVE_TOKEN_ADDRESS);
+    const key = tokenAddr.toLowerCase();
+    const inferredDec = inferTokenDecimals(tokenAddr, r.amount_wei, r.amount_display);
     if (!byToken.has(key)) {
       byToken.set(key, {
         tokenSymbol: r.token_symbol || 'ETH',
-        tokenAddress: r.token_address || NATIVE_TOKEN_ADDRESS,
+        tokenAddress: tokenAddr,
+        tokenDecimals: inferredDec,
+        hasExplicitDecimals: inferredDec !== 18 || key === NATIVE_TOKEN_ADDRESS.toLowerCase(),
         balanceWei: 0n,
         depositedWei: 0n,
+        pendingDepositsWei: 0n,
         spentWei: 0n
       });
     }
     const agg = byToken.get(key);
+    if (!agg.hasExplicitDecimals && inferredDec !== 18) {
+      agg.tokenDecimals = inferredDec;
+      agg.hasExplicitDecimals = true;
+    }
     const val = BigInt(String(r.amount_wei || '0'));
+    const rowStatus = String(r.status || 'confirmed').toLowerCase();
     if (r.entry_type === 'deposit') {
-      agg.balanceWei += val;
-      agg.depositedWei += val;
+      if (rowStatus === 'confirmed') {
+        agg.balanceWei += val;
+        agg.depositedWei += val;
+      } else if (rowStatus === 'pending_verification') {
+        agg.pendingDepositsWei += val;
+      }
     } else if (r.entry_type === 'spend_queued' || r.entry_type === 'spend_executed') {
       agg.balanceWei -= val;
       agg.spentWei += val;
@@ -1349,19 +1428,26 @@ export async function getLandDaoTreasurySummary(db, parcelId) {
   const balances = Array.from(byToken.values()).map((b) => ({
     tokenSymbol: b.tokenSymbol,
     tokenAddress: b.tokenAddress,
+    tokenDecimals: b.tokenDecimals,
     balanceWei: b.balanceWei.toString(),
-    balanceDisplay: ethers.formatEther(b.balanceWei < 0n ? 0n : b.balanceWei),
+    balanceDisplay: ethers.formatUnits(b.balanceWei < 0n ? 0n : b.balanceWei, b.tokenDecimals),
     depositedWei: b.depositedWei.toString(),
+    pendingDepositsWei: b.pendingDepositsWei.toString(),
+    pendingDepositsDisplay: ethers.formatUnits(b.pendingDepositsWei, b.tokenDecimals),
     spentWei: b.spentWei.toString()
   }));
 
-  return {
-    balances,
-    recentEntries: (rows || []).slice(0, 25).map((r) => ({
+  const recentEntries = (rows || []).slice(0, 25).map((r) => {
+    const tokenAddr = String(r.token_address || NATIVE_TOKEN_ADDRESS);
+    const tokenDecimals =
+      byToken.get(tokenAddr.toLowerCase())?.tokenDecimals ??
+      inferTokenDecimals(tokenAddr, r.amount_wei, r.amount_display);
+    return {
       id: r.id,
       entryType: r.entry_type,
       tokenSymbol: r.token_symbol,
-      tokenAddress: r.token_address,
+      tokenAddress: tokenAddr,
+      tokenDecimals,
       amountWei: r.amount_wei,
       amountDisplay: r.amount_display,
       fromAddress: r.from_address,
@@ -1372,7 +1458,13 @@ export async function getLandDaoTreasurySummary(db, parcelId) {
       txHash: r.tx_hash,
       status: r.status,
       createdAt: r.created_at
-    }))
+    };
+  });
+
+  return {
+    balances,
+    recentEntries,
+    ledger: recentEntries
   };
 }
 
@@ -1523,6 +1615,29 @@ export async function getLandDao(
 
 /**
  * Records a native or ERC-20 deposit into a Land DAO's treasury ledger mirror.
+ * - Supports arbitrary ERC-20 `tokenDecimals` (0..36) and live on-chain metadata lookup.
+ * - When `txHash` and an RPC/explorer verifier are supplied, verifies the `NativeDeposited`
+ *   or `ERC20Deposited` event receipt on-chain (rejecting reverted/mismatched txs and marking
+ *   not-yet-indexed txs `pending_verification` instead of blindly crediting spendable balance).
+ * - When `requireOnChainWhenVaultActive` is true and a Land DAO has an active on-chain vault,
+ *   manual entries without a verified `txHash` are recorded honestly as `pending_verification`.
+ *
+ * @param {any} db
+ * @param {{
+ *   parcelId: string,
+ *   tokenSymbol?: string,
+ *   tokenAddress?: string,
+ *   tokenDecimals?: number | string | null,
+ *   amountWei: string | number | bigint,
+ *   fromAddress?: string,
+ *   txHash?: string,
+ *   user: any,
+ *   rpcUrl?: string,
+ *   explorerUrl?: string,
+ *   requireOnChainWhenVaultActive?: boolean,
+ *   verifyDepositFn?: ((args: any) => Promise<any>) | null,
+ *   fetchTokenMetadataFn?: ((args: any) => Promise<any>) | null
+ * }} opts
  */
 export async function recordTreasuryDeposit(
   db,
@@ -1530,10 +1645,16 @@ export async function recordTreasuryDeposit(
     parcelId,
     tokenSymbol = 'ETH',
     tokenAddress = NATIVE_TOKEN_ADDRESS,
+    tokenDecimals = null,
     amountWei,
     fromAddress = '',
     txHash = '',
-    user
+    user,
+    rpcUrl = '',
+    explorerUrl = '',
+    requireOnChainWhenVaultActive = false,
+    verifyDepositFn = null,
+    fetchTokenMetadataFn = null
   }
 ) {
   if (!user) throw new McpServiceError('Authentication required.', 401);
@@ -1543,47 +1664,223 @@ export async function recordTreasuryDeposit(
   try {
     amountBig = BigInt(String(amountWei || '0').trim());
   } catch {
-    throw new McpServiceError('amountWei must be a valid integer wei string.', 400);
+    throw new McpServiceError('amountWei must be a valid integer base-unit string.', 400);
   }
   if (amountBig <= 0n) {
     throw new McpServiceError('Deposit amountWei must be greater than 0.', 400);
   }
+
+  const rawTokenAddr = String(tokenAddress || '').trim();
+  if (rawTokenAddr && !ethers.isAddress(rawTokenAddr)) {
+    throw new McpServiceError('tokenAddress must be a valid 0x ERC-20 address or empty for native ETH.', 400);
+  }
   const cleanToken =
-    tokenAddress && ethers.isAddress(tokenAddress)
-      ? ethers.getAddress(tokenAddress)
+    rawTokenAddr && !/^0x0{40}$/i.test(rawTokenAddr)
+      ? ethers.getAddress(rawTokenAddr)
       : NATIVE_TOKEN_ADDRESS;
-  const cleanFrom =
+  const isNative = cleanToken.toLowerCase() === NATIVE_TOKEN_ADDRESS.toLowerCase();
+
+  const chainId = Number(dao?.treasuryChainId || DEFAULT_TREASURY_CHAIN_ID);
+  const vaultAddress =
+    dao?.treasuryContractAddress && ethers.isAddress(dao.treasuryContractAddress)
+      ? ethers.getAddress(dao.treasuryContractAddress)
+      : '';
+
+  let finalDecimals = normalizeTokenDecimals(tokenDecimals, cleanToken);
+  let finalSymbol = String(tokenSymbol || (isNative ? 'ETH' : '')).trim().slice(0, 16);
+
+  // Auto-resolve on-chain ERC-20 symbol & decimals when omitted or unverified on a live RPC
+  const hasExplicitDecimals = tokenDecimals !== undefined && tokenDecimals !== null && tokenDecimals !== '';
+  if (!isNative && (!hasExplicitDecimals || !finalSymbol || finalSymbol === 'TOKEN')) {
+    const metadataReader =
+      typeof fetchTokenMetadataFn === 'function'
+        ? fetchTokenMetadataFn
+        : rpcUrl
+          ? fetchErc20TokenMetadata
+          : null;
+    if (metadataReader) {
+      const meta = await metadataReader({
+        rpcUrl,
+        chainId,
+        tokenAddress: cleanToken
+      }).catch(() => null);
+      if (meta && Number.isInteger(Number(meta.decimals))) {
+        finalDecimals = normalizeTokenDecimals(meta.decimals, cleanToken);
+        if ((!finalSymbol || finalSymbol === 'TOKEN') && meta.symbol) {
+          finalSymbol = String(meta.symbol).slice(0, 16);
+        }
+      }
+    }
+  }
+  if (!finalSymbol) {
+    finalSymbol = isNative ? 'ETH' : 'TOKEN';
+  }
+
+  const cleanTxHash = String(txHash || '').trim();
+  if (cleanTxHash && !/^0x[0-9a-fA-F]{64}$/.test(cleanTxHash)) {
+    throw new McpServiceError('Transaction hash must be a valid 66-character 0x hex hash.', 400);
+  }
+
+  // Prevent duplicate txHash replay; allow re-verifying a pending_verification deposit in place
+  let existingPendingRow = null;
+  if (cleanTxHash) {
+    const existingTxRow = await db
+      .get(
+        "SELECT * FROM land_dao_treasury_ledger WHERE parcel_id = ? AND LOWER(tx_hash) = LOWER(?) AND entry_type = 'deposit' LIMIT 1",
+        [roleCtx.parcel.parcelId, cleanTxHash]
+      )
+      .catch(() => null);
+    if (existingTxRow) {
+      if (String(existingTxRow.status || '').toLowerCase() === 'confirmed') {
+        throw new McpServiceError(
+          'This deposit transaction hash has already been verified and recorded for this Land.',
+          409,
+          { code: 'DUPLICATE_DEPOSIT_TX', entryId: existingTxRow.id }
+        );
+      }
+      existingPendingRow = existingTxRow;
+    }
+  }
+
+  let cleanFrom =
     fromAddress && ethers.isAddress(fromAddress)
       ? ethers.getAddress(fromAddress)
       : roleCtx.actorAddress || '';
-  const id = generateFrameworkId('tdep');
-  const now = new Date().toISOString();
+  let finalAmountBig = amountBig;
+  let ledgerStatus = 'confirmed';
+  let onChainVerified = false;
+  let verificationSource = cleanTxHash ? 'unverified' : 'ledger_only';
+  let verificationNote = '';
 
-  await db.run(
-    `INSERT INTO land_dao_treasury_ledger (
-      id, parcel_id, entry_type, token_symbol, token_address, amount_wei, amount_display,
-      from_address, to_address, proposal_id, vault_address, chain_id, tx_hash, status,
-      created_by_sub, created_at
-    ) VALUES (?, ?, 'deposit', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'confirmed', ?, ?)`,
-    [
-      id,
-      roleCtx.parcel.parcelId,
-      String(tokenSymbol || (cleanToken === NATIVE_TOKEN_ADDRESS ? 'ETH' : 'TOKEN')).slice(0, 16),
-      cleanToken,
-      amountBig.toString(),
-      ethers.formatEther(amountBig),
-      cleanFrom,
-      dao?.treasuryContractAddress || '',
-      dao?.treasuryContractAddress || '',
-      Number(dao?.treasuryChainId || DEFAULT_TREASURY_CHAIN_ID),
-      String(txHash || '').trim().slice(0, 120),
-      roleCtx.actorSub,
-      now
-    ]
-  );
+  const depositVerifier =
+    typeof verifyDepositFn === 'function'
+      ? verifyDepositFn
+      : rpcUrl || explorerUrl
+        ? verifyTreasuryDepositOnChain
+        : null;
+
+  if (cleanTxHash && depositVerifier) {
+    const check = await depositVerifier({
+      rpcUrl,
+      chainId,
+      explorerUrl,
+      txHash: cleanTxHash,
+      expectedParcelIdBytes32: parcelIdToBytes32(roleCtx.parcel.parcelId),
+      expectedTokenAddress: cleanToken,
+      expectedVaultAddress: vaultAddress
+    });
+
+    if (check?.status === 'reverted') {
+      throw new McpServiceError('On-chain deposit transaction reverted and cannot be credited.', 400, {
+        code: 'DEPOSIT_TX_REVERTED',
+        txHash: cleanTxHash
+      });
+    }
+    if (check?.status === 'missing_deposit_log') {
+      throw new McpServiceError(
+        check.reason || 'Transaction did not emit a matching GraffilandLandTreasury deposit event.',
+        400,
+        { code: 'DEPOSIT_LOG_NOT_FOUND', txHash: cleanTxHash }
+      );
+    }
+    if (check?.status === 'mismatch') {
+      throw new McpServiceError(
+        check.reason || 'On-chain deposit event parcelId or token does not match this request.',
+        400,
+        { code: 'DEPOSIT_TX_MISMATCH', txHash: cleanTxHash }
+      );
+    }
+    if (check?.status === 'confirmed' && check?.onChainVerified) {
+      ledgerStatus = 'confirmed';
+      onChainVerified = true;
+      verificationSource = String(check.source || 'rpc');
+      if (check.amountWei && BigInt(String(check.amountWei)) > 0n) {
+        finalAmountBig = BigInt(String(check.amountWei));
+      }
+      if (check.depositor && ethers.isAddress(check.depositor)) {
+        cleanFrom = ethers.getAddress(check.depositor);
+      }
+    } else {
+      ledgerStatus = 'pending_verification';
+      onChainVerified = false;
+      verificationSource = 'pending';
+      verificationNote =
+        'Transaction receipt is not indexed yet; saved as pending verification and will not count toward spendable balance until confirmed on-chain.';
+    }
+  } else if (!cleanTxHash && requireOnChainWhenVaultActive && vaultAddress) {
+    ledgerStatus = 'pending_verification';
+    onChainVerified = false;
+    verificationSource = 'missing_tx_hash';
+    verificationNote =
+      'On-chain vault is active for this Land; provide a confirmed deposit txHash to credit spendable balance.';
+  }
+
+  const amountDisplay = ethers.formatUnits(finalAmountBig, finalDecimals);
+  const now = new Date().toISOString();
+  let entryId = '';
+
+  if (existingPendingRow) {
+    entryId = existingPendingRow.id;
+    await db.run(
+      `UPDATE land_dao_treasury_ledger
+       SET token_symbol = ?, token_address = ?, amount_wei = ?, amount_display = ?,
+           from_address = ?, to_address = ?, vault_address = ?, status = ?
+       WHERE id = ?`,
+      [
+        finalSymbol,
+        cleanToken,
+        finalAmountBig.toString(),
+        amountDisplay,
+        cleanFrom,
+        vaultAddress,
+        vaultAddress,
+        ledgerStatus,
+        entryId
+      ]
+    );
+  } else {
+    entryId = generateFrameworkId('tdep');
+    await db.run(
+      `INSERT INTO land_dao_treasury_ledger (
+        id, parcel_id, entry_type, token_symbol, token_address, amount_wei, amount_display,
+        from_address, to_address, proposal_id, vault_address, chain_id, tx_hash, status,
+        created_by_sub, created_at
+      ) VALUES (?, ?, 'deposit', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
+      [
+        entryId,
+        roleCtx.parcel.parcelId,
+        finalSymbol,
+        cleanToken,
+        finalAmountBig.toString(),
+        amountDisplay,
+        cleanFrom,
+        vaultAddress,
+        vaultAddress,
+        chainId,
+        cleanTxHash.slice(0, 120),
+        ledgerStatus,
+        roleCtx.actorSub,
+        now
+      ]
+    );
+  }
 
   const summary = await getLandDaoTreasurySummary(db, roleCtx.parcel.parcelId);
-  return { recorded: true, entryId: id, parcelId: roleCtx.parcel.parcelId, treasury: summary };
+  return {
+    recorded: true,
+    entryId,
+    parcelId: roleCtx.parcel.parcelId,
+    status: ledgerStatus,
+    onChainVerified,
+    verificationSource,
+    verificationNote,
+    tokenSymbol: finalSymbol,
+    tokenAddress: cleanToken,
+    tokenDecimals: finalDecimals,
+    amountWei: finalAmountBig.toString(),
+    amountDisplay,
+    treasury: summary
+  };
 }
 
 /**
@@ -1615,6 +1912,12 @@ export async function getTreasurySpendExecutionBundle(db, { parcelId, proposalId
     }))
   );
 
+  const tokenAddress = payload.tokenAddress || NATIVE_TOKEN_ADDRESS;
+  const tokenDecimals = normalizeTokenDecimals(payload.tokenDecimals, tokenAddress);
+  const tokenSymbol = String(
+    payload.tokenSymbol || (tokenAddress === NATIVE_TOKEN_ADDRESS ? 'ETH' : 'TOKEN')
+  ).slice(0, 16);
+
   return {
     parcelId: cleanParcelId,
     proposalId: cleanProposalId,
@@ -1626,11 +1929,13 @@ export async function getTreasurySpendExecutionBundle(db, { parcelId, proposalId
     contractAddress: dao.treasuryContractAddress || '',
     chainId: dao.treasuryChainId,
     method: 'executeSpend',
+    tokenSymbol,
+    tokenDecimals,
     typedData: payload.eip712TypedData || null,
     callArgs: {
       parcelIdBytes32: parcelIdToBytes32(cleanParcelId),
       proposalIdBytes32: proposalIdToBytes32(cleanProposalId),
-      token: payload.tokenAddress || NATIVE_TOKEN_ADDRESS,
+      token: tokenAddress,
       recipient: payload.recipient || '',
       amount: String(payload.amountWei || '0'),
       deadline: Number(payload.deadlineSec || 0),

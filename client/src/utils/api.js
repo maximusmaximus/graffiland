@@ -951,6 +951,12 @@ export const api = {
         body: JSON.stringify(payload)
       }
     ),
+  getTokenMetadata: (address = '', chainId = '') => {
+    const qs = new URLSearchParams();
+    if (address) qs.set('address', String(address).trim());
+    if (chainId) qs.set('chainId', String(chainId));
+    return request(`/api/chain/token-metadata?${qs.toString()}`);
+  },
   recordTreasuryDeposit: (parcelId, payload = {}) =>
     request(`/api/lands/${encodeURIComponent(parcelId)}/dao/treasury/deposits`, {
       method: 'POST',
