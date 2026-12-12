@@ -1419,11 +1419,22 @@ export function LandCircuitRunDemo({ muted = false, resetTick = 0 }) {
                 const done = stage > 1 || idx < stage1Cleared;
                 const active = stage === 1 && idx === stage1Cleared;
                 const halfW = metersToSvgR(a.widthM) * 0.5;
+                // Place arch labels outward in screen space so vertical gates (A2/A4) never clip the 800ms finish pad
+                const labelPos =
+                  a.yawDeg === 90
+                    ? { x: c.x - 10, y: c.y + 3.5, anchor: 'end' }
+                    : a.yawDeg === -90
+                      ? { x: c.x + 10, y: c.y + 3.5, anchor: 'start' }
+                      : a.yawDeg === 180
+                        ? { x: c.x, y: c.y + 16, anchor: 'middle' }
+                        : { x: c.x, y: c.y - 10, anchor: 'middle' };
                 return (
-                  <g key={a.id} transform={`translate(${c.x} ${c.y}) rotate(${-a.yawDeg})`} opacity={stage > 1 ? 0.32 : 1}>
-                    <line x1={-halfW} y1={0} x2={halfW} y2={0} stroke={done ? '#4ade80' : active ? '#00f0ff' : a.color} strokeWidth={active ? 6 : 4} strokeLinecap="round" />
-                    <polygon points="0,12 -6,3 6,3" fill={done ? '#4ade80' : a.color} />
-                    <text x="0" y="-9" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="800" transform={`rotate(${a.yawDeg})`}>
+                  <g key={a.id} opacity={stage > 1 ? 0.32 : 1}>
+                    <g transform={`translate(${c.x} ${c.y}) rotate(${-a.yawDeg})`}>
+                      <line x1={-halfW} y1={0} x2={halfW} y2={0} stroke={done ? '#4ade80' : active ? '#00f0ff' : a.color} strokeWidth={active ? 6 : 4} strokeLinecap="round" />
+                      <polygon points="0,12 -6,3 6,3" fill={done ? '#4ade80' : a.color} />
+                    </g>
+                    <text x={labelPos.x} y={labelPos.y} textAnchor={labelPos.anchor} fill="#e2e8f0" fontSize="9.5" fontWeight="800">
                       {done ? `✓ ${idx + 1}` : `A${idx + 1} ${a.dirLabel}`}
                     </text>
                   </g>

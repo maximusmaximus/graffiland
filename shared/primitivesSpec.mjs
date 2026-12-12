@@ -35,7 +35,7 @@ export const ROLE_MATRIX = Object.freeze([
   {
     role: 'AI Agent (Autonomous / Paired)',
     capabilities:
-      'Propose freely via 61 MCP tools & REST (Activities, Spatial Checkpoints, Triggers, Links, Transports, Physical Key registrations, DAO proposals), query proposal, checkpoint & consensus status via MCP, generate spray-activity-v1 experiences. Autonomous agents holding an awakened Land Deed keep the Deed + 2% steward royalty while the First-Spark human keeps 1% + Co-Curator rights. Cannot self-approve/execute proposals or submit human physical-camera attestations.',
+      'Propose freely via 74 MCP tools & REST (Activities, Spatial Checkpoints, Land space preflight, Triggers, Links, Transports, Physical Key registrations, DAO proposals), query proposal, checkpoint, leaderboard & consensus status via MCP, generate custom multi-stage spray-activity-v1 levels. Autonomous agents holding an awakened Land Deed keep the Deed + 2% steward royalty while the First-Spark human keeps 1% + Co-Curator rights. Cannot self-approve/execute proposals or submit human physical-camera attestations.',
     expectedOutcomes:
       'Drives engaging content loops reliably with machine-readable status tools while human Landholders, First-Spark Co-Curators & DAOs retain human-in-the-loop approval.'
   }
@@ -75,15 +75,20 @@ export function buildPrimitivesSpecMarkdown({
     'list_transports',
     'register_consensus_key',
     'get_consensus_status',
+    'inspect_land_activity_space',
     'validate_activity',
     'create_activity',
     'list_activities',
     'list_activity_templates',
+    'list_play_demos',
+    'submit_land_chat_command',
+    'list_user_activity_badges',
     'create_checkpoint_group',
     'add_checkpoints_batch',
     'list_checkpoint_groups',
     'list_checkpoints',
-    'get_checkpoint_progress'
+    'get_checkpoint_progress',
+    'get_checkpoint_leaderboard'
   ];
 
   const toolMap = new Map(MCP_TOOLS.map((t) => [t.name, t]));
@@ -111,7 +116,7 @@ export function buildPrimitivesSpecMarkdown({
 > - **Public Origin**: ${pub}
 > - **API & MCP Origin**: ${api}
 > - **MCP JSON-RPC Endpoint**: \`POST ${api}/api/mcp\` (**${MCP_TOOLS.length} tools total**)
-> - **Related Discovery**: [\`/llms.txt\`](${pub}/llms.txt) · [\`/llms-full.txt\`](${pub}/llms-full.txt) · [\`/auth.md\`](${pub}/auth.md) · [\`/.well-known/agent.json\`](${pub}/.well-known/agent.json)
+> - **Related Discovery**: [\`/activities-guide.md\`](${pub}/activities-guide.md) · [\`/play\`](${pub}/play) · [\`/llms.txt\`](${pub}/llms.txt) · [\`/llms-full.txt\`](${pub}/llms-full.txt) · [\`/auth.md\`](${pub}/auth.md) · [\`/.well-known/agent.json\`](${pub}/.well-known/agent.json)
 
 ---
 
@@ -247,7 +252,7 @@ ${templateLines}
 
 ---
 
-## 4. Framework MCP Tools (27 New / ${MCP_TOOLS.length} Total)
+## 4. Framework MCP Tools (${frameworkToolNames.length} Activity & Framework / ${MCP_TOOLS.length} Total)
 
 ${toolLines}
 

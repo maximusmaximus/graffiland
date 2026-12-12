@@ -62,6 +62,7 @@ import { decodeGeohashBounds, encodeGeohash } from '../../server/services/pol.mj
 import { computeVerticalBounds, serializeSculptureRow } from '../sculpture.mjs';
 import {
   b64ToModelBytes,
+  computeVoxelsBboxMeters,
   extractCustomModelInput,
   INLINE_MODEL_DB_MAX_BYTES,
   modelBytesToB64,
@@ -2571,9 +2572,13 @@ export async function applyUpdateSculpture(
       }
     : null;
 
+  const voxelBboxForUpdate = !activeCustomModel ? computeVoxelsBboxMeters(cleanVoxels) : null;
   const mergedMeshStats = {
     ...existingMeshStats,
     ...(activeCustomModel?.stats || {}),
+    ...(voxelBboxForUpdate
+      ? { bbox: voxelBboxForUpdate, bboxUnits: 'meters', bboxSource: 'voxels', voxelCount: cleanVoxels.length }
+      : {}),
     ...(requestedBaseDims ? { bbox: requestedBaseDims } : {}),
     transformScale: targetScale,
     transformPitch: tiltToDegrees(anchorOffset.pitch || 0),
@@ -3133,6 +3138,7 @@ export async function applyCreateSculptureOnLand(
   const savedModelRow = activeCustomModel
     ? await db.get('SELECT * FROM sculpture_models WHERE sculpture_id = ?', [sculptureId])
     : null;
+  const voxelBboxForCreate = !activeCustomModel ? computeVoxelsBboxMeters(cleanVoxels) : null;
   await upsertAnchorAndRevision(db, {
     sculptureId,
     parcelId: parcelCtx.parcelId,
@@ -3140,6 +3146,9 @@ export async function applyCreateSculptureOnLand(
     anchorOffset,
     meshStats: {
       ...(activeCustomModel?.stats || {}),
+      ...(voxelBboxForCreate
+        ? { bbox: voxelBboxForCreate, bboxUnits: 'meters', bboxSource: 'voxels', voxelCount: cleanVoxels.length }
+        : {}),
       transformScale: targetScale,
       transformPitch: tiltToDegrees(anchorOffset.pitch || 0),
       transformRoll: tiltToDegrees(anchorOffset.roll || 0)

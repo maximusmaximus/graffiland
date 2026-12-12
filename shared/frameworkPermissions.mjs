@@ -71,6 +71,34 @@ export function isAgentActor(user, { isAgentRequest = false, pairing = null } = 
 }
 
 /**
+ * Returns true when a human-paired AI agent (`pairing.code` set and not `'DIRECT-AGENT-WALLET'`)
+ * submits to a third-party Land where its paired human is NOT the Landholder, First-Spark Co-Curator,
+ * or an active DAO member. Enforces a 2-step gate: the paired human approves Step 1 first
+ * (`awaiting_human_preapproval`) before remote Land stakeholders are notified or `open_direct` runs.
+ *
+ * @param {any} roleCtx
+ * @param {any} [pairing]
+ */
+export function requiresPairedHumanPreApproval(roleCtx, pairing = null) {
+  if (!roleCtx?.isAgent) return false;
+  const pairingCode = String(pairing?.code || '').trim();
+  if (!pairingCode || pairingCode === 'DIRECT-AGENT-WALLET' || pairingCode === 'PUBLIC-STATUS-READ') {
+    return false;
+  }
+  const actorSub = String(roleCtx.actorSub || '').trim();
+  if (!actorSub || actorSub.startsWith('agent:')) return false;
+  if (
+    roleCtx.pairedHumanIsLandStakeholder ||
+    roleCtx.isLandholderPreDao ||
+    roleCtx.isCoCurator ||
+    roleCtx.isDaoMember
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Checks whether a parcel exists (in land_parcels, land_steward_state, land_volumes, or sculptures).
  * @param {import('./types.d.ts').DbAdapter} db
  * @param {string} parcelId
@@ -253,35 +281,38 @@ export async function resolveActorLandRole(
     walletSet.add(ethers.getAddress(signerAddress).toLowerCase());
   }
 
-  let isDaoMember = false;
-  let daoMemberSeat = null;
-  if (dao && !isAgent) {
-    const matched = dao.members.find(
-      (m) =>
-        (userId && m.userSub === userId) ||
-        (m.walletAddress && walletSet.has(String(m.walletAddress).toLowerCase()))
-    );
-    if (matched) {
-      isDaoMember = true;
-      daoMemberSeat = matched;
-    }
-  }
+  const rawDaoMemberSeat = dao
+    ? dao.members.find(
+        (m) =>
+          (userId && m.userSub === userId) ||
+          (m.walletAddress && walletSet.has(String(m.walletAddress).toLowerCase()))
+      ) || null
+    : null;
+  const isDaoMember = !isAgent && Boolean(rawDaoMemberSeat);
+  const daoMemberSeat = !isAgent ? rawDaoMemberSeat : null;
 
-  const ownsParcel =
-    !isAgent &&
-    (await isUserLandOwner(db, {
-      parcelId: parcel.parcelId,
-      user,
-      signerAddress
-    }));
+  const rawOwnsParcel = Boolean(
+    user &&
+      (await isUserLandOwner(db, {
+        parcelId: parcel.parcelId,
+        user,
+        signerAddress
+      }))
+  );
+  const ownsParcel = !isAgent && rawOwnsParcel;
 
-  const isFirstSparkAwakener = Boolean(
-    !isAgent &&
-      parcel.hasDistinctFirstSpark &&
+  const rawFirstSpark = Boolean(
+    parcel.hasDistinctFirstSpark &&
       ((userId && parcel.firstHumanSub && userId === parcel.firstHumanSub) ||
         (parcel.firstHumanAddress && walletSet.has(parcel.firstHumanAddress.toLowerCase())))
   );
+  const isFirstSparkAwakener = !isAgent && rawFirstSpark;
   const isCoCurator = Boolean(isFirstSparkAwakener && !dao && !ownsParcel);
+  const pairedHumanIsLandStakeholder = Boolean(
+    userId &&
+      !userId.startsWith('agent:') &&
+      (dao ? Boolean(rawDaoMemberSeat) : rawOwnsParcel || rawFirstSpark)
+  );
 
   /** @type {'landholder' | 'dao_member' | 'other_human' | 'ai_agent'} */
   let role = USER_ROLES.OTHER_HUMAN;
@@ -311,6 +342,7 @@ export async function resolveActorLandRole(
     canReviewProposals,
     isDaoMember,
     daoMemberSeat,
+    pairedHumanIsLandStakeholder,
     ownsParcelDeed: ownsParcel,
     canExecuteDirectly,
     actorSub: userId,

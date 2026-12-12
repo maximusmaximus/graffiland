@@ -92,7 +92,7 @@ function extractVolumeSculptureTransform(sc) {
  * Computes axis-aligned extents `{ effW, effH, effD }` for a sculpture rotated in parcel-local
  * space by Euler `(pitchDeg, yaw, rollDeg)` in YXZ order — matching `computeRotatedBoxDimensions`.
  */
-function computeVolumeRotatedExtents({
+export function computeVolumeRotatedExtents({
   width,
   height,
   depth,

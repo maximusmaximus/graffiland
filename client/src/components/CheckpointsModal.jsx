@@ -77,15 +77,17 @@ export default function CheckpointsModal({
   const [canManage, setCanManage] = useState(false);
   const [consensusKeys, setConsensusKeys] = useState([]);
 
-  // Selected group paginated checkpoints & progress
+  // Selected group paginated checkpoints, progress & Top-10 IRL leaderboard
   const [checkpoints, setCheckpoints] = useState([]);
   const [cpTotal, setCpTotal] = useState(0);
   const [cpOffset, setCpOffset] = useState(0);
   const [cpHasMore, setCpHasMore] = useState(false);
   const [progress, setProgress] = useState(null);
+  const [leaderboard, setLeaderboard] = useState(null);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
 
   // Sub-views & status
-  const [modeTab, setModeTab] = useState('editor'); // 'editor' | 'simulator' | 'create'
+  const [modeTab, setModeTab] = useState('editor'); // 'editor' | 'simulator' | 'leaderboard' | 'create'
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
@@ -99,6 +101,7 @@ export default function CheckpointsModal({
   const [newResetSec, setNewResetSec] = useState(0);
   const [newRepeatable, setNewRepeatable] = useState(false);
   const [newCooldownSec, setNewCooldownSec] = useState(0);
+  const [newLeaderboardEnabled, setNewLeaderboardEnabled] = useState(false);
   const [newVisibility, setNewVisibility] = useState('visible');
   const [newPresence, setNewPresence] = useState('gps_or_ar');
   const [newMaxSpeed, setNewMaxSpeed] = useState(15);
@@ -177,6 +180,22 @@ export default function CheckpointsModal({
     [parcelId, selectedGroupId]
   );
 
+  const loadLeaderboard = useCallback(async (groupId) => {
+    if (!groupId) {
+      setLeaderboard(null);
+      return;
+    }
+    setLeaderboardLoading(true);
+    try {
+      const lbRes = await api.getCheckpointLeaderboard(groupId, 10);
+      setLeaderboard(lbRes || null);
+    } catch {
+      setLeaderboard(null);
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, []);
+
   const loadSelectedGroupDetails = useCallback(
     async (groupId, offset = 0) => {
       if (!groupId) {
@@ -184,6 +203,7 @@ export default function CheckpointsModal({
         setCpTotal(0);
         setCpHasMore(false);
         setProgress(null);
+        setLeaderboard(null);
         return;
       }
       try {
@@ -200,8 +220,9 @@ export default function CheckpointsModal({
       } catch (err) {
         setErrorMsg(err?.message || 'Could not load checkpoints.');
       }
+      loadLeaderboard(groupId);
     },
-    []
+    [loadLeaderboard]
   );
 
   useEffect(() => {
@@ -473,6 +494,7 @@ export default function CheckpointsModal({
         resetWindowSec: Math.max(0, Number(newResetSec || 0)),
         repeatable: Boolean(newRepeatable),
         cooldownSec: newRepeatable ? Math.max(0, Number(newCooldownSec || 0)) : 0,
+        leaderboardEnabled: Boolean(newLeaderboardEnabled),
         visibility: newVisibility,
         presenceMode: newPresence,
         maxSpeedMps: Number(newMaxSpeed ?? 15),
@@ -498,6 +520,34 @@ export default function CheckpointsModal({
       onChanged?.();
     } catch (err) {
       setErrorMsg(err?.message || 'Could not create checkpoint group.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleToggleLeaderboard = async (nextEnabled) => {
+    if (!selectedGroup || busy) return;
+    setBusy('leaderboard');
+    setErrorMsg('');
+    setNotice('');
+    try {
+      const res = await api.updateCheckpointGroup(selectedGroup.id, {
+        leaderboardEnabled: Boolean(nextEnabled)
+      });
+      triggerHaptic('success');
+      const msg =
+        res?.mode === 'proposed' || res?.mode === 'awaiting_human_preapproval'
+          ? 'Proposed leaderboard setting update into the Checkpoint proposal queue.'
+          : nextEnabled
+            ? 'Enabled Top-10 IRL Leaderboard for this course!'
+            : 'Disabled Top-10 IRL Leaderboard for this course.';
+      setNotice(msg);
+      notifySettingsSaved(msg);
+      await loadGroups(selectedGroup.id);
+      await loadLeaderboard(selectedGroup.id);
+      onChanged?.();
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not update leaderboard setting.');
     } finally {
       setBusy('');
     }
@@ -695,6 +745,20 @@ export default function CheckpointsModal({
           <button
             type="button"
             role="tab"
+            aria-selected={modeTab === 'leaderboard'}
+            className={`gov-tab-btn ${modeTab === 'leaderboard' ? 'is-active' : ''}`}
+            data-testid="checkpoints-tab-leaderboard"
+            disabled={!selectedGroup}
+            onClick={() => {
+              setModeTab('leaderboard');
+              if (selectedGroup?.id) loadLeaderboard(selectedGroup.id);
+            }}
+          >
+            🏆 Top-10 IRL{leaderboard?.total > 0 ? ` (${leaderboard.total})` : ''}
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={modeTab === 'create'}
             className={`gov-tab-btn ${modeTab === 'create' ? 'is-active' : ''}`}
             data-testid="checkpoints-tab-create"
@@ -806,6 +870,14 @@ export default function CheckpointsModal({
                     onChange={(e) => setNewRepeatable(e.target.checked)}
                   />
                   <span>Repeatable course</span>
+                </label>
+                <label className="prim-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={newLeaderboardEnabled}
+                    onChange={(e) => setNewLeaderboardEnabled(e.target.checked)}
+                  />
+                  <span>🏆 Enable Top-10 IRL Leaderboard</span>
                 </label>
                 {newRepeatable && (
                   <label className="prim-item-meta">
@@ -1039,6 +1111,140 @@ export default function CheckpointsModal({
                     </div>
                   </div>
 
+                  {modeTab === 'leaderboard' ? (
+                    <div className="act-row-box" data-testid="checkpoint-leaderboard-panel" style={{ marginTop: 10 }}>
+                      <div className="prim-form-head">
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                          <strong>🏆 Top-10 IRL Leaderboard</strong>
+                          <InfoTip title="IRL Leaderboard Privacy & Integrity">
+                            Only verified on-land human clears rank here. Public profiles show{' '}
+                            <strong>@handle</strong>; private profiles show <strong>Runner #N</strong>.
+                            Test Walk simulations, GPS-only 2D shadow runs, and AI agents are always excluded.
+                          </InfoTip>
+                        </div>
+                        <div className="prim-header-actions">
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-outline"
+                            data-testid="checkpoint-leaderboard-refresh-btn"
+                            disabled={leaderboardLoading}
+                            onClick={() => loadLeaderboard(selectedGroup.id)}
+                          >
+                            {leaderboardLoading ? 'Refreshing…' : '↻ Refresh'}
+                          </button>
+                          {canManage && user && leaderboard?.leaderboardEnabled && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-outline"
+                              disabled={busy !== ''}
+                              onClick={() => handleToggleLeaderboard(false)}
+                            >
+                              Disable
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {leaderboardLoading && !leaderboard ? (
+                        <div className="prim-muted" style={{ padding: '14px 0' }}>
+                          Loading Top-10 IRL rankings…
+                        </div>
+                      ) : leaderboard && leaderboard.leaderboardEnabled === false ? (
+                        <div className="prim-muted" style={{ padding: '12px 0' }}>
+                          <p style={{ margin: '0 0 8px' }}>
+                            This course currently has the opt-in Top-10 IRL Leaderboard turned off.
+                          </p>
+                          {canManage && user && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              data-testid="checkpoint-leaderboard-enable-btn"
+                              disabled={busy !== ''}
+                              onClick={() => handleToggleLeaderboard(true)}
+                            >
+                              🏆 Enable Top-10 IRL Leaderboard
+                            </button>
+                          )}
+                        </div>
+                      ) : !leaderboard || (leaderboard.entries || []).length === 0 ? (
+                        <div className="prim-muted" style={{ padding: '14px 0' }}>
+                          No verified IRL clears recorded yet. Visit this Land in person to claim #1!
+                        </div>
+                      ) : (
+                        <div className="prim-list" style={{ marginTop: 8 }}>
+                          {leaderboard.entries.map((entry) => {
+                            const medal =
+                              entry.rank === 1
+                                ? '🥇'
+                                : entry.rank === 2
+                                  ? '🥈'
+                                  : entry.rank === 3
+                                    ? '🥉'
+                                    : `#${entry.rank}`;
+                            return (
+                              <div
+                                key={`${entry.rank}-${entry.displayName}-${entry.proofHashShort}`}
+                                className="prim-item-row"
+                                data-testid={`checkpoint-lb-row-${entry.rank}`}
+                                style={
+                                  entry.isYou
+                                    ? {
+                                        borderColor: 'rgba(0, 240, 255, 0.55)',
+                                        background: 'rgba(0, 240, 255, 0.08)'
+                                      }
+                                    : undefined
+                                }
+                              >
+                                <div className="prim-item-main">
+                                  <span className="prim-chip mono" style={{ minWidth: 36, textAlign: 'center' }}>
+                                    {medal}
+                                  </span>
+                                  <strong>{entry.displayName}</strong>
+                                  {entry.isYou && <span className="prim-chip">You</span>}
+                                  {entry.anonymized && <span className="prim-item-meta">private</span>}
+                                  {entry.stage1Ms > 0 && entry.stage2Ms > 0 && (
+                                    <span className="prim-item-meta mono">
+                                      S1 {(entry.stage1Ms / 1000).toFixed(1)}s · S2 {(entry.stage2Ms / 1000).toFixed(1)}s
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="mono" style={{ fontWeight: 700, color: '#38bdf8' }}>
+                                  {(Number(entry.totalMs || 0) / 1000).toFixed(2)}s
+                                </span>
+                              </div>
+                            );
+                          })}
+
+                          {leaderboard.myEntry && leaderboard.myEntry.rank > 10 && (
+                            <div
+                              className="prim-item-row"
+                              data-testid="checkpoint-lb-my-entry"
+                              style={{
+                                marginTop: 6,
+                                borderColor: 'rgba(0, 240, 255, 0.55)',
+                                background: 'rgba(0, 240, 255, 0.08)'
+                              }}
+                            >
+                              <div className="prim-item-main">
+                                <span className="prim-chip mono">#{leaderboard.myEntry.rank}</span>
+                                <strong>{leaderboard.myEntry.displayName}</strong>
+                                <span className="prim-chip">Your Personal Best</span>
+                              </div>
+                              <span className="mono" style={{ fontWeight: 700, color: '#38bdf8' }}>
+                                {(Number(leaderboard.myEntry.totalMs || 0) / 1000).toFixed(2)}s
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="prim-item-meta" style={{ marginTop: 6 }}>
+                            Showing top {leaderboard.entries.length} of {leaderboard.total} verified IRL finisher
+                            {leaderboard.total === 1 ? '' : 's'}.
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
                   {/* Interactive 2D Land-Local Floor-Plan */}
                   <div className="checkpoint-floorplan-row">
                     <div className="checkpoint-svg-wrap">
@@ -1602,6 +1808,8 @@ export default function CheckpointsModal({
                       ))
                     )}
                   </div>
+                    </>
+                  )}
                 </>
               )}
             </div>

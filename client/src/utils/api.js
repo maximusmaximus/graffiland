@@ -1124,5 +1124,7 @@ export const api = {
     return request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/progress${suffix}`);
   },
   getCheckpointLeaderboard: (groupId, limit = 10) =>
-    request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/leaderboard?limit=${encodeURIComponent(limit)}`)
+    request(`/api/checkpoint-groups/${encodeURIComponent(groupId)}/leaderboard?limit=${encodeURIComponent(limit)}`),
+  inspectLandActivitySpace: (parcelId) =>
+    request(`/api/lands/${encodeURIComponent(parcelId)}/activity-space`)
 };

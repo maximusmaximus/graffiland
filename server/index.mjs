@@ -110,6 +110,7 @@ import {
   resolveMobilePublishParcel
 } from '../shared/landVolume.mjs';
 import { resolveAuthorHandleForStorage } from '../shared/userDisplay.mjs';
+import { buildActivityGuideMarkdown } from '../shared/activityGuideDoc.mjs';
 import {
   getTelemetryFunnelSummary,
   ingestTelemetryBatch
@@ -338,6 +339,8 @@ import {
   listCheckpoints,
   getCheckpointLeaderboard,
   getCheckpointProgress,
+  inspectLandActivitySpace,
+  validateActivityForParcel,
   recordCheckpointCrossing,
   resetCheckpointProgress
 } from '../shared/mcpService.mjs';
@@ -346,6 +349,7 @@ import {
   CUSTOM_MODEL_MAX_BYTES,
   extractCustomModelInput,
   fetchModelBytesFromGateways,
+  computeVoxelsBboxMeters,
   FORMAT_MIME_TYPES,
   validate3dModelUrl,
   validateAnchorOffset
@@ -3676,6 +3680,7 @@ export function createAppServer(serverOptions = {}) {
         queueType: String(req.query?.queueType || ''),
         status: String(req.query?.status || ''),
         proposerSub: String(req.query?.mine || '') === '1' ? authUser?.id || '' : '',
+        includePreapprovalForSub: governedOnly && authUser?.id ? authUser.id : '',
         limit: Number(req.query?.limit || 50)
       });
     })
@@ -4308,7 +4313,23 @@ export function createAppServer(serverOptions = {}) {
     )
   );
 
-  // ─── PR3/PR4: Declarative Activity Builder & Seed Gallery Templates ───
+  // ─── PR3/PR4: Declarative Activity Builder, Space Preflight, Guide & Seed Gallery Templates ───
+  app.get('/activities-guide.md', (_req, res) => {
+    const md = buildActivityGuideMarkdown();
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.send(md);
+  });
+
+  app.get(
+    '/api/lands/:parcelId/activity-space',
+    handleChatRoute((req) =>
+      inspectLandActivitySpace(chatDb, {
+        parcelId: req.params.parcelId,
+        user: getAuthUserFromRequest(req)
+      })
+    )
+  );
+
   app.get('/api/activities/templates', (req, res) => {
     const out = listActivityTemplates({
       category: String(req.query?.category || ''),
@@ -4317,9 +4338,17 @@ export function createAppServer(serverOptions = {}) {
     res.json(out);
   });
 
-  app.post('/api/activities/validate', (req, res) => {
-    const out = validateActivityDefinition(req.body?.definition || req.body || {});
-    res.status(out.valid ? 200 : 400).json(out);
+  app.post('/api/activities/validate', async (req, res) => {
+    try {
+      const parcelId = String(req.body?.parcelId || req.query?.parcelId || '').trim();
+      const def = req.body?.definition || req.body || {};
+      const out = parcelId
+        ? await validateActivityForParcel(chatDb, { parcelId, definition: def })
+        : validateActivityDefinition(def);
+      res.status(out.valid ? 200 : 400).json(out);
+    } catch (err) {
+      res.status(400).json({ error: err?.message || 'Activity validation failed' });
+    }
   });
 
   app.get(
@@ -5306,6 +5335,7 @@ export function createAppServer(serverOptions = {}) {
         });
       }
 
+      const voxelBbox = !resolvedCustomModel ? computeVoxelsBboxMeters(publishedVoxels) : null;
       await upsertAnchorAndRevision(chatDb, {
         sculptureId,
         parcelId: effectiveParcelId,
@@ -5318,6 +5348,13 @@ export function createAppServer(serverOptions = {}) {
           ? {
               ...(resolvedCustomModel.stats || {}),
               transformScale: resolvedCustomModel.scale || 1
+            }
+          : voxelBbox
+          ? {
+              bbox: voxelBbox,
+              bboxUnits: 'meters',
+              bboxSource: 'voxels',
+              voxelCount: publishedVoxels.length
             }
           : null,
         editorUser: req.user,
@@ -5800,7 +5837,7 @@ export function createAppServer(serverOptions = {}) {
     });
   });
 
-  return { app, server, wss, pairRooms };
+  return { app, server, wss, pairRooms, chatDb };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

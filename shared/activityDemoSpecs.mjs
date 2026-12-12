@@ -195,20 +195,24 @@ export function getPlayDemoSpec(slug) {
  */
 export function parsePlayLocation(loc) {
   if (!loc || typeof loc.pathname !== 'string') {
-    return { isPlay: false, isHub: false, slug: '', spec: null };
+    return { isPlay: false, isHub: false, isGuide: false, slug: '', spec: null };
   }
   const clean = loc.pathname.trim().replace(/\/+$/, '').toLowerCase();
   if (clean === '/play') {
-    return { isPlay: true, isHub: true, slug: '', spec: null };
+    return { isPlay: true, isHub: true, isGuide: false, slug: '', spec: null };
+  }
+  if (clean === '/play/guide') {
+    return { isPlay: true, isHub: false, isGuide: true, slug: 'guide', spec: null };
   }
   const match = clean.match(/^\/play\/([a-z0-9-]+)$/);
   if (!match) {
-    return { isPlay: false, isHub: false, slug: '', spec: null };
+    return { isPlay: false, isHub: false, isGuide: false, slug: '', spec: null };
   }
   const slug = match[1];
   return {
     isPlay: true,
     isHub: false,
+    isGuide: false,
     slug,
     spec: getPlayDemoSpec(slug)
   };

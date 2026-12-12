@@ -6,11 +6,13 @@ import {
   performPasskeyStepUp,
   setAdminSessionToken
 } from './adminApi.js';
+import AdminActivitiesTab from './AdminActivitiesTab.jsx';
 
 const NAV_ITEMS = [
   { id: 'overview', icon: '⚡', label: 'Overview & Pulse' },
   { id: 'users', icon: '👤', label: 'Users 360°' },
   { id: 'lands', icon: '🗺️', label: 'Lands & Moderation' },
+  { id: 'activities', icon: '🎯', label: 'Activities & Features' },
   { id: 'agents', icon: '🤖', label: 'AI Agents & MCP' },
   { id: 'actions', icon: '📡', label: 'Action Stream' },
   { id: 'schema', icon: '🗄️', label: 'Schema Vault' },
@@ -1477,6 +1479,9 @@ export default function AdminPortalApp() {
               </section>
             </>
           )}
+
+          {/* ACTIVITIES & INTERACTIVE FEATURES ANALYTICS */}
+          {tab === 'activities' && <AdminActivitiesTab flash={flash} />}
 
           {/* 5. ACTION STREAM */}
           {tab === 'actions' && (

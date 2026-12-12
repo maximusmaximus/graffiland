@@ -17,6 +17,7 @@ import {
   generateFrameworkId,
   haversineDistanceMeters,
   requireExistingParcel,
+  requiresPairedHumanPreApproval,
   resolveActorLandRole,
   sha256Hex
 } from './frameworkPermissions.mjs';
@@ -26,6 +27,7 @@ import { fireTrigger } from './triggerService.mjs';
 import { resolveViewportTransport } from './transportService.mjs';
 import { createProposal } from './proposalQueueService.mjs';
 import { awardActivityBadge, resolveEffectiveActivityReward } from './activityProgressService.mjs';
+import { recordUserActionEvent } from './adminSecurity.mjs';
 import {
   CHECKPOINT_SHAPES,
   checkpointLocalToWorldLatLng,
@@ -155,7 +157,7 @@ async function readGroupOptions(db, groupRow) {
   return optRow ? normalizeGroupOptions(optRow, fromPayload) : fromPayload;
 }
 
-async function checkAndTrackExternalOpenDirectAllowance(db, { parcelId, actorSub, batchCount }) {
+export async function checkAndTrackExternalOpenDirectAllowance(db, { parcelId, actorSub, batchCount }) {
   const row = await db
     .get(
       'SELECT added_count FROM checkpoint_external_contributions WHERE parcel_id = ? AND actor_sub = ?',
@@ -180,7 +182,7 @@ async function checkAndTrackExternalOpenDirectAllowance(db, { parcelId, actorSub
   return { allowed: true, priorCount, nextCount: priorCount + batchCount, reason: '' };
 }
 
-async function recordExternalOpenDirectContribution(db, { parcelId, actorSub, nextCount }) {
+export async function recordExternalOpenDirectContribution(db, { parcelId, actorSub, nextCount }) {
   const nowIso = new Date().toISOString();
   await db
     .run(
@@ -673,7 +675,7 @@ export function validateSingleCheckpointInput(
  */
 export async function insertCheckpointGroupRecord(
   db,
-  { validated, createdBySub, createdByRole = 'landholder' }
+  { validated, createdBySub, createdByRole = 'landholder', creationSource = 'direct', proposalId = '' }
 ) {
   const groupId = generateFrameworkId('cpg');
   const now = new Date().toISOString();
@@ -724,8 +726,25 @@ export async function insertCheckpointGroupRecord(
   }
 
   const row = await db.get('SELECT * FROM land_checkpoint_groups WHERE id = ?', [groupId]);
+  const serializedGroup = serializeCheckpointGroupRow(row);
+  await recordUserActionEvent(db, {
+    userId: String(createdBySub || ''),
+    actorType: String(createdByRole || '') === 'ai_agent' ? 'agent' : 'user',
+    action: 'checkpoint_group_created',
+    category: 'activity',
+    parcelId: validated.parcelId,
+    meta: {
+      groupId: serializedGroup?.id || groupId,
+      name: validated.name,
+      checkpointsCount: insertedCheckpoints.length,
+      createdByRole,
+      creationSource,
+      ...(proposalId ? { proposalId } : {}),
+      ...(validated.activityId ? { activityId: validated.activityId } : {})
+    }
+  });
   return {
-    group: serializeCheckpointGroupRow(row),
+    group: serializedGroup,
     checkpoints: insertedCheckpoints
   };
 }
@@ -966,6 +985,13 @@ export async function createCheckpointGroupOrPropose(
 
   const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
   const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && roleCtx.landSettings?.frozen) {
+    throw new McpServiceError(
+      `Land ${validated.parcelId} placements are currently frozen.`,
+      403,
+      { code: 'LAND_PLACEMENTS_FROZEN' }
+    );
+  }
   if (isExternalActor && editMode === 'restricted') {
     throw new McpServiceError(
       `Adding checkpoint courses is restricted on Land ${validated.parcelId}.`,
@@ -978,16 +1004,18 @@ export async function createCheckpointGroupOrPropose(
     const res = await insertCheckpointGroupRecord(db, {
       validated,
       createdBySub: roleCtx.actorSub,
-      createdByRole: roleCtx.role
+      createdByRole: roleCtx.role,
+      creationSource: 'landholder_direct'
     });
     return { mode: 'created', group: res.group, checkpoints: res.checkpoints };
   }
 
+  const needsPairedHumanPreApproval = requiresPairedHumanPreApproval(roleCtx, pairing);
   /** @type {string} */
   let routedToQueueReason = '';
   /** @type {number | undefined} */
   let externalContributionCount;
-  if (!roleCtx.isDaoActive && editMode === 'open_direct') {
+  if (!needsPairedHumanPreApproval && !roleCtx.isDaoActive && editMode === 'open_direct') {
     const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
       parcelId: validated.parcelId,
       actorSub: roleCtx.actorSub,
@@ -997,7 +1025,8 @@ export async function createCheckpointGroupOrPropose(
       const res = await insertCheckpointGroupRecord(db, {
         validated,
         createdBySub: roleCtx.actorSub,
-        createdByRole: roleCtx.role
+        createdByRole: roleCtx.role,
+        creationSource: 'open_direct'
       });
       await recordExternalOpenDirectContribution(db, {
         parcelId: validated.parcelId,
@@ -1061,7 +1090,8 @@ export async function createCheckpointGroupOrPropose(
     notifyMobileFn
   });
   return {
-    mode: 'proposed',
+    mode: proposed.awaitingPairedHumanPreApproval ? 'awaiting_human_preapproval' : 'proposed',
+    ...(proposed.awaitingPairedHumanPreApproval ? { awaitingPairedHumanPreApproval: true } : {}),
     ...(routedToQueueReason
       ? {
           routedToQueueReason,
@@ -1138,6 +1168,13 @@ export async function addCheckpointsBatchOrPropose(
 
   const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
   const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && roleCtx.landSettings?.frozen) {
+    throw new McpServiceError(
+      `Land ${groupRow.parcel_id} placements are currently frozen.`,
+      403,
+      { code: 'LAND_PLACEMENTS_FROZEN' }
+    );
+  }
   if (isExternalActor && editMode === 'restricted') {
     throw new McpServiceError(
       `Adding checkpoints is restricted on Land ${groupRow.parcel_id}.`,
@@ -1163,11 +1200,12 @@ export async function addCheckpointsBatchOrPropose(
     };
   }
 
+  const needsPairedHumanPreApproval = requiresPairedHumanPreApproval(roleCtx, pairing);
   /** @type {string} */
   let routedToQueueReason = '';
   /** @type {number | undefined} */
   let externalContributionCount;
-  if (!roleCtx.isDaoActive && editMode === 'open_direct') {
+  if (!needsPairedHumanPreApproval && !roleCtx.isDaoActive && editMode === 'open_direct') {
     const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
       parcelId: groupRow.parcel_id,
       actorSub: roleCtx.actorSub,
@@ -1222,7 +1260,8 @@ export async function addCheckpointsBatchOrPropose(
     notifyMobileFn
   });
   return {
-    mode: 'proposed',
+    mode: proposed.awaitingPairedHumanPreApproval ? 'awaiting_human_preapproval' : 'proposed',
+    ...(proposed.awaitingPairedHumanPreApproval ? { awaitingPairedHumanPreApproval: true } : {}),
     ...(routedToQueueReason
       ? {
           routedToQueueReason,
@@ -3039,6 +3078,22 @@ export async function recordCheckpointCrossing(
         'UPDATE land_checkpoint_groups SET completion_count = completion_count + 1, updated_at = ? WHERE id = ?',
         [nowIso, cleanGroupId]
       );
+      await recordUserActionEvent(db, {
+        userId: roleCtx.actorSub,
+        actorType: roleCtx.isAgent ? 'agent' : 'user',
+        action: anyPreviewSim ? 'checkpoint_group_completed_sim' : 'checkpoint_group_completed',
+        category: 'activity',
+        parcelId: groupRow.parcel_id,
+        meta: {
+          groupId: cleanGroupId,
+          groupName: groupRow.name,
+          activityId: groupRow.activity_id || '',
+          actionType: groupRow.on_complete_action_type || 'notify',
+          passedCount,
+          requiredCount,
+          used2dShadowFallback: Boolean(used2dShadowFallback || priorShadowRow?.id)
+        }
+      });
     }
   }
 

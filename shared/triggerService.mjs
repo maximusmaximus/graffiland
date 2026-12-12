@@ -17,6 +17,7 @@ import {
   resolveActorLandRole,
   sha256Hex
 } from './frameworkPermissions.mjs';
+import { recordUserActionEvent } from './adminSecurity.mjs';
 
 export const TRIGGER_TYPES = Object.freeze([
   'press_tap',
@@ -467,6 +468,16 @@ export async function recordTriggerAudit(
       now
     ]
   );
+  if (eventType === 'fired' || eventType === 'created') {
+    await recordUserActionEvent(db, {
+      userId: actorSub,
+      actorType: actorRole === 'ai_agent' || String(actorSub).startsWith('agent:') ? 'agent' : 'user',
+      action: eventType === 'fired' ? 'trigger_fired' : 'trigger_created',
+      category: 'activity',
+      parcelId: normalizeParcelId(parcelId),
+      meta: { triggerId, actorRole, ...(detail && typeof detail === 'object' ? detail : {}) }
+    });
+  }
 }
 
 /**

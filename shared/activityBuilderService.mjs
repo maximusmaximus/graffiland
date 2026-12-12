@@ -18,6 +18,7 @@ import {
 import {
   generateFrameworkId,
   requireExistingParcel,
+  requiresPairedHumanPreApproval,
   resolveActorLandRole
 } from './frameworkPermissions.mjs';
 import {
@@ -52,11 +53,15 @@ import {
   CHECKPOINT_SHAPES,
   CHECKPOINT_VISIBILITIES,
   MAX_CHECKPOINTS_PER_BATCH,
+  OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS,
+  checkAndTrackExternalOpenDirectAllowance,
   extractParcelVolumeMetrics,
   insertCheckpointGroupRecord,
+  recordExternalOpenDirectContribution,
   validateCheckpointGroupInput,
   validateSingleCheckpointInput
 } from './checkpointService.mjs';
+import { recordUserActionEvent } from './adminSecurity.mjs';
 
 export const ACTIVITY_SCHEMA_VERSION = 'spray-activity-v1';
 
@@ -594,6 +599,8 @@ export async function insertAndMaterializeActivity(
     consensusKeys: [],
     checkpointGroups: []
   };
+  /** @type {string[]} */
+  const materializationWarnings = [];
 
   if (materializePrimitives) {
     const triggerIdsByIndex = [];
@@ -618,8 +625,9 @@ export async function insertAndMaterializeActivity(
         if (!firstRevealTriggerId && vTrig.actionType === 'reveal_hidden') {
           firstRevealTriggerId = createdTrig.id;
         }
-      } catch {
+      } catch (err) {
         triggerIdsByIndex[ti] = '';
+        materializationWarnings.push(`Trigger "${trig.name}": ${err?.message || 'skipped during materialization'}`);
       }
     }
 
@@ -654,8 +662,8 @@ export async function insertAndMaterializeActivity(
           createdByRole
         });
         materialized.links.push(createdLink.id);
-      } catch {
-        // Keep resilient for draft/blueprint links
+      } catch (err) {
+        materializationWarnings.push(`Link "${lnk.title}": ${err?.message || 'skipped during materialization'}`);
       }
     }
 
@@ -725,7 +733,9 @@ export async function insertAndMaterializeActivity(
           const res = await insertCheckpointGroupRecord(db, {
             validated: vGroup,
             createdBySub,
-            createdByRole
+            createdByRole,
+            creationSource: 'activity_materialized',
+            proposalId
           });
           materialized.checkpointGroups.push(res.group.id);
           createdGroups.push({ groupId: res.group.id, defGroup: cg });
@@ -814,9 +824,29 @@ export async function insertAndMaterializeActivity(
   );
 
   const row = await db.get('SELECT * FROM land_activities WHERE id = ?', [id]);
+  const serialized = serializeActivityRow(row);
+  await recordUserActionEvent(db, {
+    userId: String(createdBySub || ''),
+    actorType: String(createdByRole || '') === 'ai_agent' ? 'agent' : 'user',
+    action: 'activity_created',
+    category: 'activity',
+    parcelId: parcel.parcelId,
+    meta: {
+      activityId: serialized?.id || id,
+      templateId: def.templateId || 'custom',
+      category: def.category,
+      difficulty: def.difficulty,
+      createdByRole,
+      ...(proposalId ? { proposalId } : {}),
+      triggersCount: materialized.triggers.length,
+      linksCount: materialized.links.length,
+      checkpointGroupsCount: materialized.checkpointGroups.length
+    }
+  });
   return {
-    activity: serializeActivityRow(row),
-    materialized
+    activity: serialized,
+    materialized,
+    materializationWarnings
   };
 }
 
@@ -905,9 +935,16 @@ export async function createActivityOrPropose(
     }
   }
 
-  // Cross-Land parity rule (Round 1 Q2): honor Land public_edit_mode equally for humans & AI agents
+  // Cross-Land parity rule (Round 1 Q2): honor Land public_edit_mode & freeze equally for humans & AI agents
   const editMode = String(roleCtx.landSettings?.publicEditMode || 'proposal_required');
   const isExternalActor = !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember;
+  if (isExternalActor && roleCtx.landSettings?.frozen) {
+    throw new McpServiceError(
+      `Adding activities is paused because Land ${parcel.parcelId} placements are frozen.`,
+      403,
+      { code: 'LAND_PLACEMENTS_FROZEN' }
+    );
+  }
   if (isExternalActor && editMode === 'restricted') {
     throw new McpServiceError(
       `Adding activities is restricted on Land ${parcel.parcelId}.`,
@@ -916,10 +953,38 @@ export async function createActivityOrPropose(
     );
   }
 
-  const canPublishDirectly =
+  const isDirectOwner = !roleCtx.isAgent && roleCtx.isLandholderPreDao && !roleCtx.isDaoActive;
+  const needsPairedHumanPreApproval = requiresPairedHumanPreApproval(roleCtx, pairing);
+  const totalInlineCheckpoints = (check.normalized.checkpointGroups || []).reduce(
+    (sum, g) => sum + (Array.isArray(g.checkpoints) ? g.checkpoints.length : 0),
+    0
+  );
+  /** @type {string} */
+  let routedToQueueReason = '';
+  /** @type {number | undefined} */
+  let externalContributionCount;
+  let nextExternalCpCount = -1;
+
+  let canPublishDirectly =
+    !needsPairedHumanPreApproval &&
     !proposeOnly &&
     !roleCtx.isDaoActive &&
-    ((!roleCtx.isAgent && roleCtx.isLandholderPreDao) || editMode === 'open_direct');
+    (isDirectOwner || editMode === 'open_direct');
+  if (canPublishDirectly && !isDirectOwner && editMode === 'open_direct' && totalInlineCheckpoints > 0) {
+    const allowance = await checkAndTrackExternalOpenDirectAllowance(db, {
+      parcelId: parcel.parcelId,
+      actorSub: roleCtx.actorSub,
+      batchCount: totalInlineCheckpoints
+    });
+    if (allowance.allowed) {
+      nextExternalCpCount = Number(allowance.nextCount || 0);
+      externalContributionCount = nextExternalCpCount;
+    } else {
+      canPublishDirectly = false;
+      routedToQueueReason = allowance.reason;
+      externalContributionCount = allowance.priorCount;
+    }
+  }
 
   // Scrub raw hidden secrets before saving into definition_json stored in land_activities
   const sanitizedDefForStorage = {
@@ -1029,11 +1094,23 @@ export async function createActivityOrPropose(
       }
     }
 
+    if (nextExternalCpCount >= 0) {
+      await recordExternalOpenDirectContribution(db, {
+        parcelId: parcel.parcelId,
+        actorSub: roleCtx.actorSub,
+        nextCount: nextExternalCpCount
+      });
+    }
+
     const cleanRow = await db.get('SELECT * FROM land_activities WHERE id = ?', [res.activity.id]);
     return {
       mode: 'created',
       activity: serializeActivityRow(cleanRow || res.activity),
       materialized: res.materialized,
+      ...(res.materializationWarnings?.length ? { materializationWarnings: res.materializationWarnings } : {}),
+      ...(externalContributionCount !== undefined
+        ? { externalContributionCount, externalDirectCap: OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS }
+        : {}),
       ...(returnPortalStatus ? { returnPortalStatus, returnProposalId } : {}),
       stats: check.stats
     };
@@ -1057,6 +1134,7 @@ export async function createActivityOrPropose(
     proposerSignature,
     isAgentRequest,
     pairing,
+    forceQueueAfterPreapproval: Boolean(proposeOnly || routedToQueueReason),
     lat,
     lng,
     accuracy,
@@ -1064,8 +1142,36 @@ export async function createActivityOrPropose(
     notifyMobileFn
   });
 
+  await recordUserActionEvent(db, {
+    userId: roleCtx.actorSub,
+    agentId: roleCtx.isAgent ? String(pairing?.code || roleCtx.actorSub) : '',
+    actorLabel: String(pairing?.agentName || user?.username || user?.name || ''),
+    actorType: roleCtx.isAgent ? 'agent' : 'user',
+    action: 'activity_proposed',
+    category: 'activity',
+    parcelId: parcel.parcelId,
+    meta: {
+      proposalId: proposed.proposal?.id || '',
+      templateId: check.normalized.templateId || 'custom',
+      category: check.normalized.category,
+      difficulty: check.normalized.difficulty,
+      proposerRole: roleCtx.role,
+      awaitingPairedHumanPreApproval: Boolean(proposed.awaitingPairedHumanPreApproval),
+      routedToQueueReason,
+      totalInlineCheckpoints
+    }
+  });
+
   return {
-    mode: 'proposed',
+    mode: proposed.awaitingPairedHumanPreApproval ? 'awaiting_human_preapproval' : 'proposed',
+    ...(proposed.awaitingPairedHumanPreApproval ? { awaitingPairedHumanPreApproval: true } : {}),
+    ...(routedToQueueReason
+      ? {
+          routedToQueueReason,
+          externalContributionCount,
+          externalDirectCap: OPEN_DIRECT_MAX_CUMULATIVE_CHECKPOINTS
+        }
+      : {}),
     proposal: proposed.proposal,
     stats: check.stats
   };

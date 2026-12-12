@@ -34,6 +34,7 @@ import { resolveViewportTransport } from './transportService.mjs';
 import { createProposal } from './proposalQueueService.mjs';
 import { awardActivityBadge, resolveEffectiveActivityReward } from './activityProgressService.mjs';
 import { evaluateConsensusCheckpointGate } from './checkpointService.mjs';
+import { recordUserActionEvent } from './adminSecurity.mjs';
 
 export const PHYSICAL_KEY_CATEGORIES = Object.freeze([
   'sculpture',
@@ -547,6 +548,21 @@ async function executeConsensusOutcome(db, { keyRow, sessionRow, attestations })
       dedupeKey: `consensus_reached_${sessionRow.id}_${sub}`
     }).catch(() => {});
   }
+
+  await recordUserActionEvent(db, {
+    userId: observerSubs[0] || '',
+    actorType: 'user',
+    action: 'consensus_quorum_reached',
+    category: 'activity',
+    parcelId: keyRow.parcel_id,
+    meta: {
+      keyObjectId: keyRow.id,
+      sessionId: sessionRow.id,
+      outcomeType,
+      participantCount: observerSubs.length,
+      fallbackApplied: Boolean(result.faucetReward?.fallbackApplied)
+    }
+  });
 
   return result;
 }

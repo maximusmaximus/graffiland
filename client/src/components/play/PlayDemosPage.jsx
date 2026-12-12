@@ -19,7 +19,49 @@ import {
   PhysicalKeyRelayDemo,
   TactileGravityPedestalDemo
 } from './AdvancedCheckpointDemos.jsx';
+import PlayGuideView from './PlayGuideView.jsx';
 import './play.css';
+
+function getPlayTelemetrySessionId() {
+  try {
+    const key = 'sprayland_play_telem_sid';
+    let sid = window.sessionStorage.getItem(key);
+    if (!sid) {
+      sid = `play_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      window.sessionStorage.setItem(key, sid);
+    }
+    return sid;
+  } catch {
+    return 'play_anon';
+  }
+}
+
+function sendPlayDemoTelemetry(action, slug = 'hub') {
+  try {
+    if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+    const payload = JSON.stringify({
+      session_id: getPlayTelemetrySessionId(),
+      app_version: 'play-1',
+      events: [
+        {
+          event_name: 'play_demo_event',
+          ts_ms: Date.now(),
+          from_state: String(action || 'view').slice(0, 32),
+          to_state: String(slug || 'hub').slice(0, 48),
+          props: { action: String(action || 'view').slice(0, 32), slug: String(slug || 'hub').slice(0, 48) }
+        }
+      ]
+    });
+    fetch('/api/telemetry/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: true
+    }).catch(() => {});
+  } catch {
+    // non-fatal telemetry beacon
+  }
+}
 
 const DIFF_ORDER = [
   { id: 'all', label: 'All 8 Demos' },
@@ -109,10 +151,13 @@ export default function PlayDemosPage({ user = null, onRequestSignIn = null }) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.title = route.spec
-      ? `${route.spec.title} — Live Demo · SPRAY.LAND`
-      : 'Play SPRAY.LAND — 8 Interactive Activity Demos';
-  }, [route.spec]);
+    document.title = route.isGuide
+      ? 'Activity & Custom Level Builder Guide — SPRAY.LAND'
+      : route.spec
+        ? `${route.spec.title} — Live Demo · SPRAY.LAND`
+        : 'Play SPRAY.LAND — 8 Interactive Activity Demos';
+    sendPlayDemoTelemetry(route.isGuide ? 'guide_view' : route.spec ? 'demo_view' : 'hub_view', route.slug || 'hub');
+  }, [route.isGuide, route.spec, route.slug]);
 
   const navigate = useCallback((nextPath) => {
     if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
@@ -141,9 +186,11 @@ export default function PlayDemosPage({ user = null, onRequestSignIn = null }) {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedSlug(spec.slug);
+      sendPlayDemoTelemetry('copy_agent_prompt', spec.slug);
       window.setTimeout(() => setCopiedSlug(''), 1800);
     } catch {
       setDeploySpec(spec);
+      sendPlayDemoTelemetry('open_deploy_drawer', spec.slug);
     }
   };
 
@@ -171,6 +218,19 @@ export default function PlayDemosPage({ user = null, onRequestSignIn = null }) {
           )}
         </div>
         <div className="play-topbar-right">
+          <a
+            href="/play/guide"
+            className={`play-btn sm ${route.isGuide ? 'primary' : 'ghost'}`}
+            data-testid="play-nav-guide-btn"
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                e.preventDefault();
+                navigate('/play/guide');
+              }
+            }}
+          >
+            📖 Setup &amp; Agent Guide
+          </a>
           <button
             type="button"
             className="play-btn ghost sm"
@@ -258,7 +318,10 @@ export default function PlayDemosPage({ user = null, onRequestSignIn = null }) {
                     <button
                       type="button"
                       className="play-btn ghost sm"
-                      onClick={() => setDeploySpec(spec)}
+                      onClick={() => {
+                        setDeploySpec(spec);
+                        sendPlayDemoTelemetry('open_deploy_drawer', spec.slug);
+                      }}
                     >
                       🚀 Deploy
                     </button>
@@ -274,6 +337,8 @@ export default function PlayDemosPage({ user = null, onRequestSignIn = null }) {
               ))}
             </div>
           </section>
+        ) : route.isGuide ? (
+          <PlayGuideView onBackToHub={() => navigate('/play')} />
         ) : !route.spec ? (
           <section className="play-not-found" data-testid="play-not-found">
             <h2>Demo slug not found</h2>
@@ -319,7 +384,10 @@ export default function PlayDemosPage({ user = null, onRequestSignIn = null }) {
                   type="button"
                   className="play-btn primary"
                   data-testid="play-open-deploy-btn"
-                  onClick={() => setDeploySpec(route.spec)}
+                  onClick={() => {
+                    setDeploySpec(route.spec);
+                    sendPlayDemoTelemetry('open_deploy_drawer', route.spec.slug);
+                  }}
                 >
                   🚀 Deploy to a Land
                 </button>

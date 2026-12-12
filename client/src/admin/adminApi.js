@@ -214,6 +214,32 @@ export const adminApi = {
     }
   },
   getOverview: () => adminFetch('/api/admin/v2/overview'),
+  getActivityAnalytics: ({ query = '', feature = 'all', templateId = 'all', creatorRole = 'all', sinceHours = 168, limit = 60, offset = 0 } = {}) => {
+    const p = new URLSearchParams();
+    if (query) p.set('q', query);
+    if (feature && feature !== 'all') p.set('feature', feature);
+    if (templateId && templateId !== 'all') p.set('templateId', templateId);
+    if (creatorRole && creatorRole !== 'all') p.set('creatorRole', creatorRole);
+    if (sinceHours) p.set('sinceHours', String(sinceHours));
+    p.set('limit', String(limit));
+    if (offset) p.set('offset', String(offset));
+    return adminFetch(`/api/admin/v2/activities/analytics?${p.toString()}`);
+  },
+  getLandActivityDetail: (parcelId) =>
+    adminFetch(`/api/admin/v2/activities/lands/${encodeURIComponent(parcelId)}`),
+  listPreapprovalDrafts: ({ query = '', staleHours = 0, expiredOnly = false, limit = 100 } = {}) => {
+    const p = new URLSearchParams();
+    if (query) p.set('q', query);
+    if (staleHours > 0) p.set('staleHours', String(staleHours));
+    if (expiredOnly) p.set('expiredOnly', '1');
+    p.set('limit', String(limit));
+    return adminFetch(`/api/admin/v2/activities/preapprovals?${p.toString()}`);
+  },
+  cancelPreapprovalDrafts: ({ proposalIds = [], staleOlderThanHours = 0, includeExpiredOnly = false, reason = '' } = {}) =>
+    adminFetch('/api/admin/v2/activities/preapprovals/cancel', {
+      method: 'POST',
+      body: { proposalIds, staleOlderThanHours, includeExpiredOnly, reason }
+    }),
   searchUsers: ({ q = '', filter = 'all', limit = 40, offset = 0, redact = false } = {}) => {
     const p = new URLSearchParams();
     if (q) p.set('q', q);

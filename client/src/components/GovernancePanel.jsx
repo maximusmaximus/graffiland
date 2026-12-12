@@ -104,6 +104,7 @@ function formatStatusBadge(status) {
   if (status === 'accepted') return { label: 'Accepted', cls: 'is-accepted' };
   if (status === 'rejected') return { label: 'Rejected', cls: 'is-rejected' };
   if (status === 'expired') return { label: 'Expired', cls: 'is-expired' };
+  if (status === 'awaiting_human_preapproval') return { label: 'Needs Your Sign-Off', cls: 'is-pending' };
   return { label: 'Pending', cls: 'is-pending' };
 }
 
@@ -387,7 +388,11 @@ export default function GovernancePanel({
       } else if (queueFilter !== 'all' && p.queueType !== queueFilter) {
         return false;
       }
-      if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      if (statusFilter === 'pending') {
+        if (p.status !== 'pending' && p.status !== 'awaiting_human_preapproval') return false;
+      } else if (statusFilter !== 'all' && p.status !== statusFilter) {
+        return false;
+      }
       return true;
     });
     if (initialProposalId && list.length > 1) {
@@ -404,7 +409,11 @@ export default function GovernancePanel({
   const queueCounts = useMemo(() => {
     const counts = { all: 0, ai_agent: 0 };
     for (const p of proposals || []) {
-      if (statusFilter !== 'all' && p.status !== statusFilter) continue;
+      if (statusFilter === 'pending') {
+        if (p.status !== 'pending' && p.status !== 'awaiting_human_preapproval') continue;
+      } else if (statusFilter !== 'all' && p.status !== statusFilter) {
+        continue;
+      }
       counts.all += 1;
       if (p.isAgentProposal || p.proposerRole === 'ai_agent' || Boolean(p.pairingCode)) {
         counts.ai_agent += 1;
@@ -466,14 +475,17 @@ export default function GovernancePanel({
           : {})
       };
       const res =
-        proposal.governanceMode === 'dao'
+        proposal.status !== 'awaiting_human_preapproval' && proposal.governanceMode === 'dao'
           ? await api.voteDaoProposal(proposal.parcelId, proposal.id, payload)
           : await api.respondToProposal(proposal.id, payload);
       triggerHaptic('success');
-      const statusText =
-        res?.status === 'pending'
-          ? `Vote recorded (${res.acceptCount}/${res.requiredApprovals} accepts)`
-          : `Proposal ${res?.status || decision}`;
+      const statusText = res?.forwardedToStakeholders
+        ? 'Approved & forwarded to Land stakeholders'
+        : res?.executedOpenDirect
+        ? 'Approved & published on open-direct Land'
+        : res?.status === 'pending'
+        ? `Vote recorded (${res.acceptCount}/${res.requiredApprovals} accepts)`
+        : `Proposal ${res?.status || decision}`;
       setNotice(statusText);
       notifySettingsSaved(statusText);
       await loadGovernanceData();
@@ -1204,6 +1216,7 @@ export default function GovernancePanel({
                           onChange={(e) => setStatusFilter(e.target.value)}
                         >
                           <option value="pending">Pending</option>
+                          <option value="awaiting_human_preapproval">Needs My Sign-Off (Agent → 3rd-Party)</option>
                           <option value="accepted">Accepted</option>
                           <option value="rejected">Rejected</option>
                           <option value="all">All</option>
@@ -1428,18 +1441,36 @@ export default function GovernancePanel({
                               </div>
                             )}
 
+                            {/* Step 1 of 2 banner for paired-human pre-approval onto a third-party Land */}
+                            {p.status === 'awaiting_human_preapproval' && (
+                              <div className="gov-transport-policy-box" data-testid={`gov-preapproval-banner-${p.id}`}>
+                                <strong>🤖 Step 1 of 2 · Your Agent → Third-Party Land</strong>
+                                <p style={{ margin: '4px 0 0', fontSize: 12, opacity: 0.9 }}>
+                                  Review this proposal before it is sent to <strong>{cleanLandName}</strong>.
+                                  Approving forwards it to that Land&apos;s stakeholders (or publishes if open-direct);
+                                  rejecting cancels it without notifying them.
+                                </p>
+                              </div>
+                            )}
+
                             {/* Strictly Accept or Reject ONLY (with InfoTip placed above the 2-button row) */}
-                            {p.status === 'pending' && (
+                            {(p.status === 'pending' || p.status === 'awaiting_human_preapproval') && (
                               <div className="gov-decision-block">
                                 <div className="gov-field-head gov-decision-head">
-                                  <span className="gov-section-label">Your Decision</span>
+                                  <span className="gov-section-label">
+                                    {p.status === 'awaiting_human_preapproval'
+                                      ? 'Your Pre-Approval (Step 1 of 2)'
+                                      : 'Your Decision'}
+                                  </span>
                                   <InfoTip title="Accept or Reject">
                                     <strong>Accept</strong>{' '}
-                                    {isDaoProp
+                                    {p.status === 'awaiting_human_preapproval'
+                                      ? 'signs off on your paired agent submitting this proposal to the third-party Land.'
+                                      : isDaoProp
                                       ? 'casts your DAO approval vote (the change executes automatically once quorum is reached).'
                                       : 'approves and applies this proposal immediately.'}{' '}
                                     <strong>Reject</strong> turns the proposal down without
-                                    changing your land.
+                                    changing any land.
                                   </InfoTip>
                                 </div>
                                 <div className="gov-decision-row">
@@ -1452,6 +1483,8 @@ export default function GovernancePanel({
                                   >
                                     {busyId === `${p.id}:accept` ? (
                                       <SprayCanPendingLoader size={14} label="Accepting…" testId="gov-accept-spray-loader" />
+                                    ) : p.status === 'awaiting_human_preapproval' ? (
+                                      '✓ Approve & Send'
                                     ) : (
                                       '✓ Accept'
                                     )}

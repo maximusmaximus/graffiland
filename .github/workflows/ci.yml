@@ -53,3 +53,7 @@ jobs:
         env:
           CI_REQUIRE_PLAYWRIGHT_OVERFLOW: "1"
         run: npm run test:infotip-e2e
+      - name: Run /play, /play/guide & Admin Activities Playwright E2E
+        env:
+          CI_REQUIRE_PLAYWRIGHT_OVERFLOW: "1"
+        run: npm run test:play-admin-e2e

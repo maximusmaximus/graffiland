@@ -27,7 +27,8 @@ export const ALLOWED_TELEMETRY_EVENTS = new Set([
   'tracking_drift_event',
   'relocalization_outcome',
   'perf_health_heartbeat',
-  'land_mint_funnel'
+  'land_mint_funnel',
+  'play_demo_event'
 ]);
 
 const FORBIDDEN_PROP_KEYS = new Set([

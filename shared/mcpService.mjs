@@ -165,6 +165,7 @@ import {
   recordActivityProgress,
   validateActivityDefinition
 } from './activityBuilderService.mjs';
+import { inspectLandActivitySpace, validateActivityForParcel } from './activitySpaceService.mjs';
 import { getActivityTemplate, listActivityTemplates } from './activityTemplates.mjs';
 import {
   addCheckpointsBatchOrPropose,
@@ -325,7 +326,9 @@ export {
   getCheckpointLeaderboard,
   getCheckpointProgress,
   recordCheckpointCrossing,
-  resetCheckpointProgress
+  resetCheckpointProgress,
+  inspectLandActivitySpace,
+  validateActivityForParcel
 };
 
 export async function handleMcpJsonRpc(
@@ -1744,8 +1747,20 @@ export async function handleMcpJsonRpc(
         sessionId: args.sessionId || '',
         parcelId: args.parcelId || ''
       });
+    } else if (toolName === 'inspect_land_activity_space') {
+      toolResult = await inspectLandActivitySpace(db, {
+        parcelId: args.parcelId,
+        user: ownerUser,
+        isAgentRequest: true,
+        pairing
+      });
     } else if (toolName === 'validate_activity') {
-      toolResult = validateActivityDefinition(args.definition || args);
+      toolResult = args.parcelId
+        ? await validateActivityForParcel(db, {
+            parcelId: args.parcelId,
+            definition: args.definition || args
+          })
+        : validateActivityDefinition(args.definition || args);
     } else if (toolName === 'create_activity') {
       toolResult = await createActivityOrPropose(db, {
         parcelId: args.parcelId,
