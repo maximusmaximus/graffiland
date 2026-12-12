@@ -362,10 +362,26 @@ export async function createProposal(
     if (amountWeiBig <= 0n) {
       throw new McpServiceError('Treasury spend amountWei must be greater than 0.', 400);
     }
+    const rawTokenAddress = String(finalPayload.tokenAddress || '').trim();
+    if (rawTokenAddress && !ethers.isAddress(rawTokenAddress)) {
+      throw new McpServiceError(
+        'Treasury spend tokenAddress must be a valid 0x ERC-20 address or empty for native ETH.',
+        400
+      );
+    }
     const tokenAddress =
-      finalPayload.tokenAddress && ethers.isAddress(finalPayload.tokenAddress)
-        ? ethers.getAddress(finalPayload.tokenAddress)
+      rawTokenAddress && !/^0x0{40}$/i.test(rawTokenAddress)
+        ? ethers.getAddress(rawTokenAddress)
         : NATIVE_TOKEN_ADDRESS;
+    const isNativeToken = tokenAddress.toLowerCase() === NATIVE_TOKEN_ADDRESS.toLowerCase();
+    let tokenDecimals = 18;
+    if (!isNativeToken && finalPayload.tokenDecimals !== undefined && finalPayload.tokenDecimals !== null && finalPayload.tokenDecimals !== '') {
+      const parsedDec = Number(finalPayload.tokenDecimals);
+      if (!Number.isInteger(parsedDec) || parsedDec < 0 || parsedDec > 36) {
+        throw new McpServiceError('tokenDecimals must be an integer between 0 and 36.', 400);
+      }
+      tokenDecimals = parsedDec;
+    }
     const deadlineSec = Math.floor(Date.parse(expiresAt) / 1000);
     const spendNonce = Number(dao?.treasurySpendNonce || 0);
     const typedData = buildTreasurySpendTypedData({
@@ -381,8 +397,10 @@ export async function createProposal(
     });
     finalPayload.recipient = ethers.getAddress(recipient);
     finalPayload.tokenAddress = tokenAddress;
-    finalPayload.tokenSymbol = String(finalPayload.tokenSymbol || (tokenAddress === NATIVE_TOKEN_ADDRESS ? 'ETH' : 'TOKEN')).slice(0, 16);
+    finalPayload.tokenSymbol = String(finalPayload.tokenSymbol || (isNativeToken ? 'ETH' : 'TOKEN')).slice(0, 16);
+    finalPayload.tokenDecimals = tokenDecimals;
     finalPayload.amountWei = amountWeiBig.toString();
+    finalPayload.amountDisplay = ethers.formatUnits(amountWeiBig, tokenDecimals);
     finalPayload.deadlineSec = deadlineSec;
     finalPayload.nonce = spendNonce;
     finalPayload.eip712TypedData = typedData;
@@ -1054,20 +1072,32 @@ async function executeAcceptedProposal(
     const tokenAddr = String(payload.tokenAddress || NATIVE_TOKEN_ADDRESS);
     const amountWei = BigInt(String(payload.amountWei || '0'));
 
-    // Compute available confirmed balance for this token to prevent treasury drain
+    // Compute available CONFIRMED balance for this token to prevent treasury drain
     const ledgerRows = await db.all(
-      'SELECT entry_type, amount_wei FROM land_dao_treasury_ledger WHERE parcel_id = ? AND LOWER(token_address) = LOWER(?)',
+      'SELECT entry_type, amount_wei, status FROM land_dao_treasury_ledger WHERE parcel_id = ? AND LOWER(token_address) = LOWER(?)',
       [row.parcel_id, tokenAddr]
     );
     let balance = 0n;
     for (const lr of ledgerRows || []) {
       const v = BigInt(String(lr.amount_wei || '0'));
-      if (lr.entry_type === 'deposit') balance += v;
-      else if (lr.entry_type === 'spend_queued' || lr.entry_type === 'spend_executed') balance -= v;
+      const lrStatus = String(lr.status || 'confirmed').toLowerCase();
+      if (lr.entry_type === 'deposit') {
+        if (lrStatus === 'confirmed') balance += v;
+      } else if (lr.entry_type === 'spend_queued' || lr.entry_type === 'spend_executed') {
+        balance -= v;
+      }
     }
+    const tokenDecimals =
+      tokenAddr.toLowerCase() === NATIVE_TOKEN_ADDRESS.toLowerCase()
+        ? 18
+        : Number.isInteger(Number(payload.tokenDecimals)) &&
+            Number(payload.tokenDecimals) >= 0 &&
+            Number(payload.tokenDecimals) <= 36
+          ? Number(payload.tokenDecimals)
+          : 18;
     if (balance < amountWei) {
       throw new McpServiceError(
-        `Insufficient DAO treasury balance for ${payload.tokenSymbol || 'ETH'} (available: ${balance.toString()} wei, requested: ${amountWei.toString()} wei).`,
+        `Insufficient confirmed DAO treasury balance for ${payload.tokenSymbol || 'ETH'} (available: ${ethers.formatUnits(balance < 0n ? 0n : balance, tokenDecimals)} ${payload.tokenSymbol || 'ETH'}, requested: ${ethers.formatUnits(amountWei, tokenDecimals)} ${payload.tokenSymbol || 'ETH'}).`,
         409,
         { code: 'INSUFFICIENT_TREASURY_BALANCE' }
       );
@@ -1086,7 +1116,7 @@ async function executeAcceptedProposal(
         String(payload.tokenSymbol || 'ETH'),
         tokenAddr,
         amountWei.toString(),
-        ethers.formatEther(amountWei),
+        ethers.formatUnits(amountWei, tokenDecimals),
         daoRow?.treasury_contract_address || '',
         String(payload.recipient || ''),
         row.id,

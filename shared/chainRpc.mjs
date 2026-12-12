@@ -388,3 +388,407 @@ export async function sendMintTxResilient({
     relayerAddress
   };
 }
+
+const ERC20_METADATA_STRING_ABI = [
+  'function symbol() view returns (string)',
+  'function name() view returns (string)',
+  'function decimals() view returns (uint8)'
+];
+
+const ERC20_METADATA_BYTES32_ABI = [
+  'function symbol() view returns (bytes32)',
+  'function name() view returns (bytes32)'
+];
+
+const TREASURY_DEPOSIT_EVENT_IFACE = new ethers.Interface([
+  'event NativeDeposited(bytes32 indexed parcelId, address indexed depositor, uint256 amount)',
+  'event ERC20Deposited(bytes32 indexed parcelId, address indexed token, address indexed depositor, uint256 amount)'
+]);
+
+function sanitizeTokenText(raw, fallback = '', maxLen = 32) {
+  const clean = Array.from(String(raw || ''))
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 32 && code !== 127;
+    })
+    .join('')
+    .trim()
+    .slice(0, maxLen);
+  return clean || fallback;
+}
+
+function decodeBytes32StringSafe(val) {
+  try {
+    if (typeof val === 'string' && /^0x[0-9a-fA-F]{64}$/.test(val)) {
+      return sanitizeTokenText(ethers.decodeBytes32String(val));
+    }
+  } catch {
+    // ignore invalid bytes32 string
+  }
+  return '';
+}
+
+/**
+ * Reads canonical on-chain ERC-20 metadata (`symbol`, `name`, `decimals`) via RPC.
+ * Handles the zero address as the chain's native gas token and falls back cleanly for
+ * legacy bytes32 `symbol()` / `name()` contracts.
+ */
+export async function fetchErc20TokenMetadata({
+  rpcUrl = '',
+  chainId = 46630,
+  tokenAddress = '',
+  nativeSymbol = 'ETH',
+  networkName = 'Robinhood Chain',
+  providerFactory = createLowNoiseJsonRpcProvider
+}) {
+  const rawAddr = String(tokenAddress || '').trim();
+  if (!rawAddr || /^0x0{40}$/i.test(rawAddr)) {
+    return {
+      tokenAddress: ethers.ZeroAddress,
+      isNative: true,
+      symbol: sanitizeTokenText(nativeSymbol, 'ETH', 16),
+      name: `${networkName} Native Gas`,
+      decimals: 18,
+      chainId: Number(chainId || 46630),
+      verifiedOnChain: true
+    };
+  }
+  if (!ethers.isAddress(rawAddr)) {
+    /** @type {any} */
+    const err = new Error('Token contract address must be a valid 0x EVM address.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const checksummed = ethers.getAddress(rawAddr);
+  const candidates = resolveRpcUrlCandidates(rpcUrl);
+  if (candidates.length === 0) {
+    /** @type {any} */
+    const err = new Error(`No RPC URL configured for ${networkName}.`);
+    err.statusCode = 503;
+    throw err;
+  }
+
+  let lastErr = null;
+  for (let i = 0; i < candidates.length; i += 1) {
+    try {
+      const provider = providerFactory(candidates[i], Number(chainId || 46630));
+      const code = await provider.getCode(checksummed);
+      if (!code || code === '0x' || code === '0x0') {
+        /** @type {any} */
+        const notContractErr = new Error('No smart contract code found at that token address.');
+        notContractErr.statusCode = 400;
+        notContractErr.extra = { code: 'TOKEN_NOT_CONTRACT' };
+        throw notContractErr;
+      }
+
+      const strContract = new ethers.Contract(checksummed, ERC20_METADATA_STRING_ABI, provider);
+      const b32Contract = new ethers.Contract(checksummed, ERC20_METADATA_BYTES32_ABI, provider);
+
+      let decimalsRaw = null;
+      try {
+        decimalsRaw = await strContract.decimals();
+      } catch {
+        decimalsRaw = null;
+      }
+      const decimalsNum = Number(decimalsRaw);
+      if (!Number.isInteger(decimalsNum) || decimalsNum < 0 || decimalsNum > 36) {
+        /** @type {any} */
+        const badDecErr = new Error('Contract does not expose a valid ERC-20 decimals() value (0–36).');
+        badDecErr.statusCode = 400;
+        badDecErr.extra = { code: 'INVALID_ERC20_DECIMALS' };
+        throw badDecErr;
+      }
+
+      let symbol = '';
+      try {
+        symbol = sanitizeTokenText(await strContract.symbol(), '', 16);
+      } catch {
+        try {
+          symbol = decodeBytes32StringSafe(await b32Contract.symbol()).slice(0, 16);
+        } catch {
+          symbol = '';
+        }
+      }
+
+      let name = '';
+      try {
+        name = sanitizeTokenText(await strContract.name(), '', 64);
+      } catch {
+        try {
+          name = decodeBytes32StringSafe(await b32Contract.name()).slice(0, 64);
+        } catch {
+          name = '';
+        }
+      }
+
+      return {
+        tokenAddress: checksummed,
+        isNative: false,
+        symbol: symbol || 'TOKEN',
+        name: name || symbol || 'ERC-20 Token',
+        decimals: decimalsNum,
+        chainId: Number(chainId || 46630),
+        verifiedOnChain: true
+      };
+    } catch (err) {
+      if (err?.statusCode === 400) throw err;
+      lastErr = err;
+      if (isRpcRateLimitError(err) && i + 1 < candidates.length) {
+        continue;
+      }
+    }
+  }
+
+  throw formatChainRpcError(lastErr, networkName);
+}
+
+function parseTreasuryDepositLogs(logs = [], expectedVaultAddress = '') {
+  const cleanVault =
+    expectedVaultAddress && ethers.isAddress(expectedVaultAddress)
+      ? ethers.getAddress(expectedVaultAddress).toLowerCase()
+      : '';
+  const matches = [];
+
+  for (const log of logs || []) {
+    const logAddr = String(log?.address?.hash || log?.address || '').toLowerCase();
+    if (cleanVault && logAddr && logAddr !== cleanVault) {
+      continue;
+    }
+    const topics = Array.isArray(log?.topics) ? log.topics.filter(Boolean) : [];
+    const data = typeof log?.data === 'string' ? log.data : '0x';
+    if (topics.length > 0) {
+      try {
+        const parsed = TREASURY_DEPOSIT_EVENT_IFACE.parseLog({ topics, data });
+        if (parsed?.name === 'NativeDeposited') {
+          matches.push({
+            eventName: 'NativeDeposited',
+            vaultAddress: logAddr ? ethers.getAddress(logAddr) : expectedVaultAddress || '',
+            parcelIdBytes32: String(parsed.args.parcelId).toLowerCase(),
+            tokenAddress: ethers.ZeroAddress,
+            depositor: ethers.getAddress(String(parsed.args.depositor)),
+            amountWei: BigInt(parsed.args.amount).toString()
+          });
+          continue;
+        }
+        if (parsed?.name === 'ERC20Deposited') {
+          matches.push({
+            eventName: 'ERC20Deposited',
+            vaultAddress: logAddr ? ethers.getAddress(logAddr) : expectedVaultAddress || '',
+            parcelIdBytes32: String(parsed.args.parcelId).toLowerCase(),
+            tokenAddress: ethers.getAddress(String(parsed.args.token)),
+            depositor: ethers.getAddress(String(parsed.args.depositor)),
+            amountWei: BigInt(parsed.args.amount).toString()
+          });
+          continue;
+        }
+      } catch {
+        // non-matching log
+      }
+    }
+
+    // Blockscout decoded-parameter fallback if raw topics weren't parseable
+    if (log?.decoded?.method_call && Array.isArray(log?.decoded?.parameters)) {
+      const byName = new Map(
+        log.decoded.parameters.map((p) => [String(p?.name || ''), String(p?.value || '')])
+      );
+      if (String(log.decoded.method_call).startsWith('NativeDeposited(')) {
+        const pId = byName.get('parcelId') || '';
+        const dep = byName.get('depositor') || '';
+        const amt = byName.get('amount') || '0';
+        if (/^0x[0-9a-fA-F]{64}$/.test(pId) && ethers.isAddress(dep)) {
+          matches.push({
+            eventName: 'NativeDeposited',
+            vaultAddress: logAddr ? ethers.getAddress(logAddr) : expectedVaultAddress || '',
+            parcelIdBytes32: pId.toLowerCase(),
+            tokenAddress: ethers.ZeroAddress,
+            depositor: ethers.getAddress(dep),
+            amountWei: BigInt(amt).toString()
+          });
+        }
+      } else if (String(log.decoded.method_call).startsWith('ERC20Deposited(')) {
+        const pId = byName.get('parcelId') || '';
+        const tok = byName.get('token') || '';
+        const dep = byName.get('depositor') || '';
+        const amt = byName.get('amount') || '0';
+        if (/^0x[0-9a-fA-F]{64}$/.test(pId) && ethers.isAddress(tok) && ethers.isAddress(dep)) {
+          matches.push({
+            eventName: 'ERC20Deposited',
+            vaultAddress: logAddr ? ethers.getAddress(logAddr) : expectedVaultAddress || '',
+            parcelIdBytes32: pId.toLowerCase(),
+            tokenAddress: ethers.getAddress(tok),
+            depositor: ethers.getAddress(dep),
+            amountWei: BigInt(amt).toString()
+          });
+        }
+      }
+    }
+  }
+  return matches;
+}
+
+/**
+ * Verifies an on-chain `GraffilandLandTreasury` deposit receipt (`NativeDeposited` or
+ * `ERC20Deposited`) via JSON-RPC with Blockscout Explorer API fallback.
+ */
+export async function verifyTreasuryDepositOnChain({
+  rpcUrl = '',
+  chainId = 46630,
+  explorerUrl = '',
+  txHash = '',
+  expectedParcelIdBytes32 = '',
+  expectedTokenAddress = ethers.ZeroAddress,
+  expectedVaultAddress = '',
+  fetchFn = globalThis.fetch,
+  providerFactory = createLowNoiseJsonRpcProvider
+}) {
+  const cleanHash = String(txHash || '').trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(cleanHash)) {
+    return {
+      status: 'invalid_tx_hash',
+      confirmed: false,
+      onChainVerified: false,
+      reason: 'Transaction hash must be a 66-character 0x hex hash.'
+    };
+  }
+
+  let receipt = null;
+  let source = '';
+  const candidates = resolveRpcUrlCandidates(rpcUrl);
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    try {
+      const provider = providerFactory(candidates[i], Number(chainId || 46630));
+      const r = await provider.getTransactionReceipt(cleanHash);
+      if (r) {
+        receipt = {
+          status: r.status,
+          hash: r.hash || cleanHash,
+          from: r.from || '',
+          logs: r.logs || []
+        };
+        source = 'rpc';
+        break;
+      }
+    } catch (err) {
+      if (isRpcRateLimitError(err) && i + 1 < candidates.length) continue;
+    }
+  }
+
+  // Fallback to Blockscout Explorer API v2 if RPC missed or was rate-limited
+  if (!receipt && explorerUrl && typeof fetchFn === 'function') {
+    const base = String(explorerUrl).replace(/\/$/, '');
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+      try {
+        const txRes = await fetchFn(`${base}/api/v2/transactions/${encodeURIComponent(cleanHash)}`, {
+          headers: { Accept: 'application/json' },
+          ...(controller ? { signal: controller.signal } : {})
+        });
+        if (txRes.ok) {
+          const txData = await txRes.json().catch(() => null);
+          const txStatus = String(txData?.status || '').toLowerCase();
+          const txResult = String(txData?.result || '').toLowerCase();
+          if (txStatus === 'error' || txResult.includes('revert')) {
+            receipt = { status: 0, hash: txData?.hash || cleanHash, from: txData?.from?.hash || '', logs: [] };
+            source = 'explorer';
+          } else if (txStatus === 'ok' || txResult === 'success') {
+            const logsRes = await fetchFn(
+              `${base}/api/v2/transactions/${encodeURIComponent(cleanHash)}/logs`,
+              {
+                headers: { Accept: 'application/json' },
+                ...(controller ? { signal: controller.signal } : {})
+              }
+            ).catch(() => null);
+            const logsData = logsRes && logsRes.ok ? await logsRes.json().catch(() => null) : null;
+            receipt = {
+              status: 1,
+              hash: txData?.hash || cleanHash,
+              from: txData?.from?.hash || '',
+              logs: Array.isArray(logsData?.items) ? logsData.items : []
+            };
+            source = 'explorer';
+          }
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } catch {
+      // keep pending_verification below
+    }
+  }
+
+  if (!receipt) {
+    return {
+      status: 'pending_verification',
+      confirmed: false,
+      onChainVerified: false,
+      source: 'pending',
+      txHash: cleanHash,
+      reason: 'receipt_not_found_yet'
+    };
+  }
+
+  if (Number(receipt.status) === 0) {
+    return {
+      status: 'reverted',
+      confirmed: true,
+      reverted: true,
+      onChainVerified: false,
+      source,
+      txHash: receipt.hash || cleanHash,
+      reason: 'tx_reverted'
+    };
+  }
+
+  const parsedEvents = parseTreasuryDepositLogs(receipt.logs, expectedVaultAddress);
+  if (parsedEvents.length === 0) {
+    return {
+      status: 'missing_deposit_log',
+      confirmed: true,
+      onChainVerified: false,
+      source,
+      txHash: receipt.hash || cleanHash,
+      reason: expectedVaultAddress
+        ? `No NativeDeposited or ERC20Deposited event was emitted by vault ${expectedVaultAddress} in this transaction.`
+        : 'No GraffilandLandTreasury deposit event was found in this transaction.'
+    };
+  }
+
+  const cleanExpectedParcel = String(expectedParcelIdBytes32 || '').toLowerCase();
+  const cleanExpectedToken =
+    expectedTokenAddress && ethers.isAddress(expectedTokenAddress)
+      ? ethers.getAddress(expectedTokenAddress).toLowerCase()
+      : ethers.ZeroAddress.toLowerCase();
+
+  const matching = parsedEvents.find(
+    (ev) =>
+      (!cleanExpectedParcel || ev.parcelIdBytes32 === cleanExpectedParcel) &&
+      ev.tokenAddress.toLowerCase() === cleanExpectedToken
+  );
+
+  if (!matching) {
+    return {
+      status: 'mismatch',
+      confirmed: true,
+      onChainVerified: false,
+      source,
+      txHash: receipt.hash || cleanHash,
+      foundEvents: parsedEvents,
+      reason: 'On-chain deposit event parcelId or token address does not match this Land DAO deposit request.'
+    };
+  }
+
+  return {
+    status: 'confirmed',
+    confirmed: true,
+    onChainVerified: true,
+    source,
+    txHash: receipt.hash || cleanHash,
+    eventName: matching.eventName,
+    vaultAddress: matching.vaultAddress,
+    depositor: matching.depositor,
+    tokenAddress: matching.tokenAddress,
+    amountWei: matching.amountWei
+  };
+}

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ethers } from 'ethers';
 import { buildParcelShareUrl, resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
+import { getAddressExplorerUrl } from '../utils/chainLinks.js';
 import { buildLandOgShareUrl, copyToClipboard } from '../utils/clipboard.js';
 import { triggerHaptic } from '../utils/haptics.js';
 import { useSafeBackdropClose } from '../utils/modalBackdropGuard.js';
@@ -202,6 +204,12 @@ export default function GovernancePanel({
   const [propPolMajor, setPropPolMajor] = useState(false);
   const [propTreasuryRecipient, setPropTreasuryRecipient] = useState('');
   const [propTreasuryAmountEth, setPropTreasuryAmountEth] = useState('0.1');
+  const [propTreasuryAssetMode, setPropTreasuryAssetMode] = useState('native');
+  const [propTreasuryTokenAddress, setPropTreasuryTokenAddress] = useState('');
+  const [propTreasuryTokenSymbol, setPropTreasuryTokenSymbol] = useState('ETH');
+  const [propTreasuryTokenDecimals, setPropTreasuryTokenDecimals] = useState(18);
+  const [propTreasuryTokenMeta, setPropTreasuryTokenMeta] = useState(null);
+  const [propTreasuryLookupBusy, setPropTreasuryLookupBusy] = useState(false);
   const [propTriggerType, setPropTriggerType] = useState('press_tap');
   const [propTriggerAction, setPropTriggerAction] = useState('notify');
   const [propLinkUrl, setPropLinkUrl] = useState('');
@@ -499,15 +507,33 @@ export default function GovernancePanel({
         };
       } else if (effectiveQueue === 'dao_treasury') {
         action = 'treasury_spend';
-        const ethNum = Number(propTreasuryAmountEth || 0);
-        if (!Number.isFinite(ethNum) || ethNum <= 0) {
+        const isCustomErc20 = propTreasuryAssetMode === 'erc20';
+        const cleanTokenAddr = isCustomErc20 ? propTreasuryTokenAddress.trim() : ethers.ZeroAddress;
+        if (isCustomErc20 && (!cleanTokenAddr || !ethers.isAddress(cleanTokenAddr))) {
+          throw new Error('Enter a valid 0x Robinhood Chain ERC-20 token address.');
+        }
+        const activeDecimals = isCustomErc20 ? Number(propTreasuryTokenDecimals ?? 18) : 18;
+        if (!Number.isInteger(activeDecimals) || activeDecimals < 0 || activeDecimals > 36) {
+          throw new Error('Token decimals must be a whole number between 0 and 36.');
+        }
+        const rawAmtStr = String(propTreasuryAmountEth || '').trim();
+        let weiBig;
+        try {
+          weiBig = ethers.parseUnits(rawAmtStr, activeDecimals);
+        } catch {
+          throw new Error(`Enter a valid amount (up to ${activeDecimals} decimal places).`);
+        }
+        if (weiBig <= 0n) {
           throw new Error('Enter a valid amount greater than 0.');
         }
-        const weiBig = BigInt(Math.round(ethNum * 1e6)) * 1_000_000_000_000n;
         payload = {
           recipient: propTreasuryRecipient.trim(),
           amountWei: weiBig.toString(),
-          tokenSymbol: 'ETH'
+          tokenAddress: cleanTokenAddr,
+          tokenSymbol:
+            (isCustomErc20 ? propTreasuryTokenSymbol : 'ETH').trim() ||
+            (isCustomErc20 ? 'TOKEN' : 'ETH'),
+          tokenDecimals: activeDecimals
         };
       } else if (effectiveQueue === 'trigger') {
         action = 'create_trigger';
@@ -1632,6 +1658,203 @@ export default function GovernancePanel({
 
                   {propQueueType === 'dao_treasury' && isSelectedDao && (
                     <div className="gov-subcard">
+                      {Array.isArray(daoDetail?.treasury?.balances) &&
+                        daoDetail.treasury.balances.length > 0 && (
+                          <div className="gov-field">
+                            <div className="gov-field-head">
+                              <span>Quick-pick from Treasury</span>
+                              <InfoTip title="Held Treasury Tokens">
+                                Pick any confirmed native ETH or custom Robinhood ERC-20 balance
+                                currently held in this Land DAO Treasury.
+                              </InfoTip>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {daoDetail.treasury.balances.map((b) => {
+                                const isNative =
+                                  !b.tokenAddress ||
+                                  String(b.tokenAddress).toLowerCase() ===
+                                    ethers.ZeroAddress.toLowerCase();
+                                return (
+                                  <button
+                                    key={`${b.tokenAddress || 'native'}-${b.tokenSymbol}`}
+                                    type="button"
+                                    className="btn btn-xs btn-outline mono"
+                                    onClick={() => {
+                                      setPropTreasuryAssetMode(isNative ? 'native' : 'erc20');
+                                      setPropTreasuryTokenAddress(isNative ? '' : b.tokenAddress);
+                                      setPropTreasuryTokenSymbol(b.tokenSymbol || (isNative ? 'ETH' : 'TOKEN'));
+                                      setPropTreasuryTokenDecimals(
+                                        Number.isInteger(Number(b.tokenDecimals))
+                                          ? Number(b.tokenDecimals)
+                                          : 18
+                                      );
+                                      setPropTreasuryTokenMeta(null);
+                                    }}
+                                  >
+                                    {b.balanceDisplay} {b.tokenSymbol}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      <div className="gov-field">
+                        <div className="gov-field-head">
+                          <label htmlFor="gov-treasury-asset-mode">Treasury Asset</label>
+                          <InfoTip title="Treasury Asset Type">
+                            Spend native Robinhood ETH or any custom Robinhood Chain ERC-20 token
+                            held in this Land DAO Treasury.
+                          </InfoTip>
+                        </div>
+                        <select
+                          id="gov-treasury-asset-mode"
+                          data-testid="gov-treasury-asset-mode"
+                          className="input"
+                          value={propTreasuryAssetMode}
+                          onChange={(e) => {
+                            const nextMode = e.target.value;
+                            setPropTreasuryAssetMode(nextMode);
+                            setPropTreasuryTokenMeta(null);
+                            if (nextMode === 'native') {
+                              setPropTreasuryTokenAddress('');
+                              setPropTreasuryTokenSymbol('ETH');
+                              setPropTreasuryTokenDecimals(18);
+                            } else if (propTreasuryTokenSymbol === 'ETH') {
+                              setPropTreasuryTokenSymbol('');
+                            }
+                          }}
+                        >
+                          <option value="native">Native ETH (Robinhood Chain)</option>
+                          <option value="erc20">Custom Robinhood ERC-20 Token</option>
+                        </select>
+                      </div>
+                      {propTreasuryAssetMode === 'erc20' && (
+                        <>
+                          <div className="gov-field">
+                            <div className="gov-field-head">
+                              <label htmlFor="gov-treasury-token-addr">ERC-20 Contract Address</label>
+                              <InfoTip title="ERC-20 Token Address">
+                                Paste the Robinhood Chain ERC-20 contract address and click Read
+                                Token to load its exact on-chain symbol and decimals.
+                              </InfoTip>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                              <input
+                                id="gov-treasury-token-addr"
+                                data-testid="gov-treasury-token-address"
+                                className="input mono"
+                                style={{ flex: '1 1 220px' }}
+                                placeholder="0x..."
+                                value={propTreasuryTokenAddress}
+                                onChange={(e) => {
+                                  setPropTreasuryTokenAddress(e.target.value);
+                                  setPropTreasuryTokenMeta(null);
+                                }}
+                                required
+                              />
+                              <button
+                                type="button"
+                                className={`btn btn-xs btn-outline${propTreasuryLookupBusy ? ' is-spray-pending' : ''}`}
+                                data-testid="gov-treasury-token-lookup-btn"
+                                disabled={propTreasuryLookupBusy || !propTreasuryTokenAddress.trim()}
+                                onClick={async () => {
+                                  const addr = propTreasuryTokenAddress.trim();
+                                  if (!ethers.isAddress(addr)) {
+                                    setErrorMsg('Enter a valid 0x Robinhood Chain ERC-20 contract address.');
+                                    return;
+                                  }
+                                  setPropTreasuryLookupBusy(true);
+                                  setErrorMsg('');
+                                  try {
+                                    const chainId = Number(daoDetail?.dao?.treasuryChainId || 46630);
+                                    const meta = await api.getTokenMetadata(addr, chainId);
+                                    setPropTreasuryTokenMeta(meta);
+                                    setPropTreasuryTokenAddress(meta.tokenAddress || addr);
+                                    setPropTreasuryTokenSymbol(meta.symbol || 'TOKEN');
+                                    setPropTreasuryTokenDecimals(
+                                      Number.isInteger(Number(meta.decimals)) ? Number(meta.decimals) : 18
+                                    );
+                                  } catch (err) {
+                                    setPropTreasuryTokenMeta(null);
+                                    setErrorMsg(err?.message || 'Could not read ERC-20 token metadata.');
+                                  } finally {
+                                    setPropTreasuryLookupBusy(false);
+                                  }
+                                }}
+                              >
+                                {propTreasuryLookupBusy ? (
+                                  <SprayCanPendingLoader size={12} label="Reading…" />
+                                ) : (
+                                  '🔍 Read Token'
+                                )}
+                              </button>
+                            </div>
+                            {propTreasuryTokenMeta && (
+                              <div className="prim-item-meta" style={{ marginTop: 4 }}>
+                                ✓ <strong>{propTreasuryTokenMeta.symbol}</strong> ({propTreasuryTokenMeta.name} ·{' '}
+                                {propTreasuryTokenMeta.decimals} decimals){' '}
+                                {getAddressExplorerUrl(
+                                  propTreasuryTokenMeta.tokenAddress,
+                                  Number(daoDetail?.dao?.treasuryChainId || 46630)
+                                ) && (
+                                  <a
+                                    href={getAddressExplorerUrl(
+                                      propTreasuryTokenMeta.tokenAddress,
+                                      Number(daoDetail?.dao?.treasuryChainId || 46630)
+                                    )}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{ color: '#38bdf8', textDecoration: 'underline' }}
+                                  >
+                                    {`${propTreasuryTokenMeta.tokenAddress.slice(0, 3)}...${propTreasuryTokenMeta.tokenAddress.slice(-4)}`}
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-outline"
+                                  style={{ marginLeft: 4, padding: '1px 5px', fontSize: 11 }}
+                                  title="Copy raw contract address"
+                                  onClick={async () => {
+                                    await copyToClipboard(propTreasuryTokenMeta.tokenAddress);
+                                    notifySettingsSaved('Copied raw token contract address.');
+                                  }}
+                                >
+                                  📋
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                          <div className="prim-form-grid">
+                            <div className="gov-field">
+                              <label htmlFor="gov-treasury-token-sym">Symbol</label>
+                              <input
+                                id="gov-treasury-token-sym"
+                                data-testid="gov-treasury-token-symbol"
+                                className="input mono"
+                                placeholder="USDC"
+                                value={propTreasuryTokenSymbol}
+                                onChange={(e) => setPropTreasuryTokenSymbol(e.target.value)}
+                                required
+                              />
+                            </div>
+                            <div className="gov-field">
+                              <label htmlFor="gov-treasury-token-dec">Decimals</label>
+                              <input
+                                id="gov-treasury-token-dec"
+                                data-testid="gov-treasury-token-decimals"
+                                type="number"
+                                min="0"
+                                max="36"
+                                step="1"
+                                className="input mono"
+                                value={propTreasuryTokenDecimals}
+                                onChange={(e) => setPropTreasuryTokenDecimals(Number(e.target.value))}
+                                required
+                              />
+                            </div>
+                          </div>
+                        </>
+                      )}
                       <div className="gov-field">
                         <div className="gov-field-head">
                           <label htmlFor="gov-treasury-recipient">Recipient Wallet Address</label>
@@ -1651,7 +1874,9 @@ export default function GovernancePanel({
                       </div>
                       <div className="gov-field">
                         <div className="gov-field-head">
-                          <label htmlFor="gov-treasury-amount">Amount (ETH)</label>
+                          <label htmlFor="gov-treasury-amount">
+                            Amount ({propTreasuryAssetMode === 'erc20' ? propTreasuryTokenSymbol || 'TOKEN' : 'ETH'})
+                          </label>
                           <InfoTip title="Treasury Spend Amount">
                             The amount to transfer from this land’s shared DAO Treasury once
                             approved by quorum.
@@ -1659,10 +1884,9 @@ export default function GovernancePanel({
                         </div>
                         <input
                           id="gov-treasury-amount"
-                          type="number"
-                          step="0.001"
-                          min="0.0001"
-                          className="input"
+                          type="text"
+                          inputMode="decimal"
+                          className="input mono"
                           value={propTreasuryAmountEth}
                           onChange={(e) => setPropTreasuryAmountEth(e.target.value)}
                           required

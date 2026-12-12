@@ -38,7 +38,7 @@ import {
 } from '../shared/agentDiscovery.mjs';
 import { verifyPayoutLinkSignature } from '../shared/payoutLinkMessage.mjs';
 import { queryPublicActivityFeed } from '../shared/activityFeed.mjs';
-import { STEWARD_DEFAULTS, TRANSACTION_FEES } from '../shared/constants.mjs';
+import { ROBINHOOD_NETWORKS, STEWARD_DEFAULTS, TRANSACTION_FEES } from '../shared/constants.mjs';
 import {
   getAllProfileFeatureMilestones,
   getCatalogMetadata,
@@ -225,6 +225,7 @@ import {
 } from '../shared/cameraSnapshotService.mjs';
 import {
   createLowNoiseJsonRpcProvider,
+  fetchErc20TokenMetadata,
   waitForTxReceiptResilient
 } from '../shared/chainRpc.mjs';
 import {
@@ -3941,6 +3942,37 @@ export function createAppServer(serverOptions = {}) {
     )
   );
 
+  app.get('/api/chain/token-metadata', async (req, res) => {
+    try {
+      const tokenAddress = String(req.query?.address || '').trim();
+      const requestedChainId = Number(req.query?.chainId || CONFIG.robinhoodNetwork.chainId);
+      const targetNet =
+        requestedChainId === Number(ROBINHOOD_NETWORKS.mainnet.chainId)
+          ? ROBINHOOD_NETWORKS.mainnet
+          : requestedChainId === Number(ROBINHOOD_NETWORKS.testnet.chainId)
+            ? ROBINHOOD_NETWORKS.testnet
+            : CONFIG.robinhoodNetwork;
+      const meta = await fetchErc20TokenMetadata({
+        rpcUrl: targetNet.rpcUrl,
+        chainId: targetNet.chainId,
+        tokenAddress,
+        nativeSymbol: targetNet.nativeCurrency || 'ETH',
+        networkName: targetNet.name || 'Robinhood Chain'
+      });
+      const explorerBase = String(targetNet.explorerUrl || '').replace(/\/$/, '');
+      res.json({
+        ...meta,
+        explorerAddressUrl:
+          !meta.isNative && explorerBase ? `${explorerBase}/address/${meta.tokenAddress}` : ''
+      });
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({
+        error: err?.message || 'Could not load ERC-20 token metadata.',
+        code: err?.extra?.code || ''
+      });
+    }
+  });
+
   app.post(
     '/api/lands/:parcelId/dao/treasury/deposits',
     requireAuth,
@@ -3948,12 +3980,16 @@ export function createAppServer(serverOptions = {}) {
       (req) =>
         recordTreasuryDeposit(chatDb, {
           parcelId: req.params.parcelId,
-          tokenSymbol: req.body?.tokenSymbol || 'ETH',
+          tokenSymbol: req.body?.tokenSymbol || '',
           tokenAddress: req.body?.tokenAddress || '',
+          tokenDecimals: req.body?.tokenDecimals ?? null,
           amountWei: req.body?.amountWei,
           fromAddress: req.body?.fromAddress || '',
           txHash: req.body?.txHash || '',
-          user: req.user
+          user: req.user,
+          rpcUrl: CONFIG.robinhoodNetwork.rpcUrl,
+          explorerUrl: CONFIG.robinhoodNetwork.explorerUrl,
+          requireOnChainWhenVaultActive: true
         }),
       { abuseScope: 'social_write', resourceKey: (req) => req.params.parcelId }
     )
