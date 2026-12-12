@@ -380,8 +380,10 @@ import {
 import { PLAY_DEMO_SPECS, parsePlayLocation } from '../../shared/activityDemoSpecs.mjs';
 import { buildActivityGuideMarkdown } from '../../shared/activityGuideDoc.mjs';
 import {
+  adminCancelPreapprovalProposals,
   getAdminActivityAnalytics,
-  getAdminLandActivityDetail
+  getAdminLandActivityDetail,
+  listAdminPreapprovalProposals
 } from '../../shared/adminActivityAnalytics.mjs';
 import { requireExistingParcel } from '../../shared/frameworkPermissions.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
@@ -9211,6 +9213,49 @@ export default {
         const detail = await getAdminLandActivityDetail(d1Adapter, parcelId);
         if (!detail) return jsonResponse({ error: 'Land not found' }, 404, request);
         return jsonResponse(detail, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/activities/preapprovals' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:lands:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const out = await listAdminPreapprovalProposals(d1Adapter, {
+          query: String(url.searchParams.get('q') || ''),
+          parcelId: String(url.searchParams.get('parcelId') || ''),
+          staleHours: Number(url.searchParams.get('staleHours') || 0),
+          expiredOnly: url.searchParams.get('expiredOnly') === '1',
+          limit: Number(url.searchParams.get('limit') || 100)
+        });
+        return jsonResponse(out, 200, request);
+      }
+
+      if (pathname === '/api/admin/v2/activities/preapprovals/cancel' && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:lands:write');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const body = await request.json().catch(() => ({}));
+          const out = await adminCancelPreapprovalProposals(d1Adapter, {
+            proposalIds: Array.isArray(body?.proposalIds) ? body.proposalIds : [],
+            staleOlderThanHours: Number(body?.staleOlderThanHours || 0),
+            includeExpiredOnly: Boolean(body?.includeExpiredOnly),
+            reason: String(body?.reason || '').trim(),
+            actorSub: adm.user.id
+          });
+          await logAdminAudit(adm, {
+            action: 'activity:preapproval_cancel',
+            targetType: 'proposal_queue',
+            targetId: out.cancelledIds.slice(0, 5).join(',') || 'bulk',
+            reason: out.reason,
+            before: { status: 'awaiting_human_preapproval' },
+            after: { cancelledCount: out.cancelledCount, cancelledIds: out.cancelledIds.slice(0, 20) }
+          });
+          return jsonResponse({ ok: true, ...out }, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not cancel pre-approval drafts' },
+            err?.statusCode || 400,
+            request
+          );
+        }
       }
 
       if (pathname === '/api/admin/v2/lands' && request.method === 'GET') {

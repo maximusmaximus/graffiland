@@ -13,7 +13,12 @@ import {
 } from '../shared/checkpointService.mjs';
 import { fireTrigger } from '../shared/triggerService.mjs';
 import { awardActivityBadge } from '../shared/activityProgressService.mjs';
-import { getAdminActivityAnalytics, getAdminLandActivityDetail } from '../shared/adminActivityAnalytics.mjs';
+import {
+  adminCancelPreapprovalProposals,
+  getAdminActivityAnalytics,
+  getAdminLandActivityDetail,
+  listAdminPreapprovalProposals
+} from '../shared/adminActivityAnalytics.mjs';
 import { ALLOWED_TELEMETRY_EVENTS } from '../shared/telemetryService.mjs';
 import { MCP_TOOLS } from '../shared/mcp/toolSchemas.mjs';
 import { computeVoxelsBboxMeters, extractCustomModelInput } from '../shared/model3d.mjs';
@@ -612,6 +617,82 @@ test('2-step paired-human pre-approval gate protects third-party Lands (proposal
     });
     assert.equal(rejected.status, 'rejected');
     assert.equal(rejected.preApprovedByPairedHuman, false);
+
+    // 6. Admin pre-approval queue view lists stale/expired drafts and cancels ONLY awaiting_human_preapproval
+    const staleDraft = await createActivityOrPropose(db, {
+      parcelId: 'GLAND-BOB1',
+      definition: {
+        title: 'Stale 96h Draft',
+        category: 'custom',
+        triggers: [{ name: 'Stale Tap', triggerType: 'press_tap', actionType: 'notify' }]
+      },
+      user: alice,
+      isAgentRequest: true,
+      pairing: alicePairing
+    });
+    const expiredDraft = await createActivityOrPropose(db, {
+      parcelId: 'GLAND-BOB1',
+      definition: {
+        title: 'Expired Draft',
+        category: 'custom',
+        triggers: [{ name: 'Exp Tap', triggerType: 'press_tap', actionType: 'notify' }]
+      },
+      user: alice,
+      isAgentRequest: true,
+      pairing: alicePairing
+    });
+    const normalPending = await createActivityOrPropose(db, {
+      parcelId: 'GLAND-BOB1',
+      definition: {
+        title: 'Live Pending Proposal',
+        category: 'custom',
+        triggers: [{ name: 'Live Tap', triggerType: 'press_tap', actionType: 'notify' }]
+      },
+      user: alice
+    });
+    assert.equal(normalPending.mode, 'proposed');
+    assert.equal(normalPending.proposal.status, 'pending');
+
+    const oldIso = new Date(Date.now() - 96 * 3600000).toISOString();
+    const pastIso = new Date(Date.now() - 2 * 3600000).toISOString();
+    await db.run('UPDATE proposal_queues SET created_at = ? WHERE id = ?', [oldIso, staleDraft.proposal.id]);
+    await db.run('UPDATE proposal_queues SET created_at = ?, expires_at = ? WHERE id = ?', [oldIso, pastIso, expiredDraft.proposal.id]);
+
+    const preList = await listAdminPreapprovalProposals(db, {});
+    assert.equal(preList.counts.total, 2);
+    assert.equal(preList.counts.stale72h, 2);
+    assert.equal(preList.counts.expired, 1);
+
+    const expCleared = await adminCancelPreapprovalProposals(db, {
+      includeExpiredOnly: true,
+      reason: 'Cleanup expired drafts',
+      actorSub: 'admin-1'
+    });
+    assert.equal(expCleared.cancelledCount, 1);
+    assert.deepEqual(expCleared.cancelledIds, [expiredDraft.proposal.id]);
+
+    // Attempting to cancel a live 'pending' stakeholder proposal via pre-approval cancel must ignore it
+    const ignored = await adminCancelPreapprovalProposals(db, {
+      proposalIds: [normalPending.proposal.id, staleDraft.proposal.id],
+      reason: 'Cleanup stale draft',
+      actorSub: 'admin-1'
+    });
+    assert.equal(ignored.cancelledCount, 1);
+    assert.deepEqual(ignored.cancelledIds, [staleDraft.proposal.id]);
+
+    const liveStillPending = await db.get('SELECT status FROM proposal_queues WHERE id = ?', [normalPending.proposal.id]);
+    assert.equal(liveStillPending.status, 'pending');
+
+    const auditCnt = await db.get(
+      "SELECT COUNT(*) AS cnt FROM proposal_audit_log WHERE event_type = 'admin_preapproval_cancelled'"
+    );
+    assert.equal(Number(auditCnt.cnt), 2);
+
+    const cpModalSrc = fs.readFileSync(path.join(REPO_ROOT, 'client/src/components/CheckpointsModal.jsx'), 'utf8');
+    assert.ok(cpModalSrc.includes('checkpoints-tab-leaderboard'), 'CheckpointsModal must expose Top-10 IRL leaderboard tab');
+    assert.ok(cpModalSrc.includes('getCheckpointLeaderboard'), 'CheckpointsModal must load live leaderboard');
+    assert.equal(cpModalSrc.includes('dangerouslySetInnerHTML'), false);
+    assert.equal(/virtual\s+land/i.test(cpModalSrc), false);
   } finally {
     db.cleanup();
   }

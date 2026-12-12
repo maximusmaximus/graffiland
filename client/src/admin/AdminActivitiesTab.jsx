@@ -54,6 +54,14 @@ export default function AdminActivitiesTab({ flash }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [copiedAddr, setCopiedAddr] = useState('');
 
+  // Stale awaiting_human_preapproval queue view
+  const [preapprovalData, setPreapprovalData] = useState(null);
+  const [preapprovalLoading, setPreapprovalLoading] = useState(false);
+  const [preapprovalQuery, setPreapprovalQuery] = useState('');
+  const [preapprovalAge, setPreapprovalAge] = useState('all'); // 'all' | 'stale24' | 'stale72' | 'expired'
+  const [preapprovalReason, setPreapprovalReason] = useState('');
+  const [preapprovalBusy, setPreapprovalBusy] = useState('');
+
   const loadAnalytics = useCallback(async () => {
     setLoading(true);
     try {
@@ -73,12 +81,60 @@ export default function AdminActivitiesTab({ flash }) {
     }
   }, [query, feature, templateId, creatorRole, sinceHours, flash]);
 
+  const loadPreapprovals = useCallback(async () => {
+    setPreapprovalLoading(true);
+    try {
+      const res = await adminApi.listPreapprovalDrafts({
+        query: preapprovalQuery,
+        staleHours: preapprovalAge === 'stale72' ? 72 : preapprovalAge === 'stale24' ? 24 : 0,
+        expiredOnly: preapprovalAge === 'expired',
+        limit: 100
+      });
+      setPreapprovalData(res);
+    } catch (err) {
+      flash?.(err?.message || 'Failed to load pre-approval drafts', 'err');
+    } finally {
+      setPreapprovalLoading(false);
+    }
+  }, [preapprovalQuery, preapprovalAge, flash]);
+
   useEffect(() => {
     const t = window.setTimeout(() => {
       loadAnalytics();
     }, 120);
     return () => window.clearTimeout(t);
   }, [loadAnalytics]);
+
+  useEffect(() => {
+    if (subtab !== 'preapprovals') return undefined;
+    const t = window.setTimeout(() => {
+      loadPreapprovals();
+    }, 100);
+    return () => window.clearTimeout(t);
+  }, [subtab, loadPreapprovals]);
+
+  const handleCancelPreapprovals = async (opts, busyTag) => {
+    if (preapprovalBusy) return;
+    setPreapprovalBusy(busyTag);
+    try {
+      const res = await adminApi.cancelPreapprovalDrafts({
+        ...opts,
+        reason: preapprovalReason.trim()
+      });
+      const n = Number(res?.cancelledCount || 0);
+      flash?.(
+        n > 0
+          ? `Cancelled ${n} awaiting_human_preapproval draft${n === 1 ? '' : 's'}.`
+          : 'No matching pre-approval drafts to cancel.',
+        n > 0 ? 'ok' : 'warn'
+      );
+      await Promise.all([loadPreapprovals(), loadAnalytics()]);
+    } catch (err) {
+      flash?.(err?.message || 'Failed to cancel pre-approval drafts', 'err');
+    } finally {
+      setPreapprovalBusy('');
+    }
+  };
 
   const inspectLand = async (parcelId) => {
     if (detailParcelId === parcelId && detailData) {
@@ -212,6 +268,7 @@ export default function AdminActivitiesTab({ flash }) {
           {[
             { id: 'lands', label: `🗺️ Lands (${fmtNum(data?.lands?.total)})` },
             { id: 'breakdown', label: '📊 Features, Templates & Queues' },
+            { id: 'preapprovals', label: `🤖 Pre-Approval Queue (${fmtNum(k.awaitingPreapprovalTotal)})` },
             { id: 'funnel', label: `🎮 /play Demo Funnel (${fmtNum(k.playDemoEventsWindow)})` },
             { id: 'events', label: `📡 Feature Events (${fmtNum(k.actionEventsWindow)})` }
           ].map((s) => (
@@ -751,7 +808,167 @@ export default function AdminActivitiesTab({ flash }) {
         </>
       )}
 
-      {/* SUBTAB 3: /PLAY DEMO FUNNEL */}
+      {/* SUBTAB 3: STALE AWAITING_HUMAN_PREAPPROVAL DRAFTS */}
+      {subtab === 'preapprovals' && (
+        <section className="adm-card" data-testid="admin-preapproval-queue-section">
+          <div className="adm-card-head">
+            <h2 className="adm-card-title">
+              🤖 Third-Party Agent Pre-Approval Drafts{' '}
+              <span className="adm-pill">{fmtNum(preapprovalData?.counts?.total ?? k.awaitingPreapprovalTotal)}</span>
+            </h2>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <span className="adm-pill gold">Stale &gt;24h: {fmtNum(preapprovalData?.counts?.stale24h)}</span>
+              <span className="adm-pill gold">Stale &gt;72h: {fmtNum(preapprovalData?.counts?.stale72h)}</span>
+              <span className="adm-pill red">Expired: {fmtNum(preapprovalData?.counts?.expired)}</span>
+            </div>
+          </div>
+
+          <p style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--muted)' }}>
+            Paired AI agents targeting third-party Lands pause privately here until their paired human approves. Cancelling stale or expired drafts never affects live stakeholder <code>pending</code> proposals and is recorded in the admin audit chain.
+          </p>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+            <input
+              className="adm-input"
+              style={{ flex: '1 1 200px' }}
+              placeholder="Search Land, draft title, paired human, agent or code…"
+              value={preapprovalQuery}
+              onChange={(e) => setPreapprovalQuery(e.target.value)}
+            />
+            <select
+              className="adm-input"
+              style={{ width: 'auto' }}
+              value={preapprovalAge}
+              onChange={(e) => setPreapprovalAge(e.target.value)}
+              aria-label="Filter pre-approval draft age"
+            >
+              <option value="all">All Drafts</option>
+              <option value="stale24">Stale (&gt; 24h)</option>
+              <option value="stale72">Stale (&gt; 72h)</option>
+              <option value="expired">Expired Only</option>
+            </select>
+            <input
+              className="adm-input"
+              style={{ flex: '1 1 200px' }}
+              placeholder="Optional audit reason for cancel…"
+              value={preapprovalReason}
+              onChange={(e) => setPreapprovalReason(e.target.value)}
+            />
+            <button
+              type="button"
+              className="adm-btn"
+              data-testid="admin-clear-expired-preapprovals-btn"
+              disabled={Boolean(preapprovalBusy) || Number(preapprovalData?.counts?.expired || 0) === 0}
+              onClick={() => handleCancelPreapprovals({ includeExpiredOnly: true }, 'bulk-expired')}
+            >
+              {preapprovalBusy === 'bulk-expired' ? 'Clearing…' : '🧹 Clear Expired'}
+            </button>
+            <button
+              type="button"
+              className="adm-btn"
+              data-testid="admin-clear-stale72-preapprovals-btn"
+              disabled={Boolean(preapprovalBusy) || Number(preapprovalData?.counts?.stale72h || 0) === 0}
+              onClick={() => handleCancelPreapprovals({ staleOlderThanHours: 72 }, 'bulk-72h')}
+            >
+              {preapprovalBusy === 'bulk-72h' ? 'Clearing…' : '🧹 Clear Stale >72h'}
+            </button>
+          </div>
+
+          <div className="adm-table-wrap">
+            <table className="adm-table">
+              <thead>
+                <tr>
+                  <th>Draft</th>
+                  <th>Target Land</th>
+                  <th>Paired Human</th>
+                  <th>Agent / Code</th>
+                  <th>Queue</th>
+                  <th>Age</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(preapprovalData?.items || []).map((item) => (
+                  <tr key={item.id} data-testid={`admin-preapproval-row-${item.id}`}>
+                    <td>
+                      <div style={{ fontWeight: 700 }}>{item.title}</div>
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        {item.id} · {item.action}
+                      </div>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{item.landDisplayName}</div>
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        {item.parcelId} · {item.targetEditMode}
+                      </div>
+                    </td>
+                    <td>
+                      <div>{item.proposerName}</div>
+                      {item.proposerAddress && (
+                        <div className="mono" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <a
+                            href={`${EXPLORER_ADDRESS_BASE}${encodeURIComponent(item.proposerAddress)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: '#38bdf8', textDecoration: 'underline', textUnderlineOffset: 2 }}
+                          >
+                            {abbreviateAddress(item.proposerAddress)}
+                          </a>
+                          <button
+                            type="button"
+                            className="adm-btn"
+                            style={{ padding: '1px 5px', fontSize: 10 }}
+                            title="Copy raw paired human public key"
+                            onClick={() => copyAddress(item.proposerAddress)}
+                          >
+                            {copiedAddr === item.proposerAddress ? '✓' : '📋'}
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <div>{item.agentName}</div>
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        {item.pairingCode || '—'}
+                      </div>
+                    </td>
+                    <td className="mono">{item.queueType}</td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>
+                      <span
+                        className={`adm-pill ${item.isExpired ? 'red' : item.isStale24h ? 'gold' : 'teal'}`}
+                      >
+                        {item.isExpired ? 'expired' : `${item.ageHours}h`}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="adm-btn"
+                        data-testid={`admin-cancel-preapproval-btn-${item.id}`}
+                        disabled={Boolean(preapprovalBusy)}
+                        onClick={() => handleCancelPreapprovals({ proposalIds: [item.id] }, `one:${item.id}`)}
+                      >
+                        {preapprovalBusy === `one:${item.id}` ? '…' : '✕ Cancel'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {(preapprovalData?.items || []).length === 0 && (
+                  <tr>
+                    <td colSpan={7} style={{ color: 'var(--muted)' }}>
+                      {preapprovalLoading
+                        ? 'Loading awaiting_human_preapproval drafts…'
+                        : 'No awaiting_human_preapproval drafts match this filter.'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* SUBTAB 4: /PLAY DEMO FUNNEL */}
       {subtab === 'funnel' && (
         <section className="adm-card">
           <div className="adm-card-head">

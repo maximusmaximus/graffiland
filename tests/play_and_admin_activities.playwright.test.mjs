@@ -10,7 +10,12 @@ import { chromium } from 'playwright-core';
 import { PLAY_DEMO_SPECS } from '../shared/activityDemoSpecs.mjs';
 import { CUSTOM_LEVEL_EXAMPLE } from '../shared/activityGuideDoc.mjs';
 import { createActivityOrPropose } from '../shared/activityBuilderService.mjs';
-import { getAdminActivityAnalytics, getAdminLandActivityDetail } from '../shared/adminActivityAnalytics.mjs';
+import {
+  adminCancelPreapprovalProposals,
+  getAdminActivityAnalytics,
+  getAdminLandActivityDetail,
+  listAdminPreapprovalProposals
+} from '../shared/adminActivityAnalytics.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -119,6 +124,34 @@ describe(
           res.status(404).json({ error: err?.message || 'Land not found' });
         }
       });
+      app.get('/api/admin/v2/activities/preapprovals', async (req, res) => {
+        try {
+          const out = await listAdminPreapprovalProposals(chatDb, {
+            query: String(req.query.q || ''),
+            parcelId: String(req.query.parcelId || ''),
+            staleHours: Number(req.query.staleHours || 0),
+            expiredOnly: req.query.expiredOnly === '1',
+            limit: Number(req.query.limit || 100)
+          });
+          res.json(out);
+        } catch (err) {
+          res.status(500).json({ error: err?.message || 'Preapproval list error' });
+        }
+      });
+      app.post('/api/admin/v2/activities/preapprovals/cancel', express.json(), async (req, res) => {
+        try {
+          const out = await adminCancelPreapprovalProposals(chatDb, {
+            proposalIds: Array.isArray(req.body?.proposalIds) ? req.body.proposalIds : [],
+            staleOlderThanHours: Number(req.body?.staleOlderThanHours || 0),
+            includeExpiredOnly: Boolean(req.body?.includeExpiredOnly),
+            reason: String(req.body?.reason || ''),
+            actorSub: 'admin-e2e'
+          });
+          res.json({ ok: true, ...out });
+        } catch (err) {
+          res.status(400).json({ error: err?.message || 'Preapproval cancel error' });
+        }
+      });
 
       app.use(express.static(path.join(ROOT, 'dist')));
       app.get(/^\/play(\/.*)?$/, (_req, res) => {
@@ -199,6 +232,34 @@ describe(
           walletAddress: seededUser.walletAddress
         }
       });
+
+      // Seed a stale third-party paired-agent pre-approval draft so the Admin Pre-Approval Queue E2E verifies inspect & cancel
+      const guestLogin = await fetch(`${baseUrl}/api/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ devProfile: { email: 'guestpaired@spray.land', name: 'Guest Paired Human' } })
+      }).then((r) => r.json());
+      const preDraft = await createActivityOrPropose(chatDb, {
+        parcelId: seededParcelId,
+        definition: {
+          title: 'Stale Third-Party Draft',
+          category: 'custom',
+          triggers: [{ name: 'Hi', triggerType: 'press_tap', actionType: 'notify' }]
+        },
+        user: {
+          id: guestLogin.user.id,
+          sub: guestLogin.user.id,
+          email: guestLogin.user.email,
+          name: guestLogin.user.name,
+          walletAddress: guestLogin.user.walletAddress
+        },
+        isAgentRequest: true,
+        pairing: { code: 'GLP-E2E-PRE', agentName: 'GuestScoutBot' }
+      });
+      if (preDraft?.proposal?.id) {
+        const staleIso = new Date(Date.now() - 80 * 3600000).toISOString();
+        await chatDb.run('UPDATE proposal_queues SET created_at = ? WHERE id = ?', [staleIso, preDraft.proposal.id]);
+      }
 
       browser = await chromium.launch({
         executablePath: CHROME_PATH,
@@ -315,6 +376,15 @@ describe(
         await tabRoot.getByRole('button', { name: /Features, Templates & Queues/i }).click();
         await tabRoot.getByText(/Starter Templates vs\. Custom Levels/i).waitFor({ state: 'visible', timeout: 5000 });
         await assertNoHorizontalOverflow(page, 'Admin Activities Tab - Breakdown');
+
+        // Inspect & clear stale awaiting_human_preapproval draft in Pre-Approval Queue subtab
+        await tabRoot.getByRole('button', { name: /Pre-Approval Queue/i }).click();
+        const preSec = tabRoot.locator('[data-testid="admin-preapproval-queue-section"]');
+        await preSec.waitFor({ state: 'visible', timeout: 5000 });
+        await preSec.getByText(/Stale Third-Party Draft/i).waitFor({ state: 'visible', timeout: 5000 });
+        await assertNoHorizontalOverflow(page, 'Admin Activities Tab - Pre-Approval Queue');
+        await preSec.getByRole('button', { name: /Cancel/i }).first().click();
+        await preSec.getByText(/No awaiting_human_preapproval drafts/i).waitFor({ state: 'visible', timeout: 5000 });
 
         await tabRoot.getByRole('button', { name: /\/play Demo Funnel/i }).click();
         await tabRoot.getByText(/land-circuit-run/i).waitFor({ state: 'visible', timeout: 5000 });

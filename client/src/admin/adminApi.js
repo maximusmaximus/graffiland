@@ -227,6 +227,19 @@ export const adminApi = {
   },
   getLandActivityDetail: (parcelId) =>
     adminFetch(`/api/admin/v2/activities/lands/${encodeURIComponent(parcelId)}`),
+  listPreapprovalDrafts: ({ query = '', staleHours = 0, expiredOnly = false, limit = 100 } = {}) => {
+    const p = new URLSearchParams();
+    if (query) p.set('q', query);
+    if (staleHours > 0) p.set('staleHours', String(staleHours));
+    if (expiredOnly) p.set('expiredOnly', '1');
+    p.set('limit', String(limit));
+    return adminFetch(`/api/admin/v2/activities/preapprovals?${p.toString()}`);
+  },
+  cancelPreapprovalDrafts: ({ proposalIds = [], staleOlderThanHours = 0, includeExpiredOnly = false, reason = '' } = {}) =>
+    adminFetch('/api/admin/v2/activities/preapprovals/cancel', {
+      method: 'POST',
+      body: { proposalIds, staleOlderThanHours, includeExpiredOnly, reason }
+    }),
   searchUsers: ({ q = '', filter = 'all', limit = 40, offset = 0, redact = false } = {}) => {
     const p = new URLSearchParams();
     if (q) p.set('q', q);

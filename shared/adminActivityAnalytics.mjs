@@ -44,6 +44,15 @@ function maxIso(a, b) {
   return sb > sa ? sb : sa;
 }
 
+function parseJsonSafe(raw, fallback = {}) {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 /**
  * Returns aggregate usage analytics for all interactive SPRAY.LAND primitives and a searchable,
  * filterable per-Land breakdown of where those features are deployed and played.
@@ -592,6 +601,7 @@ export async function getAdminActivityAnalytics(
     humanSubmitted: Number(r.human_cnt || 0)
   }));
   const pendingProposalsTotal = proposalsByQueue.reduce((s, r) => s + r.pending, 0);
+  const awaitingPreapprovalTotal = proposalsByQueue.reduce((s, r) => s + r.awaitingPreapproval, 0);
 
   /** @type {Map<string, any>} */
   const demoMap = new Map([
@@ -778,6 +788,7 @@ export async function getAdminActivityAnalytics(
       badgesDistinctUsers: Number(badgeTotalRow?.distinct_users || 0),
       leaderboardEntriesTotal,
       pendingProposalsTotal,
+      awaitingPreapprovalTotal,
       actionEventsWindow: Number(eventWindowCountRow?.cnt || recentEvents.length),
       playDemoEventsWindow
     },
@@ -916,4 +927,231 @@ export async function getAdminLandActivityDetail(db, parcelId) {
     recentProposals,
     recentEvents
   });
+}
+
+/**
+ * Lists third-party paired-agent proposals currently paused at Step 1 (`awaiting_human_preapproval`)
+ * so admins can audit stale or abandoned drafts without exposing secrets.
+ *
+ * @param {DbAdapter} db
+ * @param {{
+ *   query?: string,
+ *   parcelId?: string,
+ *   staleHours?: number,
+ *   expiredOnly?: boolean,
+ *   limit?: number
+ * }} [opts]
+ */
+export async function listAdminPreapprovalProposals(
+  db,
+  { query = '', parcelId = '', staleHours = 0, expiredOnly = false, limit = 100 } = {}
+) {
+  const cleanLimit = Math.max(1, Math.min(200, Math.floor(Number(limit || 100))));
+  const cleanStaleHours = Math.max(0, Number(staleHours || 0) || 0);
+  const cleanParcel = normalizeParcelId(parcelId);
+  const qLower = String(query || '').trim().toLowerCase();
+  const nowMs = Date.now();
+
+  const where = ["pq.status = 'awaiting_human_preapproval'"];
+  const params = [];
+  if (cleanParcel) {
+    where.push('pq.parcel_id = ?');
+    params.push(cleanParcel);
+  }
+
+  const rows = await safeAll(
+    db,
+    `SELECT pq.id, pq.parcel_id, pq.queue_type, pq.action, pq.title, pq.summary,
+            pq.payload_json, pq.proposer_sub, pq.proposer_name, pq.proposer_address,
+            pq.pairing_code, pq.governance_mode, pq.created_at, pq.updated_at, pq.expires_at,
+            COALESCE(pc.custom_name, '') AS land_display_name,
+            COALESCE(u.username, '') AS live_username
+     FROM proposal_queues pq
+     LEFT JOIN parcel_curations pc ON pc.parcel_id = pq.parcel_id
+     LEFT JOIN users u ON u.id = pq.proposer_sub
+     WHERE ${where.join(' AND ')}
+     ORDER BY pq.created_at ASC
+     LIMIT 300`,
+    params
+  );
+
+  let stale24h = 0;
+  let stale72h = 0;
+  let expiredCount = 0;
+
+  const enriched = rows.map((r) => {
+    const createdMs = Date.parse(r.created_at || '') || nowMs;
+    const expiresMs = r.expires_at ? Date.parse(r.expires_at) : 0;
+    const ageHours = Math.max(0, Math.round(((nowMs - createdMs) / 3600000) * 10) / 10);
+    const isExpired = Boolean(expiresMs > 0 && expiresMs < nowMs);
+    const isStale24h = ageHours >= 24;
+    const isStale72h = ageHours >= 72;
+    if (isStale24h) stale24h += 1;
+    if (isStale72h) stale72h += 1;
+    if (isExpired) expiredCount += 1;
+
+    const payload = parseJsonSafe(r.payload_json, {});
+    const preMeta =
+      payload?._preapprovalMeta && typeof payload._preapprovalMeta === 'object'
+        ? payload._preapprovalMeta
+        : {};
+    return {
+      id: r.id,
+      parcelId: r.parcel_id,
+      landDisplayName: String(r.land_display_name || '').trim() || r.parcel_id,
+      queueType: String(r.queue_type || 'edit'),
+      action: String(r.action || ''),
+      title: String(r.title || ''),
+      summary: String(r.summary || ''),
+      proposerSub: String(r.proposer_sub || ''),
+      proposerName: String(r.live_username || r.proposer_name || '').trim() || 'Paired Human',
+      proposerAddress: String(r.proposer_address || '').trim(),
+      pairingCode: String(r.pairing_code || preMeta.pairingCode || '').trim(),
+      agentName: String(preMeta.agentName || '').trim() || 'Paired AI Agent',
+      targetEditMode: String(preMeta.targetEditMode || 'proposal_required'),
+      governanceMode: String(r.governance_mode || 'landholder'),
+      createdAt: r.created_at || '',
+      expiresAt: r.expires_at || '',
+      ageHours,
+      isStale24h,
+      isStale72h,
+      isExpired
+    };
+  });
+
+  let filtered = enriched;
+  if (qLower) {
+    filtered = filtered.filter(
+      (item) =>
+        item.id.toLowerCase().includes(qLower) ||
+        item.parcelId.toLowerCase().includes(qLower) ||
+        item.landDisplayName.toLowerCase().includes(qLower) ||
+        item.title.toLowerCase().includes(qLower) ||
+        item.proposerName.toLowerCase().includes(qLower) ||
+        item.agentName.toLowerCase().includes(qLower) ||
+        item.pairingCode.toLowerCase().includes(qLower)
+    );
+  }
+  if (expiredOnly) {
+    filtered = filtered.filter((item) => item.isExpired);
+  } else if (cleanStaleHours > 0) {
+    filtered = filtered.filter((item) => item.ageHours >= cleanStaleHours);
+  }
+
+  return scrubForbiddenAdminFields({
+    generatedAt: new Date(nowMs).toISOString(),
+    counts: {
+      total: enriched.length,
+      stale24h,
+      stale72h,
+      expired: expiredCount
+    },
+    filteredTotal: filtered.length,
+    items: filtered.slice(0, cleanLimit)
+  });
+}
+
+/**
+ * Cancels one or more stale/expired `awaiting_human_preapproval` drafts (strictly never touches
+ * live `pending`, `accepted`, or `rejected` stakeholder proposals) and appends `proposal_audit_log`.
+ *
+ * @param {DbAdapter} db
+ * @param {{
+ *   proposalIds?: string[],
+ *   staleOlderThanHours?: number,
+ *   includeExpiredOnly?: boolean,
+ *   reason?: string,
+ *   actorSub?: string
+ * }} params
+ */
+export async function adminCancelPreapprovalProposals(
+  db,
+  {
+    proposalIds = [],
+    staleOlderThanHours = 0,
+    includeExpiredOnly = false,
+    reason = '',
+    actorSub = 'admin'
+  } = {}
+) {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const cleanReason =
+    String(reason || '').trim().slice(0, 220) || 'Cancelled stale pre-approval draft by admin';
+  const cleanIds = Array.from(
+    new Set((Array.isArray(proposalIds) ? proposalIds : []).map((id) => String(id || '').trim()).filter(Boolean))
+  ).slice(0, 100);
+  const cleanStaleHours = Math.max(0, Number(staleOlderThanHours || 0) || 0);
+
+  /** @type {any[]} */
+  let targets = [];
+  if (cleanIds.length > 0) {
+    const ph = cleanIds.map(() => '?').join(', ');
+    targets = await safeAll(
+      db,
+      `SELECT id, parcel_id, title, created_at, expires_at
+       FROM proposal_queues
+       WHERE status = 'awaiting_human_preapproval' AND id IN (${ph})`,
+      cleanIds
+    );
+  } else if (includeExpiredOnly) {
+    const allDrafts = await safeAll(
+      db,
+      `SELECT id, parcel_id, title, created_at, expires_at
+       FROM proposal_queues
+       WHERE status = 'awaiting_human_preapproval'`
+    );
+    targets = allDrafts.filter((r) => r.expires_at && Date.parse(r.expires_at) < nowMs);
+  } else if (cleanStaleHours > 0) {
+    const cutoffMs = nowMs - cleanStaleHours * 3600000;
+    const allDrafts = await safeAll(
+      db,
+      `SELECT id, parcel_id, title, created_at, expires_at
+       FROM proposal_queues
+       WHERE status = 'awaiting_human_preapproval'`
+    );
+    targets = allDrafts.filter((r) => {
+      const cMs = Date.parse(r.created_at || '');
+      return Number.isFinite(cMs) && cMs <= cutoffMs;
+    });
+  }
+
+  const cancelledIds = [];
+  for (const row of targets) {
+    await db.run(
+      `UPDATE proposal_queues
+       SET status = 'rejected',
+           reject_count = 1,
+           decision_by_sub = ?,
+           decision_note = ?,
+           updated_at = ?,
+           resolved_at = ?
+       WHERE id = ? AND status = 'awaiting_human_preapproval'`,
+      [String(actorSub || 'admin'), cleanReason, nowIso, nowIso, row.id]
+    );
+    const auditId = `paud_${Math.random().toString(16).slice(2, 14)}${Date.now().toString(16).slice(-6)}`;
+    await db
+      .run(
+        `INSERT INTO proposal_audit_log (
+          id, proposal_id, parcel_id, event_type, actor_sub, actor_role, actor_address, signature, detail_json, created_at
+        ) VALUES (?, ?, ?, 'admin_preapproval_cancelled', ?, 'admin', '', '', ?, ?)`,
+        [
+          auditId,
+          row.id,
+          row.parcel_id,
+          String(actorSub || 'admin'),
+          JSON.stringify({ reason: cleanReason, staleOlderThanHours: cleanStaleHours, includeExpiredOnly }),
+          nowIso
+        ]
+      )
+      .catch(() => {});
+    cancelledIds.push(row.id);
+  }
+
+  return {
+    cancelledCount: cancelledIds.length,
+    cancelledIds,
+    reason: cleanReason,
+    cancelledAt: nowIso
+  };
 }
