@@ -29,6 +29,7 @@ import { useInAppBackHistory } from '../utils/inAppHistory.js';
 import {
   buildLandChatLockNoticeOptions,
   buildLiveLandChatNotification,
+  buildMintedLandChatTarget,
   evaluateLandChatAvailability,
   resolveLandChatTarget
 } from '../utils/landChatHelpers.js';
@@ -514,6 +515,7 @@ export default function MobileStudio({
   const openPairModalRef = useRef(null);
   const openAgentHandoffRef = useRef(null);
   const openPublishSheetRef = useRef(null);
+  const openMintedLandChatRef = useRef(null);
   const enforceMovingTooFastBlockRef = useRef(null);
   const walkingSpeedTrackerRef = useRef(createWalkingSpeedTracker());
   const lastSpeedToastAtRef = useRef(0);
@@ -2951,6 +2953,21 @@ export default function MobileStudio({
                   },
                   extraActions: [
                     {
+                      label: 'Chat',
+                      emoji: '💬',
+                      variant: 'primary',
+                      actionType: 'open_land_chat',
+                      testId: 'settings-toast-land-chat-btn',
+                      onAction: () => {
+                        openMintedLandChatRef.current?.({
+                          parcelId: mintedParcelId,
+                          mintReceipt: resultPayload,
+                          landName: mintedLandLabel,
+                          sculpture: resultPayload?.sculpture || null
+                        });
+                      }
+                    },
+                    {
                       label: 'Add 3D Item',
                       emoji: '🧊',
                       actionType: 'add_3d_item',
@@ -4468,6 +4485,40 @@ export default function MobileStudio({
     },
     [chat, pol.cameraReady, pol.location, pol.webxrActive, showTemporaryHint, unitSystem, user]
   );
+
+  const openMintedLandChat = useCallback(
+    ({ parcelId = '', mintReceipt: receiptOverride = null, landName = '', sculpture = null } = {}) => {
+      const targetLand = buildMintedLandChatTarget({
+        parcelId,
+        mintReceipt: receiptOverride || mintReceipt,
+        landDisplayName: landName,
+        sculpture,
+        location: pol.locationRef.current || pol.location,
+        user,
+        existingParcels: [
+          ...(Array.isArray(ar.nearbyParcels) ? ar.nearbyParcels : []),
+          ...(Array.isArray(ar.mapParcels) ? ar.mapParcels : []),
+          ...(Array.isArray(lands.myLands?.parcels) ? lands.myLands.parcels : [])
+        ]
+      });
+      if (!targetLand) return false;
+      setMintReceipt(null);
+      brush.setMode('preview');
+      return openLandChatSafely(targetLand);
+    },
+    [
+      ar.mapParcels,
+      ar.nearbyParcels,
+      brush,
+      lands.myLands?.parcels,
+      mintReceipt,
+      openLandChatSafely,
+      pol.location,
+      pol.locationRef,
+      user
+    ]
+  );
+  openMintedLandChatRef.current = openMintedLandChat;
 
   const resolveMobileErrorOrChatActionRef = useRef(null);
   resolveMobileErrorOrChatActionRef.current = async (action = {}) => {
@@ -6178,6 +6229,7 @@ export default function MobileStudio({
             setLandManageHideWallet(true);
             lands.setLandManageOpen(true);
           }}
+          onOpenLandChat={openMintedLandChat}
           onViewInARPreview={() => brush.setMode('preview')}
           onRequestLogin={() => {
             pendingPublishAfterLoginRef.current = { skipVoxelCheck: true };
