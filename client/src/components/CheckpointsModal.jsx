@@ -1114,7 +1114,7 @@ export default function CheckpointsModal({
                   {modeTab === 'leaderboard' ? (
                     <div className="act-row-box" data-testid="checkpoint-leaderboard-panel" style={{ marginTop: 10 }}>
                       <div className="prim-form-head">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                           <strong>🏆 Top-10 IRL Leaderboard</strong>
                           <InfoTip title="IRL Leaderboard Privacy & Integrity">
                             Only verified on-land human clears rank here. Public profiles show{' '}
