@@ -168,20 +168,46 @@ export default function MobileCatalogSearchModal({
                 {effectiveBlockedGate.title || 'Cannot Place 3D Models Yet'}
               </h4>
               <p className="mobile-catalog-blocked-message">{effectiveBlockedGate.message}</p>
-              <button
-                type="button"
-                className="btn btn-primary mobile-catalog-blocked-action-btn"
-                data-testid="mobile-catalog-blocked-action-btn"
-                onClick={() => {
-                  if (typeof onBlockedAction === 'function') {
-                    onBlockedAction(effectiveBlockedGate);
-                  } else {
-                    onClose?.();
-                  }
-                }}
-              >
-                {effectiveBlockedGate.actionLabel || 'Return to Camera'}
-              </button>
+              <div className="mobile-catalog-blocked-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary mobile-catalog-blocked-action-btn"
+                  data-testid="mobile-catalog-blocked-action-btn"
+                  onClick={() => {
+                    if (typeof onBlockedAction === 'function') {
+                      onBlockedAction(effectiveBlockedGate);
+                    } else {
+                      onClose?.();
+                    }
+                  }}
+                >
+                  {effectiveBlockedGate.actionLabel || 'Return to Camera'}
+                </button>
+                {(effectiveBlockedGate.secondaryActionLabel ||
+                  effectiveBlockedGate.code === 'land_out_of_range') && (
+                  <button
+                    type="button"
+                    className="btn mobile-catalog-blocked-action-btn mobile-catalog-blocked-secondary-btn"
+                    data-testid="mobile-catalog-blocked-place-model-btn"
+                    data-resolve-action={effectiveBlockedGate.secondaryActionType || 'place_model'}
+                    onClick={() => {
+                      const nextGate = {
+                        ...effectiveBlockedGate,
+                        actionType: effectiveBlockedGate.secondaryActionType || 'place_model',
+                        actionLabel: effectiveBlockedGate.secondaryActionLabel || 'Place Model'
+                      };
+                      if (typeof onBlockedAction === 'function') {
+                        onBlockedAction(nextGate);
+                      } else {
+                        onClose?.();
+                      }
+                    }}
+                  >
+                    <XeroIcon emoji={effectiveBlockedGate.secondaryActionEmoji || '🧊'} size={14} />
+                    <span>{effectiveBlockedGate.secondaryActionLabel || 'Place Model'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <>

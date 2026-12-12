@@ -83,6 +83,7 @@ export function notifySettingsSaved(
   let resolvedActionHref = String(actionHref || '').trim();
   let resolvedActionType = String(actionType || '').trim();
   let resolvedOnAction = typeof onAction === 'function' ? onAction : null;
+  let inferredExtraActions = [];
   if (isErrorOrWarning && (!resolvedActionLabel || (!resolvedOnAction && !resolvedActionHref))) {
     const inferred = resolveErrorNextAction(cleanMsg, {
       tone,
@@ -129,13 +130,49 @@ export function notifySettingsSaved(
         dispatchErrorResolveAction(dispatchPayload);
       };
     }
+    if (Array.isArray(inferred.extraActions) && inferred.extraActions.length > 0) {
+      inferredExtraActions = inferred.extraActions.map((act) => {
+        if (!act || !act.label) return null;
+        if (typeof act.onAction === 'function' || act.href) return act;
+        if (!act.actionType) return null;
+        const extraDispatchPayload = {
+          actionType: act.actionType,
+          parcelId: String(parcelId || land?.parcelId || '').trim(),
+          land: land || null,
+          href: String(act.href || '').trim(),
+          message: cleanMsg,
+          code: String(code || '').trim()
+        };
+        return {
+          ...act,
+          onAction: () => {
+            dispatchErrorResolveAction(extraDispatchPayload);
+          }
+        };
+      });
+    }
   }
 
-  const cleanExtraActions = Array.isArray(extraActions)
+  const explicitExtraActions = Array.isArray(extraActions)
     ? extraActions.filter(
         (act) => act && act.label && (typeof act.onAction === 'function' || act.href)
       )
     : [];
+  const existingExtraTypes = new Set(
+    explicitExtraActions
+      .map((act) => String(act?.actionType || '').trim())
+      .filter(Boolean)
+  );
+  const cleanExtraActions = [
+    ...explicitExtraActions,
+    ...inferredExtraActions.filter(
+      (act) =>
+        act &&
+        act.label &&
+        (typeof act.onAction === 'function' || act.href) &&
+        (!act.actionType || !existingExtraTypes.has(String(act.actionType).trim()))
+    )
+  ];
   const hasAction = Boolean(
     (resolvedActionLabel && (resolvedOnAction || resolvedActionHref)) ||
       cleanExtraActions.length > 0

@@ -130,17 +130,32 @@ export function resolveErrorNextAction(message, opts = {}) {
   // 3) Out of range / walk closer / directions needed
   if (
     code === 'out_of_range' ||
+    code === 'land_out_of_range' ||
     /\b(walk within|move closer|too far|out of range|in person to|m away|ft away|mi away|km away)\b/i.test(
       lower
     )
   ) {
+    const isModelPlacementOutOfRange =
+      code === 'land_out_of_range' ||
+      /\b(?:placing|place)\s+a\s+3d\s+model\b/i.test(lower);
+    const placeModelExtraActions = isModelPlacementOutOfRange
+      ? [
+          {
+            label: 'Place Model',
+            emoji: '🧊',
+            actionType: 'place_model',
+            testId: 'settings-toast-place-model-btn'
+          }
+        ]
+      : [];
     if (directionsUrl) {
       return {
         title: explicitTitle || 'Move Closer',
         actionType: 'get_directions',
         actionLabel: '🧭 Get Directions',
         actionHref: directionsUrl,
-        onAction: null
+        onAction: null,
+        ...(placeModelExtraActions.length > 0 ? { extraActions: placeModelExtraActions } : {})
       };
     }
     return {
@@ -148,7 +163,8 @@ export function resolveErrorNextAction(message, opts = {}) {
       actionType: 'open_map',
       actionLabel: '🗺️ Open Map & Directions',
       actionHref: '',
-      onAction: null
+      onAction: null,
+      ...(placeModelExtraActions.length > 0 ? { extraActions: placeModelExtraActions } : {})
     };
   }
 

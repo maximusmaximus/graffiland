@@ -39,7 +39,12 @@ import {
   resolvePendingChatLaunchTarget,
   shouldForwardPendingChatAfterCalibration
 } from '../utils/pendingChatAfterCalibration.js';
-import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
+import {
+  dispatchErrorResolveAction,
+  subscribeErrorResolveAction
+} from '../utils/errorResolution.js';
+import { isWithinDirectionsRange } from '../utils/landDirectionsQr.js';
+import { buildGoogleMapsLandUrl, resolveLandCoords } from '../utils/landMapHelpers.js';
 import { formatDistance, setLastKnownUnitLocation, useMeasurementUnits } from '../utils/measurementUnits.js';
 import { recordToolUsage } from '../utils/toolUsageOrder.js';
 import {
@@ -297,6 +302,7 @@ export default function MobileStudio({
     setPlotActiveTarget(null);
   }, [parcelVisit?.parcel?.parcelId]);
   const [addItemParcelId, setAddItemParcelId] = useState('');
+  const [addItemParcelFallback, setAddItemParcelFallback] = useState(null);
   const [deepSculptureLoading, setDeepSculptureLoading] = useState(
     () => initialDirectLink.kind === 'sculpture'
   );
@@ -342,6 +348,8 @@ export default function MobileStudio({
   const [calibrationLowLightNotice, setCalibrationLowLightNotice] = useState(null);
   const [nightViewPlacementNotice, setNightViewPlacementNotice] = useState(null);
   const openNightViewPlaceModelForLandRef = useRef(null);
+  const openPlaceModelForLandRef = useRef(null);
+  const findLandInArRef = useRef(null);
   const lastHandledTooDarkTsRef = useRef(0);
   const lastHandledStuckTsRef = useRef(0);
   const calibrationPausedRef = useRef(false);
@@ -795,7 +803,12 @@ export default function MobileStudio({
         }
         setCatalogPlaceError(liveGate.message);
         showTemporaryHint(liveGate.message, 6000);
-        notifySettingsSaved(liveGate.message, { tone: 'warning', durationMs: 5500 });
+        notifySettingsSaved(liveGate.message, {
+          tone: 'warning',
+          code: liveGate.code || '',
+          parcelId: liveGate.parcelId || '',
+          durationMs: liveGate.code === 'land_out_of_range' ? 8000 : 5500
+        });
         return;
       }
       setCatalogPlaceError('');
@@ -2370,6 +2383,7 @@ export default function MobileStudio({
     setDockOpen(false);
     setCatalogSearchOpen(false);
     setAddItemParcelId('');
+    setAddItemParcelFallback(null);
     setCalibrationLowLightNotice(null);
     setNightViewPlacementNotice(null);
     setArViewSession(null);
@@ -2577,7 +2591,81 @@ export default function MobileStudio({
       return;
     }
     showTemporaryHint(gate.message, 6000);
-    notifySettingsSaved(gate.message, { tone: 'warning', durationMs: 5500 });
+    if (gate.code === 'land_out_of_range') {
+      const targetParcelId = String(targetLand?.parcelId || gate.parcelId || '')
+        .trim()
+        .toUpperCase();
+      const resolvedTargetLand =
+        targetLand ||
+        (targetParcelId && activeMapLand?.parcelId?.toUpperCase() === targetParcelId
+          ? activeMapLand
+          : null) ||
+        (targetParcelId && activeInsideLand?.parcelId?.toUpperCase() === targetParcelId
+          ? activeInsideLand
+          : null) ||
+        (targetParcelId
+          ? (ar.mapParcels || []).find(
+              (p) => String(p?.parcelId || '').toUpperCase() === targetParcelId
+            ) ||
+            (ar.nearbyParcels || []).find(
+              (p) => String(p?.parcelId || '').toUpperCase() === targetParcelId
+            ) ||
+            null
+          : null);
+      const coords = resolvedTargetLand ? resolveLandCoords(resolvedTargetLand) : null;
+      const mapsHref =
+        String(resolvedTargetLand?.googleMapsUrl || '').trim() ||
+        (coords ? buildGoogleMapsLandUrl(coords.lat, coords.lng) : '');
+      const canOpenDirectionsDirectly = Boolean(
+        fromMap && mapsHref && isWithinDirectionsRange(gate.distanceMeters)
+      );
+      notifySettingsSaved(gate.message, {
+        tone: 'warning',
+        title: 'Move Closer',
+        code: 'land_out_of_range',
+        durationMs: 8000,
+        parcelId: targetParcelId,
+        actionLabel: '🗺️ Open Map & Directions',
+        actionType: 'open_map',
+        onAction: () => {
+          if (
+            canOpenDirectionsDirectly &&
+            typeof window !== 'undefined' &&
+            typeof window.open === 'function'
+          ) {
+            window.open(mapsHref, '_blank', 'noopener,noreferrer');
+            return;
+          }
+          dispatchErrorResolveAction({
+            actionType: 'open_map',
+            parcelId: targetParcelId,
+            land: resolvedTargetLand
+          });
+        },
+        ...(targetParcelId
+          ? {
+              extraActions: [
+                {
+                  label: 'Place Model',
+                  emoji: '🧊',
+                  actionType: 'place_model',
+                  testId: 'settings-toast-place-model-btn',
+                  onAction: () => {
+                    openPlaceModelForLandRef.current?.(resolvedTargetLand || targetParcelId);
+                  }
+                }
+              ]
+            }
+          : {})
+      });
+    } else {
+      notifySettingsSaved(gate.message, {
+        tone: 'warning',
+        code: gate.code || '',
+        parcelId: String(targetLand?.parcelId || gate.parcelId || '').trim(),
+        durationMs: 5500
+      });
+    }
     if (gate.actionType === 'expand_calibration') {
       if (fromMap) {
         if (targetLand?.parcelId) {
@@ -2613,7 +2701,7 @@ export default function MobileStudio({
       return false;
     }
     if (!mobileModelPlacementGate.canPlace) {
-      showPlacementBlockedGuidance(mobileModelPlacementGate);
+      showPlacementBlockedGuidance(mobileModelPlacementGate, { targetLand: activeInsideLand });
       return false;
     }
     setCatalogPlaceError('');
@@ -2661,6 +2749,17 @@ export default function MobileStudio({
         enforceMovingTooFastBlock({ reason: 'attempt' });
         return;
       }
+      if (gate.actionType === 'place_model') {
+        openPlaceModelForLandRef.current?.(gate.parcelId || activeMapLand || activeInsideLand);
+        return;
+      }
+      if (gate.actionType === 'find_in_ar') {
+        const opened = findLandInArRef.current?.(gate.parcelId || activeMapLand || activeInsideLand);
+        if (!opened && gate.message) {
+          showTemporaryHint(gate.message, 6000);
+        }
+        return;
+      }
       if (gate.actionType === 'clear_drawing') {
         brush.clearCanvas?.();
         showTemporaryHint('Drawing cleared — you can now place a 3D model!');
@@ -2681,7 +2780,7 @@ export default function MobileStudio({
         lands.setLandManageOpen(true);
       }
     },
-    [brush, enforceMovingTooFastBlock, lands, pol, showTemporaryHint]
+    [activeInsideLand, activeMapLand, brush, enforceMovingTooFastBlock, lands, pol, showTemporaryHint]
   );
 
   const liveLandChats = useMemo(() => {
@@ -3325,6 +3424,7 @@ export default function MobileStudio({
     setCalibrationLowLightNotice(null);
     setNightViewPlacementNotice(null);
     setAddItemParcelId('');
+    setAddItemParcelFallback(null);
     pol.dismissCalibrationFallback('too_dark');
     ar.openAreaMap({
       initialDimensionMode: '2d',
@@ -3353,6 +3453,7 @@ export default function MobileStudio({
         autoRedirected,
         ts: Date.now()
       });
+      setAddItemParcelFallback(land);
       setAddItemParcelId(land.parcelId);
       showTemporaryHint(
         autoRedirected
@@ -3365,6 +3466,132 @@ export default function MobileStudio({
     [ar, clearPendingChatAfterCalibration, pol, showTemporaryHint]
   );
   openNightViewPlaceModelForLandRef.current = openNightViewPlaceModelForLand;
+
+  const openPlaceModelForLand = useCallback(
+    (landOrParcelId) => {
+      if (movingTooFastRef.current.isTooFast) {
+        enforceMovingTooFastBlockRef.current?.({ reason: 'attempt' });
+        return false;
+      }
+      const rawPid =
+        typeof landOrParcelId === 'string' ? landOrParcelId : landOrParcelId?.parcelId || '';
+      const targetPid = String(rawPid || '').trim().toUpperCase();
+      if (!targetPid) return false;
+      const providedLand =
+        landOrParcelId && typeof landOrParcelId === 'object' ? landOrParcelId : null;
+      const cachedLand =
+        providedLand ||
+        (parcelVisit?.parcel?.parcelId?.toUpperCase() === targetPid ? parcelVisit.parcel : null) ||
+        (activeMapLand?.parcelId?.toUpperCase() === targetPid ? activeMapLand : null) ||
+        (activeInsideLand?.parcelId?.toUpperCase() === targetPid ? activeInsideLand : null) ||
+        (ar.immediateCameraLands || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === targetPid
+        ) ||
+        (lands.myLands?.parcels || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === targetPid
+        ) ||
+        (ar.mapParcels || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === targetPid
+        ) ||
+        (ar.nearbyParcels || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === targetPid
+        ) ||
+        null;
+      clearPendingChatAfterCalibration();
+      setDockOpen(false);
+      setArSelectHint('');
+      setCalibrationLowLightNotice(null);
+      setCatalogSearchOpen(false);
+      setPreferredDrawLandId(targetPid);
+      setAddItemParcelFallback(cachedLand);
+      setAddItemParcelId(targetPid);
+      if (!cachedLand) {
+        api
+          .getLandDetail(targetPid)
+          .then((res) => {
+            if (!res?.parcel) return;
+            setAddItemParcelFallback({
+              ...res.parcel,
+              sculptures: Array.isArray(res.sculptures) ? res.sculptures : res.parcel.sculptures || []
+            });
+          })
+          .catch(() => {});
+      }
+      return true;
+    },
+    [
+      activeInsideLand,
+      activeMapLand,
+      ar.immediateCameraLands,
+      ar.mapParcels,
+      ar.nearbyParcels,
+      clearPendingChatAfterCalibration,
+      lands.myLands?.parcels,
+      parcelVisit?.parcel
+    ]
+  );
+  openPlaceModelForLandRef.current = openPlaceModelForLand;
+
+  const findLandInAr = useCallback(
+    (landOrParcelId) => {
+      const rawPid =
+        typeof landOrParcelId === 'string' ? landOrParcelId : landOrParcelId?.parcelId || '';
+      const targetPid = String(rawPid || '').trim().toUpperCase();
+      if (!targetPid) return false;
+      const land =
+        (landOrParcelId && typeof landOrParcelId === 'object' ? landOrParcelId : null) ||
+        (parcelVisit?.parcel?.parcelId?.toUpperCase() === targetPid ? parcelVisit.parcel : null) ||
+        (activeMapLand?.parcelId?.toUpperCase() === targetPid ? activeMapLand : null) ||
+        (activeInsideLand?.parcelId?.toUpperCase() === targetPid ? activeInsideLand : null) ||
+        (ar.immediateCameraLands || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === targetPid
+        ) ||
+        (lands.myLands?.parcels || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === targetPid
+        ) ||
+        (ar.mapParcels || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === targetPid
+        ) ||
+        (ar.nearbyParcels || []).find(
+          (p) => String(p?.parcelId || '').toUpperCase() === targetPid
+        ) ||
+        null;
+      if (!land?.parcelId) return false;
+      markSeenLand(
+        land.parcelId,
+        Array.isArray(land.sculptures) ? land.sculptures.length : null
+      );
+      if (pol.needsGyroTap) {
+        pol.enableIosGyro();
+      }
+      brush.stopBrushPainting();
+      setDockOpen(false);
+      setArSelectHint('');
+      setArViewSession({
+        source: 'map',
+        parcel: land,
+        sculptures: Array.isArray(land.sculptures) ? land.sculptures : []
+      });
+      setArInspectorExpanded(false);
+      ar.setMapOpen(false);
+      brush.setMode('preview');
+      ar.selectArLand(land, land.sculptures || []);
+      ensureArCameraLive({ reason: 'find_in_ar' }).catch(() => {});
+      return true;
+    },
+    [
+      activeInsideLand,
+      activeMapLand,
+      ar,
+      brush,
+      ensureArCameraLive,
+      lands.myLands?.parcels,
+      markSeenLand,
+      parcelVisit?.parcel,
+      pol
+    ]
+  );
+  findLandInArRef.current = findLandInAr;
 
   const handleOpenNearbyObjectsFromCalibration = useCallback(() => {
     clearPendingChatAfterCalibration();
@@ -4518,6 +4745,15 @@ export default function MobileStudio({
     if (actionType === 'open_map') {
       dismissMobileOverlaysForNotification();
       ar.setMapOpen(true);
+      if (parcelId) {
+        ar.focusMapParcel?.(parcelId);
+      }
+      return;
+    }
+    if (actionType === 'place_model') {
+      openPlaceModelForLandRef.current?.(
+        action?.land || parcelId || activeMapLand || activeInsideLand
+      );
       return;
     }
     if (actionType === 'sign_in') {
@@ -6380,6 +6616,7 @@ export default function MobileStudio({
         const pidUpper = String(addItemParcelId).toUpperCase();
         const addItemParcel =
           (parcelVisit?.parcel?.parcelId?.toUpperCase() === pidUpper ? parcelVisit.parcel : null) ||
+          (activeMapLand?.parcelId?.toUpperCase() === pidUpper ? activeMapLand : null) ||
           (activeInsideLand?.parcelId?.toUpperCase() === pidUpper ? activeInsideLand : null) ||
           (ar.immediateCameraLands || []).find(
             (p) => String(p?.parcelId || '').toUpperCase() === pidUpper
@@ -6387,14 +6624,22 @@ export default function MobileStudio({
           (lands.myLands?.parcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
           (ar.mapParcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
           (ar.nearbyParcels || []).find((p) => String(p?.parcelId || '').toUpperCase() === pidUpper) ||
+          (addItemParcelFallback?.parcelId?.toUpperCase() === pidUpper
+            ? addItemParcelFallback
+            : null) ||
           null;
         if (!addItemParcel) return null;
+        const matchedMapSculptures = (ar.mapSculptures || []).filter(
+          (s) => String(s?.parcelId || '').toUpperCase() === pidUpper
+        );
         const addItemSculptures =
           parcelVisit?.parcel?.parcelId?.toUpperCase() === pidUpper
             ? parcelVisit.sculptures || []
-            : (ar.mapSculptures || []).filter(
-                (s) => String(s?.parcelId || '').toUpperCase() === pidUpper
-              );
+            : matchedMapSculptures.length > 0
+              ? matchedMapSculptures
+              : Array.isArray(addItemParcel.sculptures)
+                ? addItemParcel.sculptures
+                : [];
         const activeNightNotice =
           nightViewPlacementNotice &&
           String(nightViewPlacementNotice.parcelId || '').toUpperCase() === pidUpper
@@ -6413,6 +6658,7 @@ export default function MobileStudio({
             onOpen2DMap={activeNightNotice ? handleLowLightGoToNearbyLands : null}
             onSculptureUploaded={async (createdSculpture) => {
               setAddItemParcelId('');
+              setAddItemParcelFallback(null);
               setNightViewPlacementNotice(null);
               if (createdSculpture?.id) {
                 if (!createdSculpture.isPendingPreview) {
@@ -6457,11 +6703,13 @@ export default function MobileStudio({
             }}
             onSelectSculpture={(sc) => {
               setAddItemParcelId('');
+              setAddItemParcelFallback(null);
               setNightViewPlacementNotice(null);
               ar.setMapSelectedSculpture(sc);
             }}
             onOpenLandManagement={(pid, opts = {}) => {
               setAddItemParcelId('');
+              setAddItemParcelFallback(null);
               setNightViewPlacementNotice(null);
               lands.setLandManageParcelId(pid || '');
               setLandManageSingleOnly(Boolean(opts?.singleLandOnly && pid));
@@ -6471,6 +6719,7 @@ export default function MobileStudio({
             onRequestLogin={() => setLoginOpen(true)}
             onClose={() => {
               setAddItemParcelId('');
+              setAddItemParcelFallback(null);
               setNightViewPlacementNotice(null);
             }}
           />
@@ -6518,27 +6767,7 @@ export default function MobileStudio({
           onFocusedLandChange={setActiveMapLand}
           onMarkLandSeen={markSeenLand}
           onFindLandInAR={(land) => {
-            if (!land?.parcelId) return;
-            markSeenLand(
-              land.parcelId,
-              Array.isArray(land.sculptures) ? land.sculptures.length : null
-            );
-            if (pol.needsGyroTap) {
-              pol.enableIosGyro();
-            }
-            brush.stopBrushPainting();
-            setDockOpen(false);
-            setArSelectHint('');
-            setArViewSession({
-              source: 'map',
-              parcel: land,
-              sculptures: Array.isArray(land.sculptures) ? land.sculptures : []
-            });
-            setArInspectorExpanded(false);
-            ar.setMapOpen(false);
-            brush.setMode('preview');
-            ar.selectArLand(land, land.sculptures || []);
-            ensureArCameraLive({ reason: 'find_in_ar' }).catch(() => {});
+            findLandInAr(land);
           }}
           onOpenProfile={(handle) => {
             if (handle) setProfileHandle(handle);

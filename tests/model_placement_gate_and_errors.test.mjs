@@ -210,7 +210,11 @@ describe('3D Model Placement Entry Gate & Actionable Error Guidance', () => {
     assert.equal(farLand.canPlace, false);
     assert.equal(farLand.code, 'land_out_of_range');
     assert.equal(farLand.actionType, 'find_in_ar');
+    assert.equal(farLand.secondaryActionType, 'place_model');
+    assert.equal(farLand.secondaryActionLabel, 'Place Model');
+    assert.equal(farLand.secondaryActionEmoji, '🧊');
     assert.match(farLand.message, /Walk inside its glowing boundary/i);
+    assert.match(farLand.message, /tap Place Model/i);
 
     const uncalibrated = evaluateMobileModelPlacementGate({
       cameraReady: true,
@@ -445,6 +449,47 @@ describe('3D Model Placement Entry Gate & Actionable Error Guidance', () => {
       assert.equal(actionReceived?.actionType, 'expand_calibration');
       cleanup();
 
+      // Out-of-range blocked view exposes BOTH Find in AR and Place Model (🧊) actions
+      const outOfRangeActions = [];
+      const outOfRangeView = RTL.render(
+        React.createElement(MobileCatalogSearchModal, {
+          blockedGate: {
+            canPlace: false,
+            code: 'land_out_of_range',
+            title: 'Walk Onto "Lake Merritt Pergola & Lawn" First',
+            message:
+              'You are 2.9 mi away from "Lake Merritt Pergola & Lawn". Walk inside its glowing boundary for live AR placement, or tap Place Model to place a 3D model remotely.',
+            actionLabel: 'Find in AR',
+            actionType: 'find_in_ar',
+            secondaryActionLabel: 'Place Model',
+            secondaryActionEmoji: '🧊',
+            secondaryActionType: 'place_model',
+            parcelId: 'GLAND-LAKE1'
+          },
+          onBlockedAction: (gate) => {
+            outOfRangeActions.push(gate);
+          },
+          onPlaceItem: () => {},
+          onClose: () => {}
+        })
+      );
+      RTL.fireEvent.click(outOfRangeView.getByTestId('mobile-catalog-blocked-action-btn'));
+      const modalPlaceBtn = outOfRangeView.getByTestId('mobile-catalog-blocked-place-model-btn');
+      assert.match(modalPlaceBtn.textContent, /Place Model/);
+      assert.ok(
+        modalPlaceBtn.querySelector('img[src*="1f9ca"]') || modalPlaceBtn.textContent.includes('🧊'),
+        'Blocked Search 3D modal Place Model button must show 🧊 icon'
+      );
+      RTL.fireEvent.click(modalPlaceBtn);
+      assert.deepEqual(
+        outOfRangeActions.map((a) => ({ actionType: a.actionType, parcelId: a.parcelId })),
+        [
+          { actionType: 'find_in_ar', parcelId: 'GLAND-LAKE1' },
+          { actionType: 'place_model', parcelId: 'GLAND-LAKE1' }
+        ]
+      );
+      cleanup();
+
       // When open & allowed, inline placement failure error is unmistakably visible inside modal
       let cleared = 0;
       const errView = RTL.render(
@@ -630,5 +675,96 @@ describe('3D Model Placement Entry Gate & Actionable Error Guidance', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  test('7. Move Closer model-placement toast renders Place Model (🧊) next to Open Map & Directions and routes to model placement view', async () => {
+    const { resolveErrorNextAction, subscribeErrorResolveAction } = await import(
+      pathToFileURL(path.join(ROOT, 'client/src/utils/errorResolution.js')).href
+    );
+    const { notifySettingsSaved } = await import(
+      pathToFileURL(path.join(ROOT, 'client/src/utils/toastNotice.js')).href
+    );
+    const { default: SettingsSavedToast } = await loadJsxModule(
+      'client/src/components/SettingsSavedToast.jsx'
+    );
+
+    const farModelMsg =
+      'You are 2.9 mi away from "Lake Merritt Pergola & Lawn". Walk inside its glowing boundary for live AR placement, or tap Place Model to place a 3D model remotely.';
+
+    // 7a) Out-of-range model placement resolves primary Open Map & Directions + Place Model (🧊) extraAction
+    const modelResolved = resolveErrorNextAction(farModelMsg, {
+      code: 'land_out_of_range',
+      parcelId: 'GLAND-LAKE1'
+    });
+    assert.equal(modelResolved.title, 'Move Closer');
+    assert.equal(modelResolved.actionType, 'open_map');
+    assert.equal(modelResolved.actionLabel, '🗺️ Open Map & Directions');
+    assert.ok(Array.isArray(modelResolved.extraActions) && modelResolved.extraActions.length === 1);
+    assert.equal(modelResolved.extraActions[0].label, 'Place Model');
+    assert.equal(modelResolved.extraActions[0].emoji, '🧊');
+    assert.equal(modelResolved.extraActions[0].actionType, 'place_model');
+    assert.equal(modelResolved.extraActions[0].testId, 'settings-toast-place-model-btn');
+
+    // Chat-only out-of-range guidance must NOT attach a Place Model button
+    const chatResolved = resolveErrorNextAction(
+      "You're 2.9 mi away — walk within 250 ft of Lake Merritt in person to unlock Chat.",
+      { code: 'out_of_range', parcelId: 'GLAND-LAKE1' }
+    );
+    assert.equal(chatResolved.extraActions, undefined);
+
+    // 7b) SettingsSavedToast renders both buttons side by side and dispatches place_model on click
+    const dispatched = [];
+    const unsub = subscribeErrorResolveAction((act) => dispatched.push(act));
+    try {
+      const view = RTL.render(React.createElement(SettingsSavedToast));
+      await RTL.act(async () => {
+        notifySettingsSaved(farModelMsg, {
+          tone: 'warning',
+          code: 'land_out_of_range',
+          parcelId: 'GLAND-LAKE1',
+          land: { parcelId: 'GLAND-LAKE1', customName: 'Lake Merritt Pergola & Lawn' }
+        });
+      });
+
+      const actionsRow = view.container.querySelector('.settings-saved-toast-actions');
+      assert.ok(actionsRow, 'Expected toast action row');
+      const mapBtn = view.getByTestId('settings-toast-action-btn');
+      const placeBtn = view.getByTestId('settings-toast-place-model-btn');
+
+      assert.equal(mapBtn.parentElement, actionsRow);
+      assert.equal(placeBtn.parentElement, actionsRow);
+      assert.match(mapBtn.textContent, /Open Map & Directions/);
+      assert.match(placeBtn.textContent, /Place Model/);
+      assert.equal(placeBtn.getAttribute('data-resolve-action'), 'place_model');
+      assert.ok(
+        placeBtn.querySelector('img[src*="1f9ca"]') || placeBtn.textContent.includes('🧊'),
+        'Place Model button must display the 🧊 3D model emoji'
+      );
+
+      RTL.fireEvent.click(placeBtn);
+      assert.equal(view.queryByTestId('settings-saved-toast'), null, 'Toast should dismiss after click');
+      assert.equal(dispatched.length, 1);
+      assert.equal(dispatched[0].actionType, 'place_model');
+      assert.equal(dispatched[0].parcelId, 'GLAND-LAKE1');
+      assert.equal(dispatched[0].land?.customName, 'Lake Merritt Pergola & Lawn');
+      cleanup();
+    } finally {
+      unsub();
+    }
+
+    // 7c) MobileStudio and DesktopHub wire Place Model directly into AddLandItemModal model placement view
+    const mobileSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
+      'utf8'
+    );
+    const desktopSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/DesktopHub.jsx'),
+      'utf8'
+    );
+    assert.match(mobileSrc, /settings-toast-place-model-btn/);
+    assert.match(mobileSrc, /openPlaceModelForLandRef\.current\?\./);
+    assert.match(mobileSrc, /findLandInArRef\.current\?\./);
+    assert.match(mobileSrc, /if \(actionType === 'place_model'\)/);
+    assert.match(desktopSrc, /if \(actionType === 'place_model'\)/);
   });
 });
