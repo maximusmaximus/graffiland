@@ -31,7 +31,7 @@ export const AR_WORLD_ANCHOR_MAX_VERTICAL_ACC_M = 8.0;
 export function resolveStableArWorldAnchor(
   prevAnchor,
   nextLocation,
-  { webxrActive = false, isWalking = false } = {}
+  { webxrActive = false, isWalking = false, interferenceActive = false } = {}
 ) {
   const lat = Number(nextLocation?.lat);
   const lng = Number(nextLocation?.lng);
@@ -41,6 +41,10 @@ export function resolveStableArWorldAnchor(
   const acc = Number.isFinite(Number(nextLocation?.accuracy))
     ? Math.max(2, Number(nextLocation.accuracy))
     : 12;
+  const rawAccVal = Number(nextLocation?.rawAccuracy);
+  const rawAcc =
+    Number.isFinite(rawAccVal) && rawAccVal > 0 ? Math.max(2, rawAccVal) : acc;
+  const effectiveAcc = Math.max(acc, rawAcc);
   const hasNextAlt =
     nextLocation?.altitude !== null &&
     nextLocation?.altitude !== undefined &&
@@ -67,7 +71,7 @@ export function resolveStableArWorldAnchor(
       ? nextLocation.altitudeMslNormalized
       : Boolean(prevAnchor?.altitudeMslNormalized);
 
-  const buildAnchor = (aLat, aLng, aAcc) => ({
+  const buildAnchor = (aLat, aLng, aAcc, aRawAcc = aAcc) => ({
     lat: aLat,
     lng: aLng,
     altitude: alt,
@@ -75,11 +79,12 @@ export function resolveStableArWorldAnchor(
     altitudeMsl: altMsl,
     altitudeDatum: altDatum,
     altitudeMslNormalized: altMslNormalized,
-    accuracy: aAcc
+    accuracy: aAcc,
+    rawAccuracy: aRawAcc
   });
 
   if (!prevAnchor || !Number.isFinite(Number(prevAnchor.lat)) || !Number.isFinite(Number(prevAnchor.lng))) {
-    return buildAnchor(lat, lng, acc);
+    return buildAnchor(lat, lng, acc, rawAcc);
   }
 
   const moveM = haversineMeters(prevAnchor.lat, prevAnchor.lng, lat, lng);
@@ -87,16 +92,27 @@ export function resolveStableArWorldAnchor(
     if (moveM < AR_WORLD_ANCHOR_WEBXR_RELOCATE_M) {
       return prevAnchor;
     }
-    return buildAnchor(lat, lng, acc);
+    return buildAnchor(lat, lng, acc, rawAcc);
   }
 
-  const prevAcc = Number.isFinite(Number(prevAnchor.accuracy)) ? Number(prevAnchor.accuracy) : 12;
-  const stationaryThresholdM = Math.max(
+  const prevAccBase = Number.isFinite(Number(prevAnchor.accuracy)) ? Number(prevAnchor.accuracy) : 12;
+  const prevRawAccVal = Number(prevAnchor.rawAccuracy);
+  const prevAcc =
+    Number.isFinite(prevRawAccVal) && prevRawAccVal > 0
+      ? Math.max(prevAccBase, prevRawAccVal)
+      : prevAccBase;
+  const baseStationaryThresholdM = Math.max(
     AR_WORLD_ANCHOR_STATIONARY_DEADZONE_M,
-    Math.min(14, Math.max(acc, prevAcc) * 0.9)
+    Math.min(14, Math.max(effectiveAcc, prevAcc) * 0.9)
   );
+  const stationaryThresholdM = interferenceActive
+    ? Math.max(baseStationaryThresholdM, 10)
+    : baseStationaryThresholdM;
+  const walkStepM = interferenceActive
+    ? Math.max(AR_WORLD_ANCHOR_WALK_STEP_M, Math.min(8, effectiveAcc * 0.45))
+    : AR_WORLD_ANCHOR_WALK_STEP_M;
   const effectiveThresholdM = isWalking
-    ? Math.min(stationaryThresholdM, AR_WORLD_ANCHOR_WALK_STEP_M)
+    ? Math.min(stationaryThresholdM, walkStepM)
     : stationaryThresholdM;
 
   if (moveM < effectiveThresholdM) {
@@ -120,11 +136,11 @@ export function resolveStableArWorldAnchor(
       altAccAcceptable &&
       Math.abs(nextAltVal - prevAltVal) >= AR_WORLD_ANCHOR_VERTICAL_STEP_M;
     if (gainedFirstAltitude || climbedVertically) {
-      return buildAnchor(prevAnchor.lat, prevAnchor.lng, prevAcc);
+      return buildAnchor(prevAnchor.lat, prevAnchor.lng, prevAccBase, prevAcc);
     }
     return prevAnchor;
   }
-  return buildAnchor(lat, lng, acc);
+  return buildAnchor(lat, lng, acc, rawAcc);
 }
 
 function clamp(v, min, max) {

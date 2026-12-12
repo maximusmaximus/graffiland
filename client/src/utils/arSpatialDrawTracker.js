@@ -268,10 +268,10 @@ export function estimateGyroCompensatedVisualTranslation(
   const cleanDiv = Math.abs(medDiv) < 0.008 ? 0 : medDiv;
 
   // Convert pixel residuals to camera-frame meters (+X right, +Y up, +Z back)
-  const tx = Math.max(-0.32, Math.min(0.32, -(cleanDx * safeDepth) / fx));
-  const ty = Math.max(-0.32, Math.min(0.32, (cleanDy * safeDepth) / fy));
-  const forwardM = Math.max(-0.26, Math.min(0.26, cleanDiv * safeDepth));
-  const tz = -forwardM;
+  const tx = cleanDx === 0 ? 0 : Math.max(-0.32, Math.min(0.32, -(cleanDx * safeDepth) / fx));
+  const ty = cleanDy === 0 ? 0 : Math.max(-0.32, Math.min(0.32, (cleanDy * safeDepth) / fy));
+  const forwardM = cleanDiv === 0 ? 0 : Math.max(-0.26, Math.min(0.26, cleanDiv * safeDepth));
+  const tz = forwardM === 0 ? 0 : -forwardM;
 
   return {
     valid: true,
@@ -324,6 +324,7 @@ export class ArSpatialDrawTracker {
     this.prevGray = null;
     this.curGray = new Uint8Array(sampleWidth * sampleHeight);
     this.prevQuat = new THREE.Quaternion();
+    this.prevRotQuat = new THREE.Quaternion();
     this.hasPrevFrame = false;
     this.lastFrameTs = 0;
     this.lastVoTs = 0;
@@ -483,6 +484,7 @@ export class ArSpatialDrawTracker {
     grayBuffer,
     {
       cameraQuat = null,
+      rotationQuat = null,
       vFovDeg = 64,
       aspect = 0,
       depthMeters = 2.0,
@@ -490,9 +492,11 @@ export class ArSpatialDrawTracker {
     } = {}
   ) {
     if (!grayBuffer || !cameraQuat) return null;
+    const rotQ = rotationQuat || cameraQuat;
     if (!this.hasPrevFrame || !this.prevGray) {
       this.prevGray = new Uint8Array(grayBuffer);
       this.prevQuat.copy(cameraQuat);
+      this.prevRotQuat.copy(rotQ);
       this.hasPrevFrame = true;
       this.lastFrameTs = nowMs;
       return null;
@@ -505,8 +509,8 @@ export class ArSpatialDrawTracker {
       this.sampleWidth,
       this.sampleHeight,
       {
-        prevQuat: this.prevQuat,
-        curQuat: cameraQuat,
+        prevQuat: this.prevRotQuat,
+        curQuat: rotQ,
         vFovDeg,
         aspect,
         depthMeters
@@ -516,6 +520,7 @@ export class ArSpatialDrawTracker {
     // Swap buffers without re-allocating
     this.prevGray.set(grayBuffer);
     this.prevQuat.copy(cameraQuat);
+    this.prevRotQuat.copy(rotQ);
     this.lastFrameTs = nowMs;
 
     if (!est.valid) {
@@ -561,6 +566,7 @@ export class ArSpatialDrawTracker {
   updateFromVideoElement({
     videoEl,
     cameraQuat,
+    rotationQuat = null,
     vFovDeg = 64,
     aspect = 0,
     depthMeters = 2.0,
@@ -598,6 +604,7 @@ export class ArSpatialDrawTracker {
       }
       return this.ingestGrayscaleFrame(gray, {
         cameraQuat,
+        rotationQuat,
         vFovDeg,
         aspect: aspect || videoEl.videoWidth / Math.max(1, videoEl.videoHeight),
         depthMeters,

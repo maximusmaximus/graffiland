@@ -202,9 +202,17 @@ export function useProofOfLocation({
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [webxrSupported, setWebxrSupported] = useState(false);
   const [webxrActive, setWebxrActive] = useState(false);
-  const [sensorStatus, setSensorStatus] = useState(() =>
-    orientationFusionRef.current.getSensorQuality()
-  );
+  const [sensorStatus, setSensorStatus] = useState(() => ({
+    ...orientationFusionRef.current.getSensorQuality(),
+    gpsInterference: false,
+    gpsInterferenceReason: '',
+    rawGpsAccuracyM: null,
+    recoilRejectedCount: 0,
+    trackingInterference: { active: false, kind: '', label: '', reason: '' }
+  }));
+  const lastDriftTelemetryAtRef = useRef(0);
+  const lastDriftTelemetryKeyRef = useRef('');
+  const lastAppliedDerivedCourseTsRef = useRef(0);
 
   const lastUnmappedMaskRef = useRef('');
   const mappingCompletedNoticeShownRef = useRef(false);
@@ -381,6 +389,9 @@ export function useProofOfLocation({
               lat: kalmanLoc.lat,
               lng: kalmanLoc.lng,
               accuracy: kalmanLoc.accuracy,
+              rawAccuracy: pos.coords.accuracy,
+              gpsInterference: Boolean(kalmanLoc.gpsInterference),
+              recoilRejectedCount: kalmanLoc.recoilRejectedCount || 0,
               altitude: mergedAlt,
               altitudeAccuracy: mergedAltAcc,
               altitudeDatum: mergedAltNorm.datum,
@@ -391,6 +402,9 @@ export function useProofOfLocation({
             }
           : {
               ...polRefined,
+              rawAccuracy: pos.coords.accuracy,
+              gpsInterference: false,
+              recoilRejectedCount: 0,
               altitudeAccuracy: mergedAltAcc,
               altitudeDatum: mergedAltNorm.datum,
               altitudeMsl: mergedAltNorm.altitudeMslM,
@@ -1756,17 +1770,86 @@ export function useProofOfLocation({
   }, [refreshPasskeyStatus, user?.id]);
 
   const syncSensorStatus = useCallback(() => {
-    const next = orientationFusionRef.current.getSensorQuality({
+    const nowMs = Date.now();
+    const gpsDiag = positionFilterRef.current.getTrackingDiagnostics(nowMs);
+    const rawGpsAccuracyM = Number.isFinite(Number(locationRef.current?.rawAccuracy))
+      ? Math.round(Number(locationRef.current.rawAccuracy))
+      : Number.isFinite(Number(gpsDiag.rawAccuracyM))
+        ? Math.round(Number(gpsDiag.rawAccuracyM))
+        : null;
+    const base = orientationFusionRef.current.getSensorQuality({
       gpsAccuracyM: locationRef.current?.accuracy ?? null,
       webxrActive: webxrActiveRef.current
     });
+    const gpsInterference = Boolean(!webxrActiveRef.current && gpsDiag.gpsInterference);
+    const magInterference = Boolean(!webxrActiveRef.current && base.magneticInterference);
+    let trackingInterference = { active: false, kind: '', label: '', reason: '' };
+    if (magInterference && gpsInterference) {
+      trackingInterference = {
+        active: true,
+        kind: 'combined',
+        label: 'Signal & compass interference',
+        reason: base.interferenceReason || gpsDiag.reason || 'combined'
+      };
+    } else if (magInterference) {
+      trackingInterference = {
+        active: true,
+        kind: 'compass',
+        label: 'Compass interference',
+        reason: base.interferenceReason || 'magnetic_spike'
+      };
+    } else if (gpsInterference) {
+      trackingInterference = {
+        active: true,
+        kind: 'gps',
+        label: 'GPS signal drift',
+        reason: gpsDiag.reason || 'gps_interference'
+      };
+    }
+
+    if (trackingInterference.active) {
+      const eventKey = `${trackingInterference.kind}:${trackingInterference.reason}:${gpsDiag.recoilRejectedCount}`;
+      const isNewSignal = eventKey !== lastDriftTelemetryKeyRef.current;
+      if (nowMs - lastDriftTelemetryAtRef.current >= 15000 && (isNewSignal || nowMs - lastDriftTelemetryAtRef.current >= 30000)) {
+        lastDriftTelemetryAtRef.current = nowMs;
+        lastDriftTelemetryKeyRef.current = eventKey;
+        trackTelemetryEvent('tracking_drift_event', {
+          kind: trackingInterference.kind,
+          reason: trackingInterference.reason,
+          sensor_source: base.source,
+          magnetic_interference: magInterference,
+          gps_interference: gpsInterference,
+          raw_gps_accuracy_m: rawGpsAccuracyM,
+          filtered_gps_accuracy_m: base.gpsAccuracyM,
+          recoil_rejected_count: gpsDiag.recoilRejectedCount,
+          last_innovation_m: gpsDiag.lastInnovationMeters,
+          webxr_active: Boolean(webxrActiveRef.current)
+        });
+      }
+    } else {
+      lastDriftTelemetryKeyRef.current = '';
+    }
+
+    const next = {
+      ...base,
+      gpsInterference,
+      gpsInterferenceReason: gpsDiag.reason,
+      rawGpsAccuracyM,
+      recoilRejectedCount: gpsDiag.recoilRejectedCount,
+      trackingInterference
+    };
     setSensorStatus((prev) => {
       if (
         prev.source === next.source &&
         prev.trueNorthLocked === next.trueNorthLocked &&
         prev.headingAccuracyDeg === next.headingAccuracyDeg &&
         prev.gpsAccuracyM === next.gpsAccuracyM &&
+        prev.rawGpsAccuracyM === next.rawGpsAccuracyM &&
         prev.magneticInterference === next.magneticInterference &&
+        prev.gpsInterference === next.gpsInterference &&
+        prev.recoilRejectedCount === next.recoilRejectedCount &&
+        prev.trackingInterference?.active === next.trackingInterference?.active &&
+        prev.trackingInterference?.kind === next.trackingInterference?.kind &&
         prev.needsCompassCalibration === next.needsCompassCalibration &&
         prev.manualYawNudgeDeg === next.manualYawNudgeDeg &&
         prev.confidenceLabel === next.confidenceLabel &&
@@ -1805,12 +1888,28 @@ export function useProofOfLocation({
         setLocationPermission('granted');
         polRef.current.recordGps(pos);
         orientationFusionRef.current.setLocation(pos.coords.latitude, pos.coords.longitude);
-        orientationFusionRef.current.updateFromGpsCourse({
-          headingDeg: pos.coords.heading,
-          speedMps: pos.coords.speed,
-          accuracyM: pos.coords.accuracy
-        });
         const kalmanLoc = positionFilterRef.current.updateGps(pos);
+        if (
+          pos.coords.heading !== null &&
+          pos.coords.heading !== undefined &&
+          Number.isFinite(Number(pos.coords.heading))
+        ) {
+          orientationFusionRef.current.updateFromGpsCourse({
+            headingDeg: pos.coords.heading,
+            speedMps: pos.coords.speed,
+            accuracyM: pos.coords.accuracy
+          });
+        } else if (
+          kalmanLoc?.derivedCourse &&
+          kalmanLoc.derivedCourse.ts !== lastAppliedDerivedCourseTsRef.current
+        ) {
+          lastAppliedDerivedCourseTsRef.current = kalmanLoc.derivedCourse.ts;
+          orientationFusionRef.current.updateFromGpsCourse({
+            headingDeg: kalmanLoc.derivedCourse.headingDeg,
+            speedMps: kalmanLoc.derivedCourse.speedMps,
+            accuracyM: kalmanLoc.derivedCourse.accuracyM
+          });
+        }
         const altitudeDatum = detectBrowserAltitudeDatum();
         const rawAltNorm = normalizeAltitudeToMsl({
           altitude: pos.coords.altitude,
@@ -1850,6 +1949,9 @@ export function useProofOfLocation({
               lat: kalmanLoc.lat,
               lng: kalmanLoc.lng,
               accuracy: kalmanLoc.accuracy,
+              rawAccuracy: pos.coords.accuracy,
+              gpsInterference: Boolean(kalmanLoc.gpsInterference),
+              recoilRejectedCount: kalmanLoc.recoilRejectedCount || 0,
               altitude: mergedAlt,
               altitudeAccuracy: mergedAltAcc,
               altitudeDatum: mergedAltNorm.datum,
@@ -1860,6 +1962,9 @@ export function useProofOfLocation({
             }
           : {
               ...polRefined,
+              rawAccuracy: pos.coords.accuracy,
+              gpsInterference: false,
+              recoilRejectedCount: 0,
               altitudeAccuracy: mergedAltAcc,
               altitudeDatum: mergedAltNorm.datum,
               altitudeMsl: mergedAltNorm.altitudeMslM,
@@ -2046,9 +2151,16 @@ export function useProofOfLocation({
       const screenAngle = getScreenAngle();
       orientationFusionRef.current.updateFromDeviceMotion(e, screenAngle);
       if (orientationFusionRef.current.initialized) {
+        const magInterference = orientationFusionRef.current.magneticInterference;
+        const resilientHeadingDeg = orientationFusionRef.current.getInterferenceResilientHeadingDeg({
+          requireGyro: true
+        });
         positionFilterRef.current.updateImuMotion({
           accelWithGravity: e.accelerationIncludingGravity,
-          headingDeg: orientationFusionRef.current.getTrueHeadingDeg()
+          headingDeg: orientationFusionRef.current.getTrueHeadingDeg(),
+          magneticInterference: magInterference,
+          headingAccuracyDeg: orientationFusionRef.current.headingAccuracyDeg,
+          fallbackHeadingDeg: resilientHeadingDeg
         });
         if (e.acceleration) {
           spatialDrawTrackerRef.current.updateFromDeviceMotion({

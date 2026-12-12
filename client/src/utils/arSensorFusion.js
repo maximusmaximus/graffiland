@@ -20,6 +20,8 @@ const _tmpUp = new THREE.Vector3();
 const _tmpGravLocal = new THREE.Vector3();
 const _tmpGravWorld = new THREE.Vector3();
 const _tmpAxis = new THREE.Vector3();
+const _tmpGyroVec = new THREE.Vector3();
+const _tmpGyroQ = new THREE.Quaternion();
 
 export function normalizeDeg360(deg) {
   const n = Number(deg);
@@ -155,13 +157,16 @@ export function estimateCameraVerticalFovDeg({
 export class ArOrientationFusion {
   constructor() {
     this.quat = new THREE.Quaternion();
+    this.gyroQuat = new THREE.Quaternion();
     this.initialized = false;
+    this.gyroInitialized = false;
     this.source = 'none'; // 'absolute-sensor' | 'ios-compass-fused' | 'absolute-euler' | 'relative-gyro' | 'none'
     this.trueNorthLocked = false;
     this.declinationDeg = 0;
     this.headingAccuracyDeg = null;
     this.magneticInterference = false;
     this.interferenceUntilMs = 0;
+    this.lastInterferenceReason = '';
     this.manualYawNudgeDeg = 0;
     this.orbYawCorrectionRad = 0;
     this.courseBiasDeg = 0;
@@ -169,11 +174,126 @@ export class ArOrientationFusion {
 
     this.lastAbsSensorTs = 0;
     this.lastMotionTs = 0;
+    this.gyroMotionSampleCount = 0;
     this.lastGyroRateDegPerSec = 0;
     this.lastCompassHeadingDeg = null;
     this.lastCompassTs = 0;
     this.prevRelQuat = null;
     this.lastHeadingDeg = 0;
+    this.cleanHeadingBeforeInterferenceDeg = null;
+    this.compassDriftAnchor = null;
+    this.interferenceRecoveryAnchor = null;
+  }
+
+  _hasActiveGyroStream(nowMs = Date.now()) {
+    return (
+      this.gyroInitialized &&
+      this.gyroMotionSampleCount >= 2 &&
+      this.lastMotionTs > 0 &&
+      nowMs - this.lastMotionTs < 400
+    );
+  }
+
+  _syncGyroAnchor(targetHeading, nowMs) {
+    if (!this.gyroInitialized) {
+      this.gyroQuat.copy(this.quat);
+      this.gyroInitialized = true;
+    }
+    const gyroDeg = extractCameraHeadingDegFromQuat(this.gyroQuat);
+    this.compassDriftAnchor = {
+      compassDeg: targetHeading,
+      gyroDeg,
+      ts: nowMs
+    };
+    this.interferenceRecoveryAnchor = null;
+  }
+
+  /**
+   * Evaluates cumulative compass-vs-gyro disagreement over a ~1.2s sliding window so
+   * gradual creeping magnetic interference (e.g. +2°–5°/frame near steel/rebar/rails)
+   * is caught even when single-frame jumps stay below the 22° spike threshold.
+   */
+  _evaluateCompassGyroAgreement(targetHeading, nowMs) {
+    if (!this.gyroInitialized) {
+      return { windowDriftDeg: 0, isGradualDrift: false, recoveryReady: true };
+    }
+    const gyroDeg = extractCameraHeadingDegFromQuat(this.gyroQuat);
+    if (!this.compassDriftAnchor) {
+      this.compassDriftAnchor = { compassDeg: targetHeading, gyroDeg, ts: nowMs };
+      return { windowDriftDeg: 0, isGradualDrift: false, recoveryReady: true };
+    }
+    const compassDelta = shortestSignedAngleDeg(targetHeading, this.compassDriftAnchor.compassDeg);
+    const gyroDelta = shortestSignedAngleDeg(gyroDeg, this.compassDriftAnchor.gyroDeg);
+    const windowDriftDeg = Math.abs(shortestSignedAngleDeg(compassDelta, gyroDelta));
+    const isGradualDrift = windowDriftDeg > 14;
+
+    if (!this.magneticInterference && !isGradualDrift && nowMs - this.compassDriftAnchor.ts >= 1400) {
+      this.compassDriftAnchor = { compassDeg: targetHeading, gyroDeg, ts: nowMs };
+    }
+
+    let recoveryReady = false;
+    if (this.magneticInterference) {
+      if (!this.interferenceRecoveryAnchor) {
+        this.interferenceRecoveryAnchor = { compassDeg: targetHeading, gyroDeg, ts: nowMs };
+      } else {
+        const recCompassDelta = shortestSignedAngleDeg(
+          targetHeading,
+          this.interferenceRecoveryAnchor.compassDeg
+        );
+        const recGyroDelta = shortestSignedAngleDeg(
+          gyroDeg,
+          this.interferenceRecoveryAnchor.gyroDeg
+        );
+        const recDrift = Math.abs(shortestSignedAngleDeg(recCompassDelta, recGyroDelta));
+        if (recDrift > 10) {
+          this.interferenceRecoveryAnchor = { compassDeg: targetHeading, gyroDeg, ts: nowMs };
+        } else if (nowMs - this.interferenceRecoveryAnchor.ts >= 1000) {
+          recoveryReady = true;
+        }
+      }
+    }
+    return { windowDriftDeg, isGradualDrift, recoveryReady };
+  }
+
+  _enterMagneticInterference(nowMs, reason) {
+    const wasActive = this.magneticInterference;
+    if (!wasActive && this.initialized) {
+      this.cleanHeadingBeforeInterferenceDeg = this.getTrueHeadingDeg();
+    }
+    this.magneticInterference = true;
+    this.interferenceUntilMs = Math.max(this.interferenceUntilMs, nowMs + 5000);
+    if (!wasActive || !this.lastInterferenceReason) {
+      this.lastInterferenceReason = reason || 'magnetic_spike';
+    }
+    this.interferenceRecoveryAnchor = null;
+  }
+
+  _applyGyroIntegrationToQuat(quat, omegaCamRadPerSec, dtSec) {
+    const rateRad = omegaCamRadPerSec.length();
+    if (rateRad <= 1e-4 || dtSec <= 0) return;
+    const angle = rateRad * dtSec;
+    if (angle > 0.75) return; // guard against anomalous OS timestamp/sensor glitches
+    _tmpAxis.copy(omegaCamRadPerSec).divideScalar(rateRad);
+    _tmpGyroQ.setFromAxisAngle(_tmpAxis, angle);
+    quat.multiply(_tmpGyroQ).normalize();
+  }
+
+  _applyGravityHorizonToQuat(quat, gravLocalUnit, gain = 0.035) {
+    _tmpGravWorld.copy(gravLocalUnit).applyQuaternion(quat).normalize();
+    if (_tmpGravWorld.y < 0) {
+      _tmpGravWorld.negate();
+    }
+    const dotUp = Math.max(-1, Math.min(1, _tmpGravWorld.y));
+    const tiltErrRad = Math.acos(dotUp);
+    if (tiltErrRad > 0.004 && tiltErrRad < 0.35) {
+      _tmpAxis.crossVectors(_tmpGravWorld, UP_AXIS);
+      const axisLen = _tmpAxis.length();
+      if (axisLen > 1e-4) {
+        _tmpAxis.divideScalar(axisLen);
+        _tmpQ2.setFromAxisAngle(_tmpAxis, tiltErrRad * gain);
+        quat.premultiply(_tmpQ2).normalize();
+      }
+    }
   }
 
   setLocation(lat, lng, date = new Date()) {
@@ -230,6 +350,7 @@ export class ArOrientationFusion {
       this.lastHeadingDeg = targetHeading;
       this.lastCompassHeadingDeg = targetHeading;
       this.lastCompassTs = nowMs;
+      this._syncGyroAnchor(targetHeading, nowMs);
       return this.quat;
     }
 
@@ -238,31 +359,68 @@ export class ArOrientationFusion {
     }
 
     const curHeading = extractCameraHeadingDegFromQuat(this.quat);
-    const yawJump = Math.abs(shortestSignedAngleDeg(targetHeading, curHeading));
+    const yawErrDeg = shortestSignedAngleDeg(targetHeading, curHeading);
+    const yawJump = Math.abs(yawErrDeg);
     const dtSec = Math.max(0.01, (nowMs - (this.lastCompassTs || nowMs - 16)) / 1000);
     const maxExpectedGyroYaw = Math.max(12, this.lastGyroRateDegPerSec * dtSec * 2.2 + 8);
-    const isMagneticSpike =
-      this.lastMotionTs > 0 &&
-      nowMs - this.lastMotionTs < 400 &&
-      yawJump > 22 &&
-      yawJump > maxExpectedGyroYaw;
+    const hasRecentMotion = this.lastMotionTs > 0 && nowMs - this.lastMotionTs < 400;
+    const isMagneticSpike = hasRecentMotion && yawJump > 22 && yawJump > maxExpectedGyroYaw;
     const isFastTickFlip = dtSec < 0.14 && yawJump > 38;
+    const hasActiveGyro = this._hasActiveGyroStream(nowMs);
+    const { isGradualDrift, recoveryReady } = hasActiveGyro
+      ? this._evaluateCompassGyroAgreement(targetHeading, nowMs)
+      : { isGradualDrift: false, recoveryReady: true };
 
-    if (this.yawDriftLockActive && (isMagneticSpike || isFastTickFlip)) {
-      this.magneticInterference = true;
-      this.interferenceUntilMs = nowMs + 4500;
+    if (isMagneticSpike || isFastTickFlip || isGradualDrift) {
+      this._enterMagneticInterference(
+        nowMs,
+        isGradualDrift && !isMagneticSpike && !isFastTickFlip
+          ? 'gradual_magnetic_drift'
+          : 'magnetic_spike'
+      );
+      this.source = 'absolute-sensor';
+      this.trueNorthLocked = true;
+      this.headingAccuracyDeg = 28;
+      this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
+      this.lastCompassHeadingDeg = targetHeading;
+      this.lastCompassTs = nowMs;
       return this.quat;
     }
 
-    if (isMagneticSpike) {
-      this.magneticInterference = true;
-      this.interferenceUntilMs = nowMs + 4500;
-      this.quat.slerp(targetQ, 0.08);
+    if (hasActiveGyro) {
+      if (this.magneticInterference) {
+        if (nowMs > this.interferenceUntilMs && recoveryReady) {
+          this.magneticInterference = false;
+          this.lastInterferenceReason = '';
+          this.cleanHeadingBeforeInterferenceDeg = null;
+          this._syncGyroAnchor(targetHeading, nowMs);
+        } else {
+          if (nowMs > this.interferenceUntilMs) {
+            this.interferenceUntilMs = nowMs + 2500;
+          }
+          this.source = 'absolute-sensor';
+          this.trueNorthLocked = true;
+          this.headingAccuracyDeg = 28;
+          this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
+          this.lastCompassHeadingDeg = targetHeading;
+          this.lastCompassTs = nowMs;
+          return this.quat;
+        }
+      }
+
+      if (!this.yawDriftLockActive) {
+        // Gyro-primary complementary fusion: gentle pure-Earth-Y yaw pull preserves 60Hz gyro crispness
+        const yawGain = Math.min(0.06, Math.max(0.012, dtSec * 1.4));
+        _tmpQ2.setFromAxisAngle(UP_AXIS, -yawErrDeg * yawGain * DEG2RAD);
+        this.quat.premultiply(_tmpQ2).normalize();
+      }
     } else {
       if (nowMs > this.interferenceUntilMs) {
         this.magneticInterference = false;
+        this.lastInterferenceReason = '';
+        this.cleanHeadingBeforeInterferenceDeg = null;
       }
-      this.quat.slerp(targetQ, 0.55);
+      this.quat.slerp(targetQ, 0.45);
     }
 
     this.source = 'absolute-sensor';
@@ -316,6 +474,7 @@ export class ArOrientationFusion {
         this.lastCompassHeadingDeg = trueHeadingDeg;
         this.lastCompassTs = nowMs;
         this.lastHeadingDeg = trueHeadingDeg;
+        this._syncGyroAnchor(trueHeadingDeg, nowMs);
         return this.quat;
       }
 
@@ -328,10 +487,13 @@ export class ArOrientationFusion {
 
         _tmpQ1.copy(this.prevRelQuat).invert().multiply(curRelQuat);
         this.quat.multiply(_tmpQ1).normalize();
+        if (this.gyroInitialized) {
+          this.gyroQuat.multiply(_tmpQ1).normalize();
+        }
       }
       this.prevRelQuat = curRelQuat.clone();
 
-      // Complementary True-North yaw pull with magnetic-spike anomaly rejection
+      // Complementary True-North yaw pull with sudden-spike + gradual-drift anomaly rejection
       const predictedHeading = extractCameraHeadingDegFromQuat(this.quat);
       const yawErrDeg = shortestSignedAngleDeg(trueHeadingDeg, predictedHeading);
       const compassJumpDeg =
@@ -340,16 +502,32 @@ export class ArOrientationFusion {
           : 0;
       const isMagneticSpike =
         compassJumpDeg > 20 && gyroYawStepDeg < 4.5 && Math.abs(yawErrDeg) > 18;
+      const { isGradualDrift, recoveryReady } = this._evaluateCompassGyroAgreement(
+        trueHeadingDeg,
+        nowMs
+      );
 
       let yawGain = 0.14;
-      if (isMagneticSpike) {
-        this.magneticInterference = true;
-        this.interferenceUntilMs = nowMs + 4500;
-        yawGain = 0.015;
-      } else {
-        if (nowMs > this.interferenceUntilMs) {
+      if (isMagneticSpike || isGradualDrift) {
+        this._enterMagneticInterference(
+          nowMs,
+          isGradualDrift && !isMagneticSpike ? 'gradual_magnetic_drift' : 'magnetic_spike'
+        );
+        yawGain = 0;
+      } else if (this.magneticInterference) {
+        if (nowMs > this.interferenceUntilMs && recoveryReady) {
           this.magneticInterference = false;
+          this.lastInterferenceReason = '';
+          this.cleanHeadingBeforeInterferenceDeg = null;
+          this._syncGyroAnchor(trueHeadingDeg, nowMs);
+          yawGain = compassAcc > 30 ? 0.025 : compassAcc > 18 ? 0.06 : 0.12;
+        } else {
+          if (nowMs > this.interferenceUntilMs) {
+            this.interferenceUntilMs = nowMs + 2500;
+          }
+          yawGain = 0;
         }
+      } else {
         if (compassAcc > 30) yawGain = 0.025;
         else if (compassAcc > 18) yawGain = 0.07;
         else yawGain = 0.16;
@@ -360,8 +538,10 @@ export class ArOrientationFusion {
       }
 
       // Apply pure Earth-vertical (+Y) yaw correction without disturbing pitch/roll smoothness
-      _tmpQ2.setFromAxisAngle(UP_AXIS, -yawErrDeg * yawGain * DEG2RAD);
-      this.quat.premultiply(_tmpQ2).normalize();
+      if (yawGain > 0) {
+        _tmpQ2.setFromAxisAngle(UP_AXIS, -yawErrDeg * yawGain * DEG2RAD);
+        this.quat.premultiply(_tmpQ2).normalize();
+      }
 
       this.source = 'ios-compass-fused';
       this.trueNorthLocked = true;
@@ -384,35 +564,71 @@ export class ArOrientationFusion {
       if (!this.initialized || (this.source === 'relative-gyro' && !this.yawDriftLockActive)) {
         this.quat.copy(absQuat);
         this.initialized = true;
+        this._syncGyroAnchor(targetHeading, nowMs);
       } else if (this.source === 'relative-gyro' && this.yawDriftLockActive) {
         return this.quat;
       } else {
         const curHeading = extractCameraHeadingDegFromQuat(this.quat);
-        const jump = Math.abs(shortestSignedAngleDeg(targetHeading, curHeading));
+        const yawErrDeg = shortestSignedAngleDeg(targetHeading, curHeading);
+        const jump = Math.abs(yawErrDeg);
         const dtSec = Math.max(0.01, (nowMs - (this.lastCompassTs || nowMs - 16)) / 1000);
         const maxExpectedGyroYaw = Math.max(12, this.lastGyroRateDegPerSec * dtSec * 2.2 + 8);
-        const isSpike =
-          this.lastMotionTs > 0 &&
-          nowMs - this.lastMotionTs < 400 &&
-          jump > 24 &&
-          this.lastGyroRateDegPerSec < 12;
-        const isGyroMismatchSpike =
-          this.lastMotionTs > 0 &&
-          nowMs - this.lastMotionTs < 400 &&
-          jump > 22 &&
-          jump > maxExpectedGyroYaw;
+        const hasRecentMotion = this.lastMotionTs > 0 && nowMs - this.lastMotionTs < 400;
+        const isSpike = hasRecentMotion && jump > 24 && this.lastGyroRateDegPerSec < 12;
+        const isGyroMismatchSpike = hasRecentMotion && jump > 22 && jump > maxExpectedGyroYaw;
         const isFastTickFlip = dtSec < 0.14 && jump > 38;
-        if (this.yawDriftLockActive && (isSpike || isGyroMismatchSpike || isFastTickFlip)) {
-          this.magneticInterference = true;
-          this.interferenceUntilMs = nowMs + 4500;
+        const hasActiveGyro = this._hasActiveGyroStream(nowMs);
+        const { isGradualDrift, recoveryReady } = hasActiveGyro
+          ? this._evaluateCompassGyroAgreement(targetHeading, nowMs)
+          : { isGradualDrift: false, recoveryReady: true };
+
+        if (isSpike || isGyroMismatchSpike || isFastTickFlip || isGradualDrift) {
+          this._enterMagneticInterference(
+            nowMs,
+            isGradualDrift && !isSpike && !isGyroMismatchSpike && !isFastTickFlip
+              ? 'gradual_magnetic_drift'
+              : 'magnetic_spike'
+          );
+          this.source = 'absolute-euler';
+          this.trueNorthLocked = true;
+          this.headingAccuracyDeg = 28;
+          this.lastCompassHeadingDeg = targetHeading;
+          this.lastCompassTs = nowMs;
+          this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
           return this.quat;
         }
-        if (isSpike) {
-          this.magneticInterference = true;
-          this.interferenceUntilMs = nowMs + 4500;
-          this.quat.slerp(absQuat, 0.06);
+
+        if (hasActiveGyro) {
+          if (this.magneticInterference) {
+            if (nowMs > this.interferenceUntilMs && recoveryReady) {
+              this.magneticInterference = false;
+              this.lastInterferenceReason = '';
+              this.cleanHeadingBeforeInterferenceDeg = null;
+              this._syncGyroAnchor(targetHeading, nowMs);
+            } else {
+              if (nowMs > this.interferenceUntilMs) {
+                this.interferenceUntilMs = nowMs + 2500;
+              }
+              this.source = 'absolute-euler';
+              this.trueNorthLocked = true;
+              this.headingAccuracyDeg = 28;
+              this.lastCompassHeadingDeg = targetHeading;
+              this.lastCompassTs = nowMs;
+              this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
+              return this.quat;
+            }
+          }
+          if (!this.yawDriftLockActive) {
+            const yawGain = Math.min(0.06, Math.max(0.012, dtSec * 1.4));
+            _tmpQ2.setFromAxisAngle(UP_AXIS, -yawErrDeg * yawGain * DEG2RAD);
+            this.quat.premultiply(_tmpQ2).normalize();
+          }
         } else {
-          if (nowMs > this.interferenceUntilMs) this.magneticInterference = false;
+          if (nowMs > this.interferenceUntilMs) {
+            this.magneticInterference = false;
+            this.lastInterferenceReason = '';
+            this.cleanHeadingBeforeInterferenceDeg = null;
+          }
           this.quat.slerp(absQuat, 0.45);
         }
       }
@@ -432,8 +648,11 @@ export class ArOrientationFusion {
       if (!this.initialized) {
         this.quat.copy(relQuat);
         this.initialized = true;
+        this.gyroQuat.copy(relQuat);
+        this.gyroInitialized = true;
       } else {
         this.quat.slerp(relQuat, 0.5);
+        this.gyroQuat.copy(this.quat);
       }
       this.source = 'relative-gyro';
       this.headingAccuracyDeg = null;
@@ -443,8 +662,9 @@ export class ArOrientationFusion {
   }
 
   /**
-   * Ingests `devicemotion` (`rotationRate` + `accelerationIncludingGravity`) to track
-   * angular speed for magnetic spike rejection and apply gentle gravity-horizon stabilization
+   * Ingests `devicemotion` (`rotationRate` + `accelerationIncludingGravity`) to drive
+   * 60Hz pure-gyro quaternion prediction (for interference-immune Android heading + VIO),
+   * track angular speed for magnetic spike rejection, and apply gentle gravity-horizon stabilization
    * (preventing vertical pitch/roll drift and Euler gimbal-lock flips).
    */
   updateFromDeviceMotion(event, screenOrientDeg = 0, nowMs = Date.now()) {
@@ -455,6 +675,29 @@ export class ArOrientationFusion {
     const rr = event.rotationRate;
     if (rr && Number.isFinite(rr.alpha) && Number.isFinite(rr.beta) && Number.isFinite(rr.gamma)) {
       this.lastGyroRateDegPerSec = Math.hypot(rr.alpha, rr.beta, rr.gamma);
+      this.gyroMotionSampleCount += 1;
+
+      if (this.initialized && dtSec > 0) {
+        if (!this.gyroInitialized) {
+          this.gyroQuat.copy(this.quat);
+          this.gyroInitialized = true;
+        }
+        // W3C DeviceMotion rotationRate (deg/s): beta around +X_dev, gamma around +Y_dev, alpha around +Z_dev
+        _tmpGyroVec.set(rr.beta * DEG2RAD, rr.gamma * DEG2RAD, rr.alpha * DEG2RAD);
+        if (screenOrientDeg) {
+          _tmpQ3.setFromAxisAngle(Z_AXIS, (Number(screenOrientDeg) || 0) * DEG2RAD);
+          _tmpGyroVec.applyQuaternion(_tmpQ3);
+        }
+        // Keep pure magnetometer-free gyro quaternion updated (iOS updates gyroQuat from prevRelQuat delta)
+        if (this.source !== 'ios-compass-fused') {
+          this._applyGyroIntegrationToQuat(this.gyroQuat, _tmpGyroVec, dtSec);
+        }
+        // Drive Android live orientation directly from 60Hz pure gyro so compass stays low-gain secondary
+        if (this.source === 'absolute-sensor' || this.source === 'absolute-euler') {
+          this._applyGyroIntegrationToQuat(this.quat, _tmpGyroVec, dtSec);
+          this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
+        }
+      }
     }
 
     // Gravity-vector horizon stabilization when holding phone steadily (magnitude near 1g = 9.81 m/s^2)
@@ -476,22 +719,9 @@ export class ArOrientationFusion {
           _tmpQ3.setFromAxisAngle(Z_AXIS, (Number(screenOrientDeg) || 0) * DEG2RAD);
           _tmpGravLocal.applyQuaternion(_tmpQ3);
         }
-        _tmpGravWorld.copy(_tmpGravLocal).applyQuaternion(this.quat).normalize();
-        // Handle iOS vs Android gravity sign convention automatically
-        if (_tmpGravWorld.y < 0) {
-          _tmpGravWorld.negate();
-        }
-        const dotUp = Math.max(-1, Math.min(1, _tmpGravWorld.y));
-        const tiltErrRad = Math.acos(dotUp);
-        if (tiltErrRad > 0.004 && tiltErrRad < 0.35) {
-          _tmpAxis.crossVectors(_tmpGravWorld, UP_AXIS);
-          const axisLen = _tmpAxis.length();
-          if (axisLen > 1e-4) {
-            _tmpAxis.divideScalar(axisLen);
-            // Gentle 3.5% gravity-horizon tilt correction (preserves yaw, stabilizes pitch/roll!)
-            _tmpQ2.setFromAxisAngle(_tmpAxis, tiltErrRad * 0.035);
-            this.quat.premultiply(_tmpQ2).normalize();
-          }
+        this._applyGravityHorizonToQuat(this.quat, _tmpGravLocal, 0.035);
+        if (this.gyroInitialized && this.source !== 'ios-compass-fused') {
+          this._applyGravityHorizonToQuat(this.gyroQuat, _tmpGravLocal, 0.035);
         }
       }
     }
@@ -535,6 +765,41 @@ export class ArOrientationFusion {
     return outQuat.copy(_tmpQ2).multiply(this.quat).normalize();
   }
 
+  /**
+   * Writes a pure magnetometer-free gyro quaternion (for VIO rotational-flow subtraction
+   * so compass twitches never corrupt monocular optical-flow translation).
+   */
+  getPureGyroQuaternion(outQuat = new THREE.Quaternion()) {
+    if (this.gyroInitialized) {
+      return outQuat.copy(this.gyroQuat);
+    }
+    return this.getCameraQuaternion(outQuat);
+  }
+
+  /**
+   * Returns a heading resilient to magnetic interference:
+   * - While streaming gyro (`_hasActiveGyroStream`) or iOS relative gyro, `this.quat` already freezes
+   *   compass yaw pull during interference and tracks cleanly on pure gyro.
+   * - If `requireGyro` is true during magnetic interference and no live gyro is streaming, returns `null`
+   *   so IMU footstep dead-reckoning pauses rather than walking along a stale or corrupted compass.
+   */
+  getInterferenceResilientHeadingDeg(optionsOrNowMs = Date.now()) {
+    const opts =
+      typeof optionsOrNowMs === 'object' && optionsOrNowMs !== null
+        ? optionsOrNowMs
+        : { nowMs: optionsOrNowMs };
+    const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
+    const requireGyro = Boolean(opts.requireGyro);
+    const hasGyro = this._hasActiveGyroStream(nowMs) || this.source === 'ios-compass-fused';
+    if (this.magneticInterference && !hasGyro) {
+      if (requireGyro) return null;
+      if (this.cleanHeadingBeforeInterferenceDeg !== null) {
+        return this.cleanHeadingBeforeInterferenceDeg;
+      }
+    }
+    return this.getTrueHeadingDeg();
+  }
+
   getTrueHeadingDeg() {
     const q = this.getCameraQuaternion(_tmpQ1);
     return Number(extractCameraHeadingDegFromQuat(q).toFixed(1));
@@ -565,6 +830,7 @@ export class ArOrientationFusion {
       headingAccuracyDeg: webxrActive ? 1 : acc,
       gpsAccuracyM: Number.isFinite(Number(gpsAccuracyM)) ? Math.round(Number(gpsAccuracyM)) : null,
       magneticInterference: this.magneticInterference,
+      interferenceReason: this.magneticInterference ? this.lastInterferenceReason || 'magnetic' : '',
       needsCompassCalibration,
       declinationDeg: this.declinationDeg,
       manualYawNudgeDeg: this.manualYawNudgeDeg,
@@ -603,16 +869,28 @@ export class ArPositionKalmanFilter {
     this.lastPredictTs = 0;
     this.sampleCount = 0;
     this.bestAccuracyM = 15;
+    this.lastRawAccuracyM = 15;
+    this.lastInnovationMeters = 0;
     this.lastAltitude = null;
     this.lastAltitudeAccuracy = null;
     this.lastHeading = null;
     this.lastSpeed = 0;
 
-    // Pending jump confirmation (prevents single multipath GPS spike from teleporting scene)
+    // Pending jump / backward-recoil confirmation (prevents multipath spikes from pushing lands away)
     this.pendingJump = null;
+    this.pendingBackwardRecoil = null;
+    this.gpsInterferenceActive = false;
+    this.gpsInterferenceUntilMs = 0;
+    this.lastGpsInterferenceReason = '';
+    this.recoilRejectedCount = 0;
+
+    // Derived walking course-over-ground when browser coords.heading is null (~90% of mobile sessions)
+    this.lastCourseFix = null;
+    this.lastDerivedCourse = null;
 
     // IMU step detector state
     this.lastStepTs = 0;
+    this.lastStepHeadingDeg = null;
     this.gravityMagEma = 9.81;
   }
 
@@ -727,6 +1005,9 @@ export class ArPositionKalmanFilter {
       this.lastPredictTs = nowMs;
       this.sampleCount = 1;
       this.bestAccuracyM = accuracy;
+      this.lastRawAccuracyM = accuracy;
+      this.lastInnovationMeters = 0;
+      this.lastCourseFix = accuracy <= 18 ? { east: 0, north: 0, ts: nowMs, accuracy } : null;
       this.lastAltitude = altitude;
       this.lastAltitudeAccuracy = rawAltAcc;
       this.lastHeading = heading;
@@ -735,16 +1016,21 @@ export class ArPositionKalmanFilter {
     }
 
     this.predict(nowMs);
+    this.lastRawAccuracyM = accuracy;
     const meas = this._latLngToEnu(lat, lng);
     const innovE = meas.east - this.east;
     const innovN = meas.north - this.north;
     const innovDist = Math.hypot(innovE, innovN);
+    this.lastInnovationMeters = Number(innovDist.toFixed(2));
     const dtGpsSec = Math.max(0.25, (nowMs - this.lastGpsTs) / 1000);
     const impliedSpeed = innovDist / dtGpsSec;
 
     // Multipath spike rejection: reject huge low-accuracy glitches when already tightly locked
     const currentSigma = Math.sqrt(Math.max(1, this.pPP));
     if (this.sampleCount >= 2 && accuracy > 35 && currentSigma < 10 && innovDist > 12) {
+      this.gpsInterferenceActive = true;
+      this.gpsInterferenceUntilMs = Math.max(this.gpsInterferenceUntilMs, nowMs + 6000);
+      this.lastGpsInterferenceReason = 'gps_multipath_spike';
       return this.getFilteredLocation();
     }
 
@@ -765,34 +1051,161 @@ export class ArPositionKalmanFilter {
         this.pPV = 0;
         this.pVV = 1.5;
         this.pendingJump = null;
+        this.pendingBackwardRecoil = null;
+        this.lastCourseFix = accuracy <= 18 ? { east: meas.east, north: meas.north, ts: nowMs, accuracy } : null;
         relocated = true;
       } else {
         this.pendingJump = { east: meas.east, north: meas.north, t: nowMs };
+        this.gpsInterferenceActive = true;
+        this.gpsInterferenceUntilMs = Math.max(this.gpsInterferenceUntilMs, nowMs + 6000);
+        this.lastGpsInterferenceReason = 'gps_teleport_spike';
         return this.getFilteredLocation();
       }
     } else {
       this.pendingJump = null;
     }
 
+    // Directional backward-recoil gate: while walking toward a land, reject single-fix degraded
+    // multipath pulls opposite to the walking vector so lands don't rush away from the viewport.
+    let confirmedBackwardReset = false;
+    if (this.sampleCount >= 2 && !relocated) {
+      const velMag = Math.hypot(this.vEast, this.vNorth);
+      let walkDirE = 0;
+      let walkDirN = 0;
+      let hasWalkDir = false;
+      if (velMag >= 0.35) {
+        walkDirE = this.vEast / velMag;
+        walkDirN = this.vNorth / velMag;
+        hasWalkDir = true;
+      } else if (this.lastStepHeadingDeg !== null && nowMs - this.lastStepTs < 4500) {
+        const rad = this.lastStepHeadingDeg * DEG2RAD;
+        walkDirE = Math.sin(rad);
+        walkDirN = Math.cos(rad);
+        hasWalkDir = true;
+      } else if (
+        this.lastDerivedCourse &&
+        nowMs - this.lastDerivedCourse.ts < 8000 &&
+        this.lastDerivedCourse.speedMps >= 0.6
+      ) {
+        const rad = this.lastDerivedCourse.headingDeg * DEG2RAD;
+        walkDirE = Math.sin(rad);
+        walkDirN = Math.cos(rad);
+        hasWalkDir = true;
+      }
+
+      if (hasWalkDir) {
+        const alongWalk = innovE * walkDirE + innovN * walkDirN;
+        const isDegradedBackwardFix =
+          accuracy > Math.max(12, this.bestAccuracyM * 1.4) ||
+          (dtGpsSec >= 2.2 && accuracy > 10) ||
+          alongWalk < -7.5;
+        if (alongWalk < -4.5 && isDegradedBackwardFix) {
+          if (
+            this.pendingBackwardRecoil &&
+            nowMs - this.pendingBackwardRecoil.t < 6000 &&
+            Math.hypot(
+              meas.east - this.pendingBackwardRecoil.east,
+              meas.north - this.pendingBackwardRecoil.north
+            ) <= 12
+          ) {
+            // Two agreeing fixes confirm genuine direction change/relocation
+            this.pendingBackwardRecoil = null;
+            confirmedBackwardReset = true;
+          } else {
+            this.pendingBackwardRecoil = { east: meas.east, north: meas.north, t: nowMs };
+            this.recoilRejectedCount += 1;
+            this.gpsInterferenceActive = true;
+            this.gpsInterferenceUntilMs = Math.max(this.gpsInterferenceUntilMs, nowMs + 6000);
+            this.lastGpsInterferenceReason = 'gps_backward_recoil';
+            return this.getFilteredLocation();
+          }
+        } else {
+          this.pendingBackwardRecoil = null;
+        }
+      } else {
+        this.pendingBackwardRecoil = null;
+      }
+    }
+
     if (!relocated) {
-      // Kalman measurement update
-      const measSigma = Math.max(2.0, accuracy * 0.65);
+      // Kalman measurement update with post-dropout degraded-fix velocity-kick protection
+      const isPostDropoutDegraded = dtGpsSec >= 2.5 && accuracy > 14;
+      const measSigma = isPostDropoutDegraded
+        ? Math.max(4.0, accuracy * 1.1)
+        : Math.max(2.0, accuracy * 0.65);
       const R = measSigma * measSigma;
       const S = this.pPP + R;
       const kP = this.pPP / S;
-      const kV = this.pPV / S;
+      const rawKV = isPostDropoutDegraded || confirmedBackwardReset ? 0 : this.pPV / S;
 
       this.east += kP * innovE;
       this.north += kP * innovN;
-      this.vEast += kV * innovE;
-      this.vNorth += kV * innovN;
+
+      // Clamp velocity correction impulse so a single noisy GPS tick never injects runaway drift velocity
+      let dvE = rawKV * innovE;
+      let dvN = rawKV * innovN;
+      const dvMag = Math.hypot(dvE, dvN);
+      if (dvMag > 1.5) {
+        const s = 1.5 / dvMag;
+        dvE *= s;
+        dvN *= s;
+      }
+      if (isPostDropoutDegraded) {
+        this.vEast *= 0.45;
+        this.vNorth *= 0.45;
+        this.gpsInterferenceActive = true;
+        this.gpsInterferenceUntilMs = Math.max(this.gpsInterferenceUntilMs, nowMs + 4500);
+        this.lastGpsInterferenceReason = 'gps_post_dropout_degraded';
+      } else if (confirmedBackwardReset) {
+        this.vEast *= 0.35;
+        this.vNorth *= 0.35;
+      } else {
+        this.vEast += dvE;
+        this.vNorth += dvN;
+      }
 
       const nextPP = (1 - kP) * this.pPP;
-      const nextPV = (1 - kP) * this.pPV;
-      const nextVV = Math.max(0.05, this.pVV - kV * this.pPV);
+      const nextPV = (1 - kP) * this.pPV * (isPostDropoutDegraded ? 0.35 : 1);
+      const nextVV = Math.max(0.05, this.pVV - rawKV * this.pPV);
       this.pPP = nextPP;
       this.pPV = nextPV;
       this.pVV = nextVV;
+
+      if (
+        !isPostDropoutDegraded &&
+        nowMs > this.gpsInterferenceUntilMs &&
+        accuracy <= 20 &&
+        innovDist < 8
+      ) {
+        this.gpsInterferenceActive = false;
+        this.lastGpsInterferenceReason = '';
+      }
+    }
+
+    // Derive walking GPS course-over-ground between clean fixes (covers ~90% of mobile sessions where coords.heading is null)
+    if (!relocated && accuracy <= 18) {
+      if (!this.lastCourseFix) {
+        this.lastCourseFix = { east: meas.east, north: meas.north, ts: nowMs, accuracy };
+      } else {
+        const courseDtSec = (nowMs - this.lastCourseFix.ts) / 1000;
+        const dE = meas.east - this.lastCourseFix.east;
+        const dN = meas.north - this.lastCourseFix.north;
+        const dDist = Math.hypot(dE, dN);
+        if (courseDtSec >= 1.5 && courseDtSec <= 12 && dDist >= 4.0 && dDist <= 28) {
+          const derivedSpeed = dDist / courseDtSec;
+          if (derivedSpeed >= 0.8 && derivedSpeed <= 4.5) {
+            this.lastDerivedCourse = {
+              headingDeg: Number(normalizeDeg360(Math.atan2(dE, dN) * RAD2DEG).toFixed(1)),
+              speedMps: Number(derivedSpeed.toFixed(2)),
+              accuracyM: accuracy,
+              ts: nowMs
+            };
+            this.lastCourseFix = { east: meas.east, north: meas.north, ts: nowMs, accuracy };
+          }
+        } else if (courseDtSec > 12 || dDist > 28) {
+          this.lastCourseFix = { east: meas.east, north: meas.north, ts: nowMs, accuracy };
+        }
+      }
     }
 
     // Fuse explicit GPS velocity vector when walking steadily
@@ -852,8 +1265,16 @@ export class ArPositionKalmanFilter {
   /**
    * Ingests `devicemotion` acceleration to detect walking steps and advance smooth
    * local ENU dead-reckoning between 1Hz GPS ticks (stays 0 when standing still).
+   * Guards against injecting footsteps along magnetically corrupted compass headings.
    */
-  updateImuMotion({ accelWithGravity, headingDeg, nowMs = Date.now() } = {}) {
+  updateImuMotion({
+    accelWithGravity,
+    headingDeg,
+    magneticInterference = false,
+    headingAccuracyDeg = null,
+    fallbackHeadingDeg = null,
+    nowMs = Date.now()
+  } = {}) {
     if (!this.initialized || !accelWithGravity) return false;
     const ax = Number(accelWithGravity.x);
     const ay = Number(accelWithGravity.y);
@@ -864,22 +1285,60 @@ export class ArPositionKalmanFilter {
     this.gravityMagEma = this.gravityMagEma * 0.94 + mag * 0.06;
     const dynamicPeak = mag - this.gravityMagEma;
 
+    const parsedHeadingAcc =
+      headingAccuracyDeg !== null && headingAccuracyDeg !== undefined
+        ? Number(headingAccuracyDeg)
+        : null;
+    const compassUntrusted =
+      Boolean(magneticInterference) ||
+      (parsedHeadingAcc !== null && Number.isFinite(parsedHeadingAcc) && parsedHeadingAcc > 28);
+
+    let effectiveHeadingDeg = Number(headingDeg);
+    if (compassUntrusted) {
+      const parsedFallback =
+        fallbackHeadingDeg !== null && fallbackHeadingDeg !== undefined
+          ? Number(fallbackHeadingDeg)
+          : NaN;
+      if (!Number.isFinite(parsedFallback)) {
+        return false;
+      }
+      effectiveHeadingDeg = parsedFallback;
+    }
+
     // Real human walking footstep impulse: 1.35..6.5 m/s^2 peak with >= 340ms cadence spacing
     if (
       dynamicPeak >= 1.35 &&
       dynamicPeak <= 6.5 &&
       nowMs - this.lastStepTs >= 340 &&
-      Number.isFinite(Number(headingDeg))
+      Number.isFinite(effectiveHeadingDeg)
     ) {
       this.predict(nowMs);
       this.lastStepTs = nowMs;
-      const hRad = Number(headingDeg) * DEG2RAD;
+      this.lastStepHeadingDeg = normalizeDeg360(effectiveHeadingDeg);
+      const hRad = effectiveHeadingDeg * DEG2RAD;
       const stepVel = 1.15; // smooth ~1.15 m/s walking pace (~0.65m step after damping)
       this.vEast = this.vEast * 0.35 + Math.sin(hRad) * stepVel * 0.65;
       this.vNorth = this.vNorth * 0.35 + Math.cos(hRad) * stepVel * 0.65;
       return true;
     }
     return false;
+  }
+
+  getTrackingDiagnostics(nowMs = Date.now()) {
+    if (this.gpsInterferenceActive && nowMs > this.gpsInterferenceUntilMs) {
+      this.gpsInterferenceActive = false;
+      this.lastGpsInterferenceReason = '';
+    }
+    const filteredAccuracyM = Math.round(Math.max(1.5, Math.sqrt(Math.max(1, this.pPP))) * 10) / 10;
+    return {
+      gpsInterference: this.gpsInterferenceActive,
+      reason: this.gpsInterferenceActive ? this.lastGpsInterferenceReason || 'gps_interference' : '',
+      rawAccuracyM: Math.round(this.lastRawAccuracyM * 10) / 10,
+      filteredAccuracyM,
+      recoilRejectedCount: this.recoilRejectedCount,
+      lastInnovationMeters: this.lastInnovationMeters,
+      derivedCourse: this.lastDerivedCourse
+    };
   }
 
   getFilteredLocation() {
@@ -890,6 +1349,10 @@ export class ArPositionKalmanFilter {
       lat,
       lng,
       accuracy: estAcc,
+      rawAccuracy: Math.round(this.lastRawAccuracyM * 10) / 10,
+      gpsInterference: this.gpsInterferenceActive,
+      recoilRejectedCount: this.recoilRejectedCount,
+      derivedCourse: this.lastDerivedCourse,
       altitude: this.lastAltitude,
       altitudeAccuracy: this.lastAltitudeAccuracy,
       heading: this.lastHeading,
