@@ -375,6 +375,8 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
       globalThis.window = dom.window;
       globalThis.document = dom.window.document;
       globalThis.HTMLElement = dom.window.HTMLElement;
+      globalThis.localStorage = dom.window.localStorage;
+      globalThis.sessionStorage = dom.window.sessionStorage;
       globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
       React = (await import('react')).default;
@@ -506,48 +508,75 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
     test('AdminPanel surfaces live tracking_drift_event breakdown and coarse hotspots', async () => {
       const container = dom.window.document.getElementById('root');
       const root = createRoot(container);
+      const prevFetch = globalThis.fetch;
+      const prevWinFetch = dom.window.fetch;
+      const metricsPayload = {
+        status: 'ok',
+        relayerTodayOps: 3,
+        counts: { pinFailures24h: 0, rateLimitTrips24h: 0, sculptures: 200, revisions: 220, landmarks: 12 },
+        recentAlerts: [],
+        clientTelemetry: {
+          windowDays: 14,
+          totalSessions: 25,
+          totalEvents: 110,
+          funnel: { calibrationLockPct: 84, calibrationLocked: 21, calibrationStarted: 25 },
+          relocalization: { successPct: 78 },
+          desktopFallbackSessions: 2,
+          drift: {
+            events: 9,
+            affectedSessions: 4,
+            byKind: { compass: 5, gps: 3, combined: 1, other: 0 },
+            recoilRejectedTotal: 6,
+            avgRawGpsAccuracyM: 21.4,
+            byReason: [{ reason: 'gradual_magnetic_drift', count: 5 }],
+            hotspots: [{ geohash6: '9q8yyk', events: 4, kinds: ['compass', 'gps'] }]
+          }
+        }
+      };
 
-      await act(async () => {
-        root.render(
-          React.createElement(AdminPanel, {
-            metrics: {
-              users: 42,
-              sculptures: 200,
-              parcels: 298,
-              clientTelemetry: {
-                windowDays: 14,
-                totalSessions: 25,
-                totalEvents: 110,
-                funnel: { calibrationLockPct: 84, calibrationLocked: 21, calibrationStarted: 25 },
-                relocalization: { successPct: 78 },
-                desktopFallbackSessions: 2,
-                drift: {
-                  events: 9,
-                  affectedSessions: 4,
-                  byKind: { compass: 5, gps: 3, combined: 1, other: 0 },
-                  recoilRejectedTotal: 6,
-                  avgRawGpsAccuracyM: 21.4,
-                  byReason: [{ reason: 'gradual_magnetic_drift', count: 5 }],
-                  hotspots: [{ geohash6: '9q8yyk', events: 4, kinds: ['compass', 'gps'] }]
-                }
-              }
-            }
-          })
-        );
+      const makeResp = (obj) => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => obj,
+        text: async () => JSON.stringify(obj)
       });
+      const mockFetch = async (url) => {
+        const s = String(url || '');
+        if (s.includes('/api/admin/metrics')) return makeResp(metricsPayload);
+        return makeResp({ sculptures: [] });
+      };
+      globalThis.fetch = mockFetch;
+      dom.window.fetch = mockFetch;
 
-      const driftSection = container.querySelector('[data-testid="admin-drift-telemetry-section"]');
-      assert.ok(driftSection, 'Expected AdminPanel drift telemetry section');
-      const txt = driftSection.textContent || '';
-      assert.match(txt, /9 events · 4 sessions/);
-      assert.match(txt, /Compass: 5/);
-      assert.match(txt, /GPS: 3/);
-      assert.match(txt, /Recoil Blocked: 6/);
-      assert.match(txt, /#9q8yyk \(4\)/);
+      try {
+        await act(async () => {
+          root.render(
+            React.createElement(AdminPanel, {
+              user: { id: 'admin-1', isAdmin: true, username: 'admin' },
+              config: { chain: { network: { name: 'Robinhood Testnet', chainId: 46630 } } }
+            })
+          );
+        });
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 40));
+        });
 
-      await act(async () => {
-        root.unmount();
-      });
+        const driftSection = container.querySelector('[data-testid="admin-drift-telemetry-section"]');
+        assert.ok(driftSection, 'Expected AdminPanel drift telemetry section');
+        const txt = driftSection.textContent || '';
+        assert.match(txt, /9 events · 4 sessions/);
+        assert.match(txt, /Compass: 5/);
+        assert.match(txt, /GPS: 3/);
+        assert.match(txt, /Recoil Blocked: 6/);
+        assert.match(txt, /#9q8yyk \(4\)/);
+      } finally {
+        globalThis.fetch = prevFetch;
+        dom.window.fetch = prevWinFetch;
+        await act(async () => {
+          root.unmount();
+        });
+      }
     });
 
     test('Speed-guard notification store & full MobileStudio / ARViewportCanvas / NotificationCenter / MobileMapSheet wiring', () => {
