@@ -648,7 +648,8 @@ export function useARPreview({
     // stationary GPS multipath jitter NEVER causes items inside a land to slip around!
     const stableAnchor = resolveStableArWorldAnchor(worldAnchorRef.current, location, {
       webxrActive: Boolean(webxrActiveRef?.current),
-      isWalking: Boolean(walkingApproachRef?.current?.isWalking)
+      isWalking: Boolean(walkingApproachRef?.current?.isWalking),
+      interferenceActive: Boolean(location?.gpsInterference)
     });
     worldAnchorRef.current = stableAnchor || location;
     const anchorLoc = worldAnchorRef.current || location;
@@ -1845,6 +1846,7 @@ export function useARPreview({
     setNearbySculptures,
     nearbyParcels,
     setNearbyParcels,
+    worldAnchorRef,
     hydratedSculptureMapRef,
     hydrateNearbyList,
     visibleCameraLands: renderedCameraLands,

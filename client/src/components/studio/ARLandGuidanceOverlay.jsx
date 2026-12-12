@@ -87,12 +87,27 @@ export default function ARLandGuidanceOverlay({
   loadState = null,
   hasBottomInspector = true,
   variant = 'default',
-  onPlaceOutsideInstead = null
+  onPlaceOutsideInstead = null,
+  trackingInterference = null
 }) {
   const { unitSystem } = useMeasurementUnits(null, resolveLandCoords(land));
   if (!land) return null;
 
   const isReturnDashed = variant === 'return-dashed';
+  const interferenceActive = Boolean(trackingInterference?.active);
+  const interferenceKind = String(trackingInterference?.kind || 'signal');
+  const interferenceLabel = String(trackingInterference?.label || 'Signal interference');
+  const interferenceBadge = interferenceActive ? (
+    <div
+      className="ar-interference-hold-badge"
+      data-testid="ar-interference-hold-badge"
+      data-interference-kind={interferenceKind}
+      role="status"
+    >
+      <span className="ar-interference-hold-dot" aria-hidden="true" />
+      <span className="ar-interference-hold-text">Holding steady · {interferenceLabel}</span>
+    </div>
+  ) : null;
 
   // Never direct the user to a land they are already physically standing inside!
   if (land.isInside || guidance?.isInside) return null;
@@ -210,6 +225,7 @@ export default function ARLandGuidanceOverlay({
                 <span className="mono ar-guide-angle">{guidance.turnDegrees}°</span>
               )}
             </div>
+            {interferenceBadge}
             {isReturnDashed && typeof onPlaceOutsideInstead === 'function' && (
               <button
                 type="button"
@@ -270,6 +286,7 @@ export default function ARLandGuidanceOverlay({
                 Walk forward into {displayName}
               </span>
             </div>
+            {interferenceBadge}
             {typeof onPlaceOutsideInstead === 'function' && (
               <button
                 type="button"
@@ -311,6 +328,7 @@ export default function ARLandGuidanceOverlay({
                 : `${tierLabel} ${sharpnessPct}% · Move closer`}
             </span>
           </div>
+          {interferenceBadge}
         </div>
       )}
     </div>

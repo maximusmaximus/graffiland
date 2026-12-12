@@ -122,6 +122,7 @@ function ARViewportCanvasInner({
   fallbackEulerRef,
   wsRef,
   locationRef,
+  worldAnchorRef = null,
   arTargetedIdRef,
   setArTargetedSculpture,
   arSelectedLandIdRef = null,
@@ -691,12 +692,16 @@ function ARViewportCanvasInner({
     let lastSnapshotUiKey = '';
     const maxAnisotropy = Math.min(16, renderer.capabilities?.getMaxAnisotropy?.() || 8);
     const fusedQuat = new THREE.Quaternion();
+    const pureGyroQuat = new THREE.Quaternion();
     const initialOrientationFusion = orientationFusionRef?.current || null;
     const baseCameraPos = { x: 0, y: 0.4, z: 2.2 };
     let nonXrCamInitialized = false;
     let lockedDrawCamPos = null;
     let lockedNearbyPos = null;
     let latchedGridPos = null;
+    const smoothSubDelta = { east: 0, north: 0 };
+    const latchedSubDelta = { east: 0, north: 0 };
+    let lastSubDeltaAnchorKey = '';
     const scanFwdVec = new THREE.Vector3();
     const sprayFwdVec = new THREE.Vector3();
     const sprayUpVec = new THREE.Vector3();
@@ -879,10 +884,48 @@ function ARViewportCanvasInner({
             isInteractingWithLandRef?.current
         );
         const isActivelyWalking = Boolean(walkingApproachRef?.current?.isWalking);
-        const subDelta =
-          isActivelyWalking && pf?.initialized && locationRef.current
-            ? pf.getLiveSubmeterDeltaMeters(locationRef.current)
-            : { east: 0, north: 0 };
+        // Compute live sub-meter displacement in the SAME worldAnchorRef coordinate frame
+        // that useARPreview uses to place sculptures & land prisms so walking smoothly closes
+        // distance in BOTH VIO and non-VIO viewing modes with zero anchor-step snaps.
+        const anchorLoc = worldAnchorRef?.current || locationRef.current;
+        const anchorKey =
+          anchorLoc &&
+          Number.isFinite(Number(anchorLoc.lat)) &&
+          Number.isFinite(Number(anchorLoc.lng))
+            ? `${Number(anchorLoc.lat).toFixed(6)}:${Number(anchorLoc.lng).toFixed(6)}`
+            : '';
+        const anchorChanged = anchorKey !== lastSubDeltaAnchorKey;
+        if (anchorChanged) {
+          lastSubDeltaAnchorKey = anchorKey;
+        }
+        if (pf?.initialized && anchorLoc) {
+          if (anchorChanged) {
+            const synced = isActivelyWalking
+              ? pf.getLiveSubmeterDeltaMeters(anchorLoc)
+              : { east: 0, north: 0 };
+            const syncMag = Math.hypot(synced.east, synced.north);
+            const syncClamp = syncMag > 6 ? 6 / syncMag : 1;
+            latchedSubDelta.east = synced.east * syncClamp;
+            latchedSubDelta.north = synced.north * syncClamp;
+            smoothSubDelta.east = latchedSubDelta.east;
+            smoothSubDelta.north = latchedSubDelta.north;
+          } else if (isActivelyWalking) {
+            const live = pf.getLiveSubmeterDeltaMeters(anchorLoc);
+            const liveMag = Math.hypot(live.east, live.north);
+            const liveClamp = liveMag > 6 ? 6 / liveMag : 1;
+            latchedSubDelta.east = live.east * liveClamp;
+            latchedSubDelta.north = live.north * liveClamp;
+            const subAlpha = 1 - Math.exp(-(dtMs / 1000) / 0.22);
+            smoothSubDelta.east += (latchedSubDelta.east - smoothSubDelta.east) * subAlpha;
+            smoothSubDelta.north += (latchedSubDelta.north - smoothSubDelta.north) * subAlpha;
+          }
+        } else if (anchorChanged) {
+          latchedSubDelta.east = 0;
+          latchedSubDelta.north = 0;
+          smoothSubDelta.east = 0;
+          smoothSubDelta.north = 0;
+        }
+        const subDelta = smoothSubDelta;
 
         if (spatial) {
           if (pf?.initialized && !shouldLockDrawFrame) {
@@ -912,9 +955,13 @@ function ARViewportCanvasInner({
                 : reachRef?.current,
               1.8
             );
+            const rotQuat = orientationFusionRef?.current?.getPureGyroQuaternion
+              ? orientationFusionRef.current.getPureGyroQuaternion(pureGyroQuat)
+              : camera.quaternion;
             spatial.updateFromVideoElement({
               videoEl: videoRef.current,
               cameraQuat: camera.quaternion,
+              rotationQuat: rotQuat,
               vFovDeg: camera.fov,
               aspect: camera.aspect,
               depthMeters: activeDepthM,
@@ -944,7 +991,11 @@ function ARViewportCanvasInner({
             const walkX = Number(spatial.walkOffset?.x) || 0;
             const walkZ = Number(spatial.walkOffset?.z) || 0;
             camera.position.set(baseCameraPos.x + walkX, baseCameraPos.y, baseCameraPos.z + walkZ);
-            nearbyGroup.position.set(baseCameraPos.x + walkX, 0, baseCameraPos.z + walkZ);
+            nearbyGroup.position.set(
+              baseCameraPos.x + walkX - subDelta.east,
+              0,
+              baseCameraPos.z + walkZ + subDelta.north
+            );
             nonXrCamInitialized = true;
           }
         } else {
@@ -962,6 +1013,11 @@ function ARViewportCanvasInner({
         lockedDrawCamPos = null;
         lockedNearbyPos = null;
         nonXrCamInitialized = false;
+        smoothSubDelta.east = 0;
+        smoothSubDelta.north = 0;
+        latchedSubDelta.east = 0;
+        latchedSubDelta.north = 0;
+        lastSubDeltaAnchorKey = '';
       }
 
       // Ensure camera world matrix is 100% current before raycasting / computeTargetVoxel
@@ -2530,6 +2586,7 @@ function ARViewportCanvasInner({
     lastStackAtRef,
     lastUnmappedMaskRef,
     locationRef,
+    worldAnchorRef,
     mappingCompletedNoticeShownRef,
     mappingPausedRef,
     backgroundCalibrationActiveRef,

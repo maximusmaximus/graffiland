@@ -5252,6 +5252,7 @@ export default function MobileStudio({
         fallbackEulerRef={pol.fallbackEulerRef}
         wsRef={pairing.wsRef}
         locationRef={pol.locationRef}
+        worldAnchorRef={ar.worldAnchorRef}
         arTargetedIdRef={ar.arTargetedIdRef}
         setArTargetedSculpture={ar.setArTargetedSculpture}
         arSelectedLandIdRef={ar.arSelectedLandIdRef}
@@ -5903,6 +5904,7 @@ export default function MobileStudio({
               hasBottomInspector={false}
               variant="return-dashed"
               onPlaceOutsideInstead={handleConfirmPlaceOutsideLand}
+              trackingInterference={pol.sensorStatus?.trackingInterference}
             />
           )}
 
@@ -5912,6 +5914,7 @@ export default function MobileStudio({
             guidance={ar.arLandGuidance}
             loadState={ar.selectedLandLoadState}
             hasBottomInspector={arInspectorExpanded}
+            trackingInterference={pol.sensorStatus?.trackingInterference}
           />
         )}
 
