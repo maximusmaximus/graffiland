@@ -214,3 +214,37 @@ export async function startWebXrArSession({
     }
   };
 }
+
+export const WEBXR_INTERFERENCE_DISMISS_COOLDOWN_MS = 5 * 60 * 1000;
+export const WEBXR_INTERFERENCE_MIN_EVENTS = 2;
+export const WEBXR_INTERFERENCE_SUSTAINED_MS = 6000;
+
+/**
+ * Decides whether to show a non-blocking 1-tap "Lock 6-DoF ARCore" prompt on supported
+ * Android devices when repeated or sustained compass/GPS interference is detected.
+ */
+export function evaluateWebXrInterferencePrompt({
+  webxrSupported = false,
+  webxrActive = false,
+  trackingInterferenceActive = false,
+  interferenceEventsCount = 0,
+  interferenceSustainedMs = 0,
+  dismissedAtMs = 0,
+  vehicleArMode = false,
+  isPainting = false,
+  nowMs = Date.now()
+} = {}) {
+  if (!webxrSupported || webxrActive || vehicleArMode || isPainting) {
+    return false;
+  }
+  if (!trackingInterferenceActive) {
+    return false;
+  }
+  if (dismissedAtMs > 0 && nowMs - dismissedAtMs < WEBXR_INTERFERENCE_DISMISS_COOLDOWN_MS) {
+    return false;
+  }
+  return (
+    Number(interferenceEventsCount || 0) >= WEBXR_INTERFERENCE_MIN_EVENTS ||
+    Number(interferenceSustainedMs || 0) >= WEBXR_INTERFERENCE_SUSTAINED_MS
+  );
+}

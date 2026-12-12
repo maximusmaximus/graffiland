@@ -50,6 +50,7 @@ import {
 } from '../utils/clientTelemetry.js';
 import { ProofOfLocationTracker } from '../components/ProofOfLocation.js';
 import { computeSolarLightVector } from '../components/VoxelEngine3D.js';
+import { VEHICLE_AR_REFRESH_COOLDOWN_MS } from '../utils/vehicleArMode.js';
 
 /**
  * Manages mobile camera feed (with disconnect/reconnect, background/foreground,
@@ -68,6 +69,7 @@ export function useProofOfLocation({
   backgroundCalibrationActiveRef = null,
   overlayCalibrationActiveRef = null,
   walkingApproachRef = null,
+  vehicleArModeRef = null,
   calibrationPausedRef = null,
   sensorsDeferred = false
 }) {
@@ -213,6 +215,11 @@ export function useProofOfLocation({
   const lastDriftTelemetryAtRef = useRef(0);
   const lastDriftTelemetryKeyRef = useRef('');
   const lastAppliedDerivedCourseTsRef = useRef(0);
+  const interferenceEventsCountRef = useRef(0);
+  const interferenceStartedAtRef = useRef(0);
+  const wasTrackingInterferenceRef = useRef(false);
+  const vehicleArModeBridgeRef = useRef(vehicleArModeRef);
+  vehicleArModeBridgeRef.current = vehicleArModeRef;
 
   const lastUnmappedMaskRef = useRef('');
   const mappingCompletedNoticeShownRef = useRef(false);
@@ -1808,6 +1815,20 @@ export function useProofOfLocation({
     }
 
     if (trackingInterference.active) {
+      if (!wasTrackingInterferenceRef.current) {
+        interferenceEventsCountRef.current += 1;
+        interferenceStartedAtRef.current = nowMs;
+      }
+      wasTrackingInterferenceRef.current = true;
+      const sustainedMs =
+        interferenceStartedAtRef.current > 0
+          ? Math.max(0, nowMs - interferenceStartedAtRef.current)
+          : 0;
+      trackingInterference = {
+        ...trackingInterference,
+        eventsCount: interferenceEventsCountRef.current,
+        sustainedMs
+      };
       const eventKey = `${trackingInterference.kind}:${trackingInterference.reason}:${gpsDiag.recoilRejectedCount}`;
       const isNewSignal = eventKey !== lastDriftTelemetryKeyRef.current;
       if (nowMs - lastDriftTelemetryAtRef.current >= 15000 && (isNewSignal || nowMs - lastDriftTelemetryAtRef.current >= 30000)) {
@@ -1827,7 +1848,14 @@ export function useProofOfLocation({
         });
       }
     } else {
+      wasTrackingInterferenceRef.current = false;
+      interferenceStartedAtRef.current = 0;
       lastDriftTelemetryKeyRef.current = '';
+      trackingInterference = {
+        ...trackingInterference,
+        eventsCount: interferenceEventsCountRef.current,
+        sustainedMs: 0
+      };
     }
 
     const next = {
@@ -1850,6 +1878,9 @@ export function useProofOfLocation({
         prev.recoilRejectedCount === next.recoilRejectedCount &&
         prev.trackingInterference?.active === next.trackingInterference?.active &&
         prev.trackingInterference?.kind === next.trackingInterference?.kind &&
+        prev.trackingInterference?.eventsCount === next.trackingInterference?.eventsCount &&
+        Math.floor((prev.trackingInterference?.sustainedMs || 0) / 3000) ===
+          Math.floor((next.trackingInterference?.sustainedMs || 0) / 3000) &&
         prev.needsCompassCalibration === next.needsCompassCalibration &&
         prev.manualYawNudgeDeg === next.manualYawNudgeDeg &&
         prev.confidenceLabel === next.confidenceLabel &&
@@ -1986,12 +2017,13 @@ export function useProofOfLocation({
         }
 
         const now = Date.now();
-        const walkingRefreshCooldown =
-          (Number(pos.coords.speed) || 0) >= 0.3 ||
-          (Number(kalmanLoc?.speed) || 0) >= 0.3 ||
-          Boolean(walkingApproachBridgeRef.current?.current?.isWalking)
-            ? 4500
-            : 12000;
+        const walkingRefreshCooldown = vehicleArModeBridgeRef.current?.current
+          ? VEHICLE_AR_REFRESH_COOLDOWN_MS
+          : (Number(pos.coords.speed) || 0) >= 0.3 ||
+            (Number(kalmanLoc?.speed) || 0) >= 0.3 ||
+            Boolean(walkingApproachBridgeRef.current?.current?.isWalking)
+          ? 4500
+          : 12000;
         if (now - lastFetchAt > walkingRefreshCooldown) {
           lastFetchAt = now;
           try {
@@ -2864,6 +2896,7 @@ export function useProofOfLocation({
     cancelWebXrCameraHold,
     setWebxrState,
     locationRef,
+    lastLocationTsRef,
     cameraReadyRef,
     cameraReady,
     cameraRecovering,

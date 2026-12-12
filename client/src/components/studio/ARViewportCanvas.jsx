@@ -54,6 +54,7 @@ import {
   createWalkingApproachTracker,
   stepWalkingApproachTracker
 } from '../../utils/arWalkingApproach.js';
+import { VEHICLE_AR_LOOKAHEAD_METERS } from '../../utils/vehicleArMode.js';
 import {
   computeArFloatingHudExclusionZones,
   projectArLandCenterLabels
@@ -123,6 +124,9 @@ function ARViewportCanvasInner({
   wsRef,
   locationRef,
   worldAnchorRef = null,
+  orbScaleLockRef = null,
+  vehicleArModeRef = null,
+  vehicleTargetLandIdRef = null,
   arTargetedIdRef,
   setArTargetedSculpture,
   arSelectedLandIdRef = null,
@@ -343,7 +347,7 @@ function ARViewportCanvasInner({
       68,
       Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight),
       0.05,
-      320
+      520
     );
     camera.position.set(0, 0.4, 2.2);
 
@@ -356,7 +360,7 @@ function ARViewportCanvasInner({
       68,
       Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight),
       0.05,
-      320
+      520
     );
     xrRig.add(xrRenderCamera);
     scene.add(xrRig);
@@ -702,6 +706,7 @@ function ARViewportCanvasInner({
     const smoothSubDelta = { east: 0, north: 0 };
     const latchedSubDelta = { east: 0, north: 0 };
     let lastSubDeltaAnchorKey = '';
+    let smoothOrbPullM = 0;
     const scanFwdVec = new THREE.Vector3();
     const sprayFwdVec = new THREE.Vector3();
     const sprayUpVec = new THREE.Vector3();
@@ -1009,6 +1014,31 @@ function ARViewportCanvasInner({
           );
           nonXrCamInitialized = true;
         }
+
+        // Phase 2 Visual ORB Scale-Lock on approach: during GPS dropouts (>= 3s) or multipath,
+        // pull nearbyGroup gently toward the camera along the horizontal view ray so the
+        // approached land grows smoothly in lockstep with live camera landmarks.
+        const orbScaleLock = orbScaleLockRef?.current;
+        const targetOrbPullM =
+          !shouldLockDrawFrame &&
+          !vehicleArModeRef?.current &&
+          orbScaleLock?.locked &&
+          Number.isFinite(Number(orbScaleLock.visualForwardPullMeters))
+            ? Math.max(0, Math.min(12, Number(orbScaleLock.visualForwardPullMeters)))
+            : 0;
+        const orbPullAlpha = 1 - Math.exp(-(dtMs / 1000) / 0.32);
+        smoothOrbPullM += (targetOrbPullM - smoothOrbPullM) * orbPullAlpha;
+        if (Math.abs(smoothOrbPullM) < 0.02 && targetOrbPullM === 0) {
+          smoothOrbPullM = 0;
+        }
+        if (smoothOrbPullM > 0.02) {
+          scanFwdVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
+          const horizLen = Math.hypot(scanFwdVec.x, scanFwdVec.z);
+          if (horizLen > 0.15) {
+            nearbyGroup.position.x -= (scanFwdVec.x / horizLen) * smoothOrbPullM;
+            nearbyGroup.position.z -= (scanFwdVec.z / horizLen) * smoothOrbPullM;
+          }
+        }
       } else {
         lockedDrawCamPos = null;
         lockedNearbyPos = null;
@@ -1018,6 +1048,7 @@ function ARViewportCanvasInner({
         latchedSubDelta.east = 0;
         latchedSubDelta.north = 0;
         lastSubDeltaAnchorKey = '';
+        smoothOrbPullM = 0;
       }
 
       // Ensure camera world matrix is 100% current before raycasting / computeTargetVoxel
@@ -1741,9 +1772,13 @@ function ARViewportCanvasInner({
       let selectedLandApproach = null;
       let selectedLandLiveDist = null;
       let trackedPrismNodes = [];
+      const isVehicleArNow = Boolean(vehicleArModeRef?.current);
+      const vehicleTargetId = String(vehicleTargetLandIdRef?.current || '');
       const selectedLandId = arSelectedLandIdRef?.current || '';
       const returnGuideId = String(returnGuidanceLandIdRef?.current || '');
-      const activeGuideLandId = selectedLandId || returnGuideId;
+      const activeGuideLandId =
+        selectedLandId || (isVehicleArNow ? vehicleTargetId : '') || returnGuideId;
+      const activeMaxVisibleMeters = isVehicleArNow ? VEHICLE_AR_LOOKAHEAD_METERS : undefined;
 
       if (
         !isPublishIsolatedFrame &&
@@ -1827,7 +1862,34 @@ function ARViewportCanvasInner({
             selectedLandObj = sub;
           }
           const liveDistM = liveDistByParcelId.get(ud.parcelId) ?? ud.distanceMeters ?? 0;
-          const landSharp = computeProximitySharpness(liveDistM, { hazeTintHex });
+          const rawLandSharp = computeProximitySharpness(liveDistM, {
+            hazeTintHex,
+            ...(activeMaxVisibleMeters
+              ? {
+                  maxVisibleMeters: activeMaxVisibleMeters,
+                  farSoftMeters: activeMaxVisibleMeters
+                }
+              : {})
+          });
+          const landSharp = isVehicleArNow
+            ? {
+                ...rawLandSharp,
+                inVisibleRange: liveDistM < VEHICLE_AR_LOOKAHEAD_METERS,
+                sharpness: 1,
+                sharpnessPct: 100,
+                tier: 'ultra',
+                tierLabel: 'HD',
+                anisotropyRatio: 1,
+                atmosphericHaze: 0,
+                saturationScale: 1,
+                emissiveScale: 1,
+                sculptureOpacity: 1,
+                roughnessSoftening: 0,
+                prismOpacityScale: 1,
+                canvasBlurPx: 0,
+                pixelRatioScale: 1
+              }
+            : rawLandSharp;
           const pPulse = 0.5 + 0.5 * Math.sin(now * (isSelLand ? 0.0075 : 0.0045));
           const baseWireOpacity = isSelLand
             ? 0.86 + pPulse * 0.14
@@ -1909,7 +1971,34 @@ function ARViewportCanvasInner({
                 nearbyGroup.position.z + sub.position.z - camera.position.z
               )
             : ud.distanceMeters;
-          const baseScSharp = computeProximitySharpness(liveScDist, { hazeTintHex });
+          const rawBaseScSharp = computeProximitySharpness(liveScDist, {
+            hazeTintHex,
+            ...(activeMaxVisibleMeters
+              ? {
+                  maxVisibleMeters: activeMaxVisibleMeters,
+                  farSoftMeters: activeMaxVisibleMeters
+                }
+              : {})
+          });
+          const baseScSharp = isVehicleArNow
+            ? {
+                ...rawBaseScSharp,
+                inVisibleRange: liveScDist < VEHICLE_AR_LOOKAHEAD_METERS,
+                sharpness: 1,
+                sharpnessPct: 100,
+                tier: 'ultra',
+                tierLabel: 'HD',
+                anisotropyRatio: 1,
+                atmosphericHaze: 0,
+                saturationScale: 1,
+                emissiveScale: 1,
+                sculptureOpacity: 1,
+                roughnessSoftening: 0,
+                prismOpacityScale: 1,
+                canvasBlurPx: 0,
+                pixelRatioScale: 1
+              }
+            : rawBaseScSharp;
           const landApproach = ud.parcelId ? approachProfileByParcel.get(ud.parcelId) || null : null;
           const walkLand = ud.parcelId ? walkSnap.byParcelId.get(ud.parcelId) || null : null;
 
@@ -2035,6 +2124,7 @@ function ARViewportCanvasInner({
           }
         }
         const projected =
+          !isVehicleArNow &&
           !isPublishIsolatedFrame &&
           modeRef.current !== 'snapshot' &&
           !cameraHiddenRef.current &&
@@ -2157,6 +2247,7 @@ function ARViewportCanvasInner({
           const hasDraftBlocks = (voxelsRef.current?.length || 0) > 0;
           const nextFilter =
             !activeXrSession &&
+            !isVehicleArNow &&
             !isInsideSelectedLand &&
             interactingLand &&
             !hasDraftBlocks &&
@@ -2587,6 +2678,9 @@ function ARViewportCanvasInner({
     lastUnmappedMaskRef,
     locationRef,
     worldAnchorRef,
+    orbScaleLockRef,
+    vehicleArModeRef,
+    vehicleTargetLandIdRef,
     mappingCompletedNoticeShownRef,
     mappingPausedRef,
     backgroundCalibrationActiveRef,

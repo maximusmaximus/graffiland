@@ -17408,6 +17408,228 @@ button.profile-stat-box.is-interactive.is-active-tab .profile-stat-lbl {
   white-space: nowrap;
 }
 
+.ar-interference-hold-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.ar-interference-webxr-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.ar-interference-webxr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 245, 212, 0.52);
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.22), rgba(56, 189, 248, 0.22));
+  color: #ecfeff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ar-interference-webxr-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.ar-interference-webxr-dismiss {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ar-floating-webxr-prompt {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100vw - 24px);
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(8, 12, 24, 0.88);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.ar-floating-webxr-copy {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde68a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vehicle-ar-bottom-dock {
+  position: fixed;
+  right: calc(env(safe-area-inset-right, 0px) + 18px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 22px);
+  z-index: 36;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.vehicle-ar-fab {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  background: rgba(8, 12, 24, 0.8);
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.vehicle-ar-fab:active {
+  transform: scale(0.93);
+}
+
+.vehicle-ar-fab.is-camera {
+  border-color: rgba(0, 245, 212, 0.58);
+  background: linear-gradient(145deg, rgba(0, 245, 212, 0.24), rgba(8, 12, 24, 0.88));
+}
+
+.vehicle-ar-fab.is-map {
+  border-color: rgba(56, 189, 248, 0.56);
+  background: linear-gradient(145deg, rgba(56, 189, 248, 0.22), rgba(8, 12, 24, 0.88));
+}
+
+.vehicle-ar-fab:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.vehicle-ar-map-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #00f5d4;
+  color: #04131c;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.vehicle-ar-passenger-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 8, 18, 0.76);
+  backdrop-filter: blur(10px);
+}
+
+.vehicle-ar-passenger-card {
+  width: 100%;
+  max-width: 360px;
+  padding: 20px 18px 18px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(16, 23, 42, 0.98), rgba(9, 13, 26, 0.98));
+  border: 1px solid rgba(0, 245, 212, 0.36);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.vehicle-ar-passenger-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(0, 245, 212, 0.14);
+  border: 1px solid rgba(0, 245, 212, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vehicle-ar-passenger-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.vehicle-ar-passenger-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.vehicle-ar-passenger-safety {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.vehicle-ar-passenger-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.vehicle-ar-passenger-confirm-btn,
+.vehicle-ar-passenger-cancel-btn {
+  width: 100%;
+  justify-content: center;
+}
+
 .ar-land-inspector-top {
   display: flex;
   align-items: center;

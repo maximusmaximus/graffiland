@@ -30,6 +30,7 @@ export const MPS_TO_MPH = 2.2369362921;
 export const MPS_TO_KMH = 3.6;
 
 export const WALKING_SPEED_NOTIF_ID = 'walking-speed-guard:active';
+export const VEHICLE_AR_EXIT_NOTIF_ID = 'vehicle-ar-mode:exited-stopped';
 
 function toFiniteNonNegative(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -65,15 +66,19 @@ export function formatSpeedLabel(speedMps, unitSystem = 'imperial') {
 export function buildWalkingSpeedBlockMessage({
   speedMps = null,
   unitSystem = 'imperial',
-  redirected = true
+  redirected = true,
+  vehicleArAvailable = true
 } = {}) {
   const speedText = formatSpeedLabel(speedMps, unitSystem);
   const limitText = formatSpeedLabel(MAX_WALKING_SPEED_MPS, unitSystem);
   const currentClause = speedText ? ` (${speedText}, limit ${limitText})` : ` (above ${limitText})`;
+  const vehicleClause = vehicleArAvailable
+    ? ' Switch to Live Vehicle AR mode to spot nearby lands in HD, or browse Nearby Map.'
+    : '';
   if (redirected) {
-    return `You’re moving faster than walking speed${currentClause}, so art placement is paused. Switched to Nearby Map so you can safely browse until you slow down.`;
+    return `You’re in a moving vehicle / faster than walking speed${currentClause}, so art placement is paused.${vehicleClause}`;
   }
-  return `You’re moving faster than walking speed${currentClause}. Slow down to a walk to place art — opening Nearby Map to browse safely.`;
+  return `You’re moving faster than walking speed${currentClause}. Slow down to a walk to place art — or switch to Live Vehicle AR mode to view nearby lands in HD.`;
 }
 
 export function createWalkingSpeedTracker() {
@@ -287,7 +292,10 @@ export function upsertSpeedGuardNotification({
   unitSystem = 'imperial',
   redirected = true,
   message = '',
-  onOpenNearbyMap = null
+  vehicleArActive = false,
+  onOpenNearbyMap = null,
+  onEnterVehicleAr = null,
+  onExitVehicleAr = null
 } = {}) {
   const id = WALKING_SPEED_NOTIF_ID;
   const existing = notifsById.get(id);
@@ -302,18 +310,67 @@ export function upsertSpeedGuardNotification({
     read: false,
     category: 'land_activity',
     severity: 'warning',
-    title: speedLabel ? `Slow down to place art (${speedLabel})` : 'Slow down to place art',
-    message: resolvedMessage,
+    title: vehicleArActive
+      ? speedLabel
+        ? `Live Vehicle AR Active (${speedLabel})`
+        : 'Live Vehicle AR Active'
+      : speedLabel
+      ? `Moving vehicle · Slow down to place art (${speedLabel})`
+      : 'Moving vehicle · Slow down to place art',
+    message: vehicleArActive
+      ? 'Viewing nearby lands in HD while art creation is paused. Tap Exit Vehicle Mode anytime or wait 10 min after stopping.'
+      : resolvedMessage,
     actionType: 'walking_speed_guard',
+    actionLabel: vehicleArActive ? 'Exit Vehicle Mode' : 'Live Vehicle AR',
+    createdAt: existing?.createdAt || new Date(nowMs).toISOString(),
+    updatedAtMs: nowMs,
+    vehicleArActive: Boolean(vehicleArActive),
+    onOpenNearbyMap: typeof onOpenNearbyMap === 'function' ? onOpenNearbyMap : existing?.onOpenNearbyMap || null,
+    onEnterVehicleAr:
+      typeof onEnterVehicleAr === 'function' ? onEnterVehicleAr : existing?.onEnterVehicleAr || null,
+    onExitVehicleAr:
+      typeof onExitVehicleAr === 'function' ? onExitVehicleAr : existing?.onExitVehicleAr || null,
+    meta: {
+      speedMps: toFiniteNonNegative(speedMps),
+      speedLabel,
+      maxWalkingSpeedMps: MAX_WALKING_SPEED_MPS,
+      unitSystem,
+      vehicleArActive: Boolean(vehicleArActive)
+    }
+  };
+  notifsById.set(id, entry);
+  emitChange();
+  return entry;
+}
+
+export function upsertVehicleArExitedNotification({
+  message = '',
+  stoppedMinutes = 10,
+  onOpenNearbyMap = null
+} = {}) {
+  const id = VEHICLE_AR_EXIT_NOTIF_ID;
+  const existing = notifsById.get(id);
+  const nowMs = Date.now();
+  const mins = Math.max(1, Math.round(Number(stoppedMinutes) || 10));
+  const resolvedMessage =
+    String(message || '').trim() ||
+    `You’ve been stopped for over ${mins} minutes — you have exited Live Vehicle AR mode and returned to standard AR view.`;
+  const entry = {
+    id,
+    isSpeedGuard: true,
+    isVehicleArExited: true,
+    read: false,
+    category: 'land_activity',
+    severity: 'info',
+    title: 'Exited Live Vehicle AR Mode',
+    message: resolvedMessage,
+    actionType: 'vehicle_ar_exited',
     actionLabel: 'Nearby Map',
     createdAt: existing?.createdAt || new Date(nowMs).toISOString(),
     updatedAtMs: nowMs,
     onOpenNearbyMap: typeof onOpenNearbyMap === 'function' ? onOpenNearbyMap : existing?.onOpenNearbyMap || null,
     meta: {
-      speedMps: toFiniteNonNegative(speedMps),
-      speedLabel,
-      maxWalkingSpeedMps: MAX_WALKING_SPEED_MPS,
-      unitSystem
+      stoppedMinutes: mins
     }
   };
   notifsById.set(id, entry);

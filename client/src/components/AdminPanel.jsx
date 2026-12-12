@@ -254,6 +254,70 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
               </div>
             </div>
           )}
+
+          {metrics.clientTelemetry.drift && (
+            <div
+              data-testid="admin-drift-telemetry-section"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                padding: 10,
+                borderRadius: 10,
+                background: 'rgba(245, 158, 11, 0.07)',
+                border: '1px solid rgba(251, 191, 36, 0.24)',
+                fontSize: 11.5
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <strong style={{ color: '#fde68a' }}>
+                  <XeroIcon emoji="🧭" size={13} /> AR Tracking Interference &amp; Drift
+                </strong>
+                <span className="badge gold mono">
+                  {metrics.clientTelemetry.drift.events || 0} events ·{' '}
+                  {metrics.clientTelemetry.drift.affectedSessions || 0} sessions
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <span className="badge">
+                  Compass: {metrics.clientTelemetry.drift.byKind?.compass ?? 0}
+                </span>
+                <span className="badge">
+                  GPS: {metrics.clientTelemetry.drift.byKind?.gps ?? 0}
+                </span>
+                <span className="badge">
+                  Combined: {metrics.clientTelemetry.drift.byKind?.combined ?? 0}
+                </span>
+                <span className="badge teal">
+                  Recoil Blocked: {metrics.clientTelemetry.drift.recoilRejectedTotal ?? 0}
+                </span>
+                {metrics.clientTelemetry.drift.avgRawGpsAccuracyM != null && (
+                  <span className="badge mono">
+                    Avg Raw GPS: ±{metrics.clientTelemetry.drift.avgRawGpsAccuracyM}m
+                  </span>
+                )}
+              </div>
+              {metrics.clientTelemetry.drift.byReason?.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {metrics.clientTelemetry.drift.byReason.slice(0, 6).map((row) => (
+                    <span key={row.reason} className="badge mono">
+                      {row.reason}: {row.count}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {metrics.clientTelemetry.drift.hotspots?.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
+                  <span style={{ color: 'var(--muted)' }}>Hotspots (~100m):</span>
+                  {metrics.clientTelemetry.drift.hotspots.slice(0, 5).map((spot) => (
+                    <span key={spot.geohash6} className="badge mono">
+                      #{spot.geohash6} ({spot.events})
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
