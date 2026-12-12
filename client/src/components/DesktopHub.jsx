@@ -4092,6 +4092,13 @@ export default function DesktopHub({
       openDesktopLandManagement(parcelId);
       return;
     }
+    if (actionType === 'place_model') {
+      const target = action?.land || parcelId;
+      if (target) {
+        openAddLandItemRef.current?.(target);
+      }
+      return;
+    }
     if (actionType === 'view_land' && parcelId) {
       const match = (parcels || []).find(
         (p) => String(p?.parcelId || '').toUpperCase() === parcelId.toUpperCase()

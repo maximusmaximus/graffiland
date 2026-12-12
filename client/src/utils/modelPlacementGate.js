@@ -187,10 +187,13 @@ export function evaluateMobileModelPlacementGate({
           canPlace: false,
           code: 'land_out_of_range',
           title: `Walk Onto "${landName}" First`,
-          message: `You are ${distLabel} away from "${landName}". Walk inside its glowing boundary (or tap Find in AR) before placing a 3D model here.`,
+          message: `You are ${distLabel} away from "${landName}". Walk inside its glowing boundary for live AR placement, or tap Place Model to place a 3D model remotely.`,
           shortHint: `Walk ${distLabel} onto "${landName}"`,
           actionLabel: 'Find in AR',
           actionType: 'find_in_ar',
+          secondaryActionLabel: 'Place Model',
+          secondaryActionEmoji: '🧊',
+          secondaryActionType: 'place_model',
           parcelId,
           distanceMeters: edgeDist
         };

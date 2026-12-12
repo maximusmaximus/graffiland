@@ -22471,6 +22471,7 @@ button.user-handle-badge:hover .user-handle-text {
 }
 
 .settings-saved-toast-row {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -22483,6 +22484,10 @@ button.user-handle-badge:hover .user-handle-text {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.settings-saved-toast-body > :first-child {
+  padding-right: 28px;
 }
 
 .settings-saved-toast-title {
@@ -22539,6 +22544,7 @@ button.user-handle-badge:hover .user-handle-text {
   gap: 5px;
   flex-shrink: 0;
   white-space: nowrap;
+  max-width: 100%;
   min-height: 32px;
   padding: 5px 12px;
   font-size: 12px;
@@ -22546,7 +22552,44 @@ button.user-handle-badge:hover .user-handle-text {
   text-decoration: none;
 }
 
+.settings-saved-toast-action[data-resolve-action='place_model'] {
+  background: rgba(0, 245, 212, 0.14);
+  border-color: rgba(0, 245, 212, 0.58);
+  color: #ccfbf1;
+}
+
+.settings-saved-toast-action[data-resolve-action='place_model']:hover:not(:disabled) {
+  background: rgba(0, 245, 212, 0.24);
+  border-color: rgba(0, 245, 212, 0.85);
+  color: #ffffff;
+}
+
+@media (max-width: 440px) {
+  .settings-saved-toast-actions {
+    gap: 6px;
+  }
+
+  .settings-saved-toast-action {
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 380px) {
+  .settings-saved-toast-actions {
+    gap: 5px;
+  }
+
+  .settings-saved-toast-action {
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+}
+
 .settings-saved-toast-close {
+  position: absolute;
+  top: -2px;
+  right: -2px;
   appearance: none;
   border: 0;
   background: transparent;
@@ -26362,9 +26405,30 @@ html.mobile-portrait-locked .catalog-results-carousel.is-touch-swipe {
   color: var(--text);
 }
 
-.mobile-catalog-blocked-action-btn {
+.mobile-catalog-blocked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
   margin-top: 6px;
-  min-width: 180px;
+}
+
+.mobile-catalog-blocked-action-btn {
+  min-width: 150px;
+}
+
+.mobile-catalog-blocked-secondary-btn {
+  background: rgba(0, 245, 212, 0.14);
+  border-color: rgba(0, 245, 212, 0.58);
+  color: #ccfbf1;
+}
+
+.mobile-catalog-blocked-secondary-btn:hover:not(:disabled) {
+  background: rgba(0, 245, 212, 0.24);
+  border-color: rgba(0, 245, 212, 0.85);
+  color: #ffffff;
 }
 
 .mobile-catalog-place-error {
