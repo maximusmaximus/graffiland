@@ -356,8 +356,16 @@ import {
   listActivities,
   getActivityById,
   recordActivityProgress,
-  listActivityTemplates
+  listActivityTemplates,
+  evaluateOnLandPresence,
+  evaluateParcelChatCommand,
+  getUserActivityProgress,
+  listUserActivityBadges,
+  recordUserActivityInteraction,
+  resolveEffectiveActivityReward
 } from '../../shared/mcpService.mjs';
+import { PLAY_DEMO_SPECS, parsePlayLocation } from '../../shared/activityDemoSpecs.mjs';
+import { requireExistingParcel } from '../../shared/frameworkPermissions.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
 import {
   dismissLandDaoEligibilityPrompt,
@@ -6111,6 +6119,8 @@ export default {
           unlockSecret: body?.unlockSecret || '',
           lat: body?.lat,
           lng: body?.lng,
+          accuracy: body?.accuracy,
+          testMode: Boolean(body?.testMode),
           eventData: body?.eventData || {}
         });
         return jsonResponse(out, 200, request);
@@ -6125,15 +6135,27 @@ export default {
       if (request.method === 'GET') {
         try {
           const user = await getAuthUser(request, env, cfg);
+          let verifiedOnLand = false;
+          const qLat = url.searchParams.get('lat');
+          const qLng = url.searchParams.get('lng');
+          if (qLat !== null && qLng !== null && Number.isFinite(Number(qLat)) && Number.isFinite(Number(qLng))) {
+            const pObj = await requireExistingParcel(d1Adapter, parcelId).catch(() => null);
+            if (pObj) {
+              verifiedOnLand = evaluateOnLandPresence({
+                parcel: pObj,
+                lat: Number(qLat),
+                lng: Number(qLng),
+                accuracy: url.searchParams.get('accuracy')
+              }).verifiedIrl;
+            }
+          }
+          // Security: never trust client-supplied unlockedTriggerIds query strings; server reads entity_link_user_unlocks.
           const out = await listLinks(d1Adapter, {
             parcelId,
             sculptureId: url.searchParams.get('sculptureId') || '',
             user,
             includeHidden: url.searchParams.get('includeHidden') === '1',
-            unlockedTriggerIds: (url.searchParams.get('unlockedTriggerIds') || '')
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
+            verifiedOnLand
           });
           return jsonResponse(out, 200, request);
         } catch (err) {
@@ -6215,6 +6237,8 @@ export default {
           queueType: url.searchParams.get('queueType') || '',
           status: url.searchParams.get('status') || '',
           proposerSub: url.searchParams.get('mine') === '1' ? authUser?.id || '' : '',
+          proposerRole: url.searchParams.get('proposerRole') || '',
+          activityId: url.searchParams.get('activityId') || '',
           limit: Number(url.searchParams.get('limit') || 50)
         });
         return jsonResponse(out, 200, request);
@@ -6232,6 +6256,7 @@ export default {
         const out = await createProposal(d1Adapter, {
           parcelId: body?.parcelId,
           sculptureId: body?.sculptureId || '',
+          activityId: body?.activityId || '',
           queueType: body?.queueType,
           action: body?.action,
           title: body?.title,
@@ -6260,6 +6285,8 @@ export default {
           parcelId,
           queueType: url.searchParams.get('queueType') || '',
           status: url.searchParams.get('status') || '',
+          proposerRole: url.searchParams.get('proposerRole') || '',
+          activityId: url.searchParams.get('activityId') || '',
           limit: Number(url.searchParams.get('limit') || 50)
         });
         return jsonResponse(out, 200, request);
@@ -6772,7 +6799,111 @@ export default {
       }
     }
 
-    // ─── PR3/PR4: Declarative Activity Builder & Seed Gallery Templates ───
+    // ─── PR3/PR4 + 8-Activity Spec: Declarative Activity Builder, Demos, Progress & Badges ───
+    if (pathname === '/api/activities/demos' && request.method === 'GET') {
+      const basePublic = String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '');
+      return jsonResponse(
+        {
+          hubUrl: `${basePublic}/play`,
+          demos: PLAY_DEMO_SPECS.map((d) => ({ ...d, url: `${basePublic}/play/${d.slug}` })),
+          total: PLAY_DEMO_SPECS.length
+        },
+        200,
+        request
+      );
+    }
+
+    if (pathname === '/api/profile/badges' && request.method === 'GET') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Sign-in required' }, 401, request);
+      const out = await listUserActivityBadges(d1Adapter, {
+        userSub: user.id || user.sub || '',
+        limit: Number(url.searchParams.get('limit') || 40)
+      });
+      return jsonResponse(out, 200, request);
+    }
+
+    const userBadgesMatch = pathname.match(/^\/api\/users\/([^/]+)\/badges$/);
+    if (userBadgesMatch && request.method === 'GET') {
+      try {
+        const ident = decodeURIComponent(userBadgesMatch[1]).trim();
+        const viewer = await getAuthUser(request, env, cfg);
+        const prof = await getPublicProfile(d1Adapter, {
+          identifier: ident,
+          viewerUserId: viewer?.id || ''
+        }).catch(() => null);
+        const targetSub = String(prof?.user?.id || '').trim();
+        const isSelf = Boolean(viewer?.id && targetSub && viewer.id === targetSub);
+        const isPublic = Boolean(prof?.user?.profilePublic !== false && prof?.user);
+        if (!targetSub || (!isPublic && !isSelf)) {
+          return jsonResponse({ badges: [], total: 0 }, 200, request);
+        }
+        const out = await listUserActivityBadges(d1Adapter, {
+          userSub: targetSub,
+          limit: Number(url.searchParams.get('limit') || 40)
+        });
+        return jsonResponse(out, 200, request);
+      } catch {
+        return jsonResponse({ badges: [], total: 0 }, 200, request);
+      }
+    }
+
+    const landChatCmdMatch = pathname.match(/^\/api\/lands\/([^/]+)\/chat\/command$/);
+    if (landChatCmdMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      try {
+        const parcelId = decodeURIComponent(landChatCmdMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        if (user) {
+          await guardWorkerWrite('trigger_fire', { user, resourceKey: `chatcmd:${parcelId}` });
+        }
+        const out = await evaluateParcelChatCommand(d1Adapter, {
+          parcelId,
+          command: body?.command || '',
+          user,
+          lat: body?.lat,
+          lng: body?.lng,
+          accuracy: body?.accuracy,
+          testMode: Boolean(body?.testMode)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return workerWriteError(err, 'Slash command evaluation failed', { user, scope: 'trigger_fire' });
+      }
+    }
+
+    const activityProgressMatch = pathname.match(/^\/api\/activities\/([^/]+)\/progress$/);
+    if (activityProgressMatch && request.method === 'GET') {
+      try {
+        const activityId = decodeURIComponent(activityProgressMatch[1]);
+        const user = await getAuthUser(request, env, cfg);
+        const { activity } = await getActivityById(d1Adapter, { activityId });
+        const [progress, effectiveReward] = await Promise.all([
+          user?.id ? getUserActivityProgress(d1Adapter, { activityId, userSub: user.id }) : Promise.resolve(null),
+          resolveEffectiveActivityReward(d1Adapter, { parcelId: activity.parcelId, activity })
+        ]);
+        return jsonResponse({ activityId, progress, effectiveReward }, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to load activity progress' }, err?.statusCode || 400, request);
+      }
+    }
+
+    const activityProposalsMatch = pathname.match(/^\/api\/activities\/([^/]+)\/proposals$/);
+    if (activityProposalsMatch && request.method === 'GET') {
+      try {
+        const activityId = decodeURIComponent(activityProposalsMatch[1]);
+        const out = await listProposals(d1Adapter, {
+          activityId,
+          status: url.searchParams.get('status') || '',
+          proposerRole: url.searchParams.get('proposerRole') || '',
+          limit: Number(url.searchParams.get('limit') || 50)
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse({ error: err.message || 'Failed to list activity proposals' }, err?.statusCode || 400, request);
+      }
+    }
+
     if (pathname === '/api/activities/templates' && request.method === 'GET') {
       const out = listActivityTemplates({
         category: url.searchParams.get('category') || '',
@@ -6824,13 +6955,37 @@ export default {
       try {
         const activityId = decodeURIComponent(activityPlayMatch[1]);
         const body = await request.json().catch(() => ({}));
+        const user = await getAuthUser(request, env, cfg);
+        const hasRichInteraction = Boolean(
+          user || body?.triggerId || body?.stepOrder || body?.resetVisit || body?.testMode || body?.lat !== undefined
+        );
+        if (hasRichInteraction) {
+          const interaction = await recordUserActivityInteraction(d1Adapter, {
+            activityId,
+            user,
+            triggerId: body?.triggerId || '',
+            stepOrder: body?.stepOrder ?? null,
+            completed: Boolean(body?.completed),
+            resetVisit: Boolean(body?.resetVisit),
+            testMode: Boolean(body?.testMode),
+            lat: body?.lat,
+            lng: body?.lng,
+            accuracy: body?.accuracy
+          });
+          const { activity } = await getActivityById(d1Adapter, { activityId });
+          return jsonResponse({ activity, ...interaction }, 200, request);
+        }
         const out = await recordActivityProgress(d1Adapter, {
           activityId,
           completed: Boolean(body?.completed)
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Failed to record activity play' }, err?.statusCode || 400, request);
+        return jsonResponse(
+          { error: err.message || 'Failed to record activity play', code: err?.extra?.code || '' },
+          err?.statusCode || 400,
+          request
+        );
       }
     }
 
@@ -9853,6 +10008,45 @@ export default {
               ogImageAlt: 'SPRAY.LAND Land DAO Guide — community governance, founding Custodians, and on-chain delegation',
               targetAppUrl: `${basePublic}/dao`,
               sharePageUrl: `${basePublic}/dao`
+            });
+            headers.delete('Content-Encoding');
+            headers.delete('Content-Length');
+            headers.delete('Content-Range');
+            headers.delete('ETag');
+            headers.set('Content-Type', 'text/html; charset=utf-8');
+            return new Response(request.method === 'HEAD' ? null : rewritten, {
+              status: 200,
+              headers
+            });
+          }
+          const playRoute = parsePlayLocation({ pathname });
+          if (isHtml && playRoute.isPlay) {
+            let fullHtmlRes = assetRes;
+            if (request.method === 'HEAD' || request.headers.has('Range') || assetRes.status === 206) {
+              fullHtmlRes = await env.ASSETS.fetch(
+                new Request(new URL('/', url.origin).toString(), {
+                  method: 'GET',
+                  headers: { Accept: 'text/html,application/xhtml+xml' }
+                })
+              );
+            }
+            const rawHtml = await fullHtmlRes.text();
+            const basePublic = String(cfg.publicUrl || 'https://spray.land').replace(/\/+$/, '');
+            const spec = playRoute.spec;
+            const targetUrl = spec ? `${basePublic}/play/${spec.slug}` : `${basePublic}/play`;
+            const rewritten = injectOgMetaIntoSpaHtml(rawHtml, {
+              ogTitle: spec
+                ? `${spec.emoji} ${spec.title} — Live Demo · SPRAY.LAND`
+                : '🎮 Play SPRAY.LAND — 8 Interactive AR Activity Demos',
+              ogDescription: spec
+                ? spec.ogDescription
+                : 'Jump straight into 8 interactive spatial activities — proximity hunts, 3D face stamp rallies, cross-Land portals, ephemeral chat vaults, DAO build jams, and checkpoint speedruns — with zero sign-in.',
+              ogImageUrl: `${basePublic}/og-image.png`,
+              ogImageAlt: spec
+                ? `${spec.title} interactive sandbox demo on SPRAY.LAND`
+                : 'SPRAY.LAND Play Hub — 8 interactive AR activity demos',
+              targetAppUrl: targetUrl,
+              sharePageUrl: targetUrl
             });
             headers.delete('Content-Encoding');
             headers.delete('Content-Length');

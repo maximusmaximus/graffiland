@@ -23,6 +23,12 @@ const QUEUE_FILTER_OPTIONS = [
     hint: 'Shows every proposal type together in one unified review list.'
   },
   {
+    key: 'ai_agent',
+    label: 'Agent Proposals',
+    emoji: '🤖',
+    hint: 'Filters to proposals submitted by paired or autonomous AI agents.'
+  },
+  {
     key: 'trigger',
     label: 'Triggers',
     emoji: '⚡',
@@ -368,7 +374,11 @@ export default function GovernancePanel({
 
   const filteredProposals = useMemo(() => {
     const list = (proposals || []).filter((p) => {
-      if (queueFilter !== 'all' && p.queueType !== queueFilter) return false;
+      if (queueFilter === 'ai_agent') {
+        if (!(p.isAgentProposal || p.proposerRole === 'ai_agent' || Boolean(p.pairingCode))) return false;
+      } else if (queueFilter !== 'all' && p.queueType !== queueFilter) {
+        return false;
+      }
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
       return true;
     });
@@ -384,10 +394,13 @@ export default function GovernancePanel({
   }, [proposals, queueFilter, statusFilter, initialProposalId]);
 
   const queueCounts = useMemo(() => {
-    const counts = { all: 0 };
+    const counts = { all: 0, ai_agent: 0 };
     for (const p of proposals || []) {
       if (statusFilter !== 'all' && p.status !== statusFilter) continue;
       counts.all += 1;
+      if (p.isAgentProposal || p.proposerRole === 'ai_agent' || Boolean(p.pairingCode)) {
+        counts.ai_agent += 1;
+      }
       counts[p.queueType] = (counts[p.queueType] || 0) + 1;
     }
     return counts;
@@ -1309,8 +1322,11 @@ export default function GovernancePanel({
                                 {QUEUE_LABELS[p.queueType] || p.queueType}
                               </span>
                               <span className={`gov-prop-status ${badge.cls}`}>{badge.label}</span>
-                              {p.proposerRole === 'ai_agent' && (
+                              {(p.isAgentProposal || p.proposerRole === 'ai_agent') && (
                                 <span className="gov-prop-agent-tag">🤖 AI Agent</span>
+                              )}
+                              {p.activityId && (
+                                <span className="gov-prop-queue-tag">🤝 Build Jam</span>
                               )}
                               {p.requiresPresence && (
                                 <span className="gov-prop-presence-tag">

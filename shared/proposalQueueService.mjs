@@ -42,6 +42,7 @@ import {
   validatePhysicalKeyInput
 } from './consensusKeyService.mjs';
 import { insertAndMaterializeActivity } from './activityBuilderService.mjs';
+import { enforceAndLinkJamProposal } from './activityProgressService.mjs';
 
 export const PROPOSAL_QUEUE_TYPES = Object.freeze([
   'edit',
@@ -67,16 +68,20 @@ function parseJsonSafe(raw, fallback = {}) {
 
 export function serializeProposalRow(row, votes = []) {
   if (!row) return null;
+  const payload = parseJsonSafe(row.payload_json, {});
+  const proposerRole = row.proposer_role || USER_ROLES.OTHER_HUMAN;
   return {
     id: row.id,
     parcelId: row.parcel_id,
     landDisplayName: String(row.land_display_name || '').trim(),
     sculptureId: row.sculpture_id || '',
+    activityId: String(payload?.activityId || row.activity_id || '').trim(),
+    isAgentProposal: proposerRole === USER_ROLES.AI_AGENT || Boolean(row.pairing_code),
     queueType: row.queue_type,
     action: row.action,
     title: row.title,
     summary: row.summary || '',
-    payload: parseJsonSafe(row.payload_json, {}),
+    payload,
     payloadHash: row.payload_hash || '',
     proposerSub: row.proposer_sub,
     proposerRole: row.proposer_role || USER_ROLES.OTHER_HUMAN,
@@ -221,6 +226,7 @@ export async function createProposal(
   {
     parcelId,
     sculptureId = '',
+    activityId = '',
     queueType,
     action,
     title,
@@ -307,8 +313,11 @@ export async function createProposal(
         403
       );
     }
-  } else if (roleCtx.role === USER_ROLES.OTHER_HUMAN) {
-    // Public editing is open by default ('proposal_required'); restricted only if Landholder/DAO locks it
+  } else if (
+    roleCtx.role === USER_ROLES.OTHER_HUMAN ||
+    (roleCtx.role === USER_ROLES.AI_AGENT && !roleCtx.isLandholderPreDao && !roleCtx.isDaoMember)
+  ) {
+    // Public editing is open by default ('proposal_required'); restricted locks external humans & agents equally
     if (roleCtx.landSettings.publicEditMode === 'restricted') {
       throw new McpServiceError(
         `Public proposals are currently restricted on Land ${roleCtx.parcel.parcelId}.`,
@@ -347,6 +356,17 @@ export async function createProposal(
 
   // Enrich dao_treasury spend proposals with canonical EIP-712 typed data matching GraffilandLandTreasury.sol
   const finalPayload = payload && typeof payload === 'object' ? { ...payload } : {};
+  const cleanActivityId = String(activityId || finalPayload.activityId || '').trim();
+  if (cleanActivityId) {
+    // Validate parent Build Jam is active, within end date, and submitter has < 3 pending entries
+    await enforceAndLinkJamProposal(db, {
+      proposalId: '',
+      activityId: cleanActivityId,
+      parcelId: roleCtx.parcel.parcelId,
+      proposerSub: roleCtx.actorSub
+    });
+    finalPayload.activityId = cleanActivityId;
+  }
   if (cleanQueue === 'dao_treasury' && cleanAction === 'treasury_spend') {
     const recipient = String(finalPayload.recipient || '').trim();
     if (!recipient || !ethers.isAddress(recipient)) {
@@ -438,6 +458,15 @@ export async function createProposal(
     ]
   );
 
+  if (cleanActivityId) {
+    await enforceAndLinkJamProposal(db, {
+      proposalId: id,
+      activityId: cleanActivityId,
+      parcelId: roleCtx.parcel.parcelId,
+      proposerSub: roleCtx.actorSub
+    }).catch(() => {});
+  }
+
   await recordProposalAudit(db, {
     proposalId: id,
     parcelId: roleCtx.parcel.parcelId,
@@ -446,7 +475,7 @@ export async function createProposal(
     actorRole: roleCtx.role,
     actorAddress: roleCtx.actorAddress,
     signature: String(proposerSignature || ''),
-    detail: { queueType: cleanQueue, action: cleanAction, governanceMode, requiredApprovals }
+    detail: { queueType: cleanQueue, action: cleanAction, governanceMode, requiredApprovals, activityId: cleanActivityId }
   });
 
   const row = await db.get('SELECT * FROM proposal_queues WHERE id = ?', [id]);
@@ -624,6 +653,113 @@ export async function createLinkOrPropose(
         roleCtx.landSettings.allowPublicLinks));
 
   if (canDirect) {
+    // Consensual cross-Land bidirectional portal rule (PDF 03 Round 3):
+    // Outgoing leg A -> B activates immediately as 'send'; return leg B -> A opens immediately only
+    // when caller can directly edit Land B (or Land B is pre-DAO open_direct with allowPublicLinks),
+    // otherwise it is queued for Land B's approval (or stays one-way if Land B is restricted).
+    const isCrossLandBidiPortal =
+      validated.linkType === 'transport' &&
+      validated.direction === 'bidirectional' &&
+      validated.targetParcelId &&
+      validated.targetParcelId !== validated.parcelId;
+
+    if (isCrossLandBidiPortal) {
+      let targetRoleCtx = null;
+      try {
+        targetRoleCtx = await resolveActorLandRole(db, {
+          parcelId: validated.targetParcelId,
+          user,
+          signerAddress,
+          isAgentRequest,
+          pairing
+        });
+      } catch {
+        targetRoleCtx = null;
+      }
+      const canDirectTarget = Boolean(
+        targetRoleCtx &&
+          (targetRoleCtx.canExecuteDirectly ||
+            (!targetRoleCtx.isDaoActive &&
+              targetRoleCtx.landSettings.publicEditMode === 'open_direct' &&
+              targetRoleCtx.landSettings.allowPublicLinks))
+      );
+      const outgoingLink = await insertLinkRecord(db, {
+        validated: { ...validated, direction: canDirectTarget ? 'bidirectional' : 'send' },
+        createdBySub: roleCtx.actorSub,
+        createdByRole: roleCtx.role,
+        creatorSignature: signature,
+        offloadPreviewFn
+      });
+      if (canDirectTarget && targetRoleCtx) {
+        const returnValidated = await validateLinkInput(db, {
+          parcelId: validated.targetParcelId,
+          input: {
+            title: `Return Portal: ${validated.parcelId}`,
+            description: `Return portal paired with ${validated.parcelId}.`,
+            linkType: 'transport',
+            direction: 'bidirectional',
+            targetParcelId: validated.parcelId,
+            surfaceAttachment: validated.surfaceAttachment
+          }
+        });
+        const returnLink = await insertLinkRecord(db, {
+          validated: returnValidated,
+          createdBySub: roleCtx.actorSub,
+          createdByRole: targetRoleCtx.role,
+          creatorSignature: signature
+        });
+        return {
+          status: 'created',
+          executedDirectly: true,
+          link: outgoingLink,
+          returnPortalStatus: 'active',
+          returnLink
+        };
+      }
+      if (targetRoleCtx && targetRoleCtx.landSettings.publicEditMode !== 'restricted') {
+        const returnProposal = await createProposal(db, {
+          parcelId: validated.targetParcelId,
+          queueType: 'link',
+          action: 'create_link',
+          title: `Return Portal from ${validated.parcelId}`,
+          summary: `${validated.parcelId} linked a one-way portal here and requests a matching return portal.`,
+          payload: {
+            linkInput: {
+              title: `Return Portal: ${validated.parcelId}`,
+              description: `Consensual return portal back to ${validated.parcelId}.`,
+              linkType: 'transport',
+              direction: 'bidirectional',
+              targetParcelId: validated.parcelId,
+              surfaceAttachment: validated.surfaceAttachment
+            },
+            pairedOutgoingLinkId: outgoingLink.id
+          },
+          user,
+          signerAddress: signerAddress || roleCtx.actorAddress,
+          proposerSignature: signature,
+          isAgentRequest,
+          pairing,
+          lat,
+          lng,
+          accuracy,
+          notifyMobileFn
+        });
+        return {
+          status: 'created',
+          executedDirectly: true,
+          link: outgoingLink,
+          returnPortalStatus: 'pending_target_approval',
+          returnProposalId: returnProposal.proposal?.id || ''
+        };
+      }
+      return {
+        status: 'created',
+        executedDirectly: true,
+        link: outgoingLink,
+        returnPortalStatus: 'one_way_only_target_restricted'
+      };
+    }
+
     const link = await insertLinkRecord(db, {
       validated,
       createdBySub: roleCtx.actorSub,
@@ -740,12 +876,14 @@ export async function deleteLinkOrPropose(
  *   queueType?: string,
  *   status?: string,
  *   proposerSub?: string,
+ *   proposerRole?: string,
+ *   activityId?: string,
  *   limit?: number
  * }} [opts]
  */
 export async function listProposals(
   db,
-  { parcelId = '', parcelIds = null, queueType = '', status = '', proposerSub = '', limit = 50 } = {}
+  { parcelId = '', parcelIds = null, queueType = '', status = '', proposerSub = '', proposerRole = '', activityId = '', limit = 50 } = {}
 ) {
   const baseWhere = [];
   const baseParams = [];
@@ -769,6 +907,20 @@ export async function listProposals(
   if (proposerSub) {
     baseWhere.push('pq.proposer_sub = ?');
     baseParams.push(String(proposerSub).trim());
+  }
+  if (proposerRole) {
+    const cleanRole = String(proposerRole).trim().toLowerCase();
+    if (cleanRole === 'ai_agent' || cleanRole === 'agent') {
+      baseWhere.push("(pq.proposer_role = 'ai_agent' OR pq.pairing_code != '')");
+    } else if (cleanRole === 'human') {
+      baseWhere.push("(pq.proposer_role != 'ai_agent' AND pq.pairing_code = '')");
+    }
+  }
+  if (activityId) {
+    baseWhere.push(
+      'EXISTS (SELECT 1 FROM activity_proposal_links apl WHERE apl.proposal_id = pq.id AND apl.activity_id = ?)'
+    );
+    baseParams.push(String(activityId).trim());
   }
 
   const cleanLimit = Math.min(200, Math.max(1, Number(limit || 50)));
@@ -927,6 +1079,14 @@ async function executeAcceptedProposal(
       creatorSignature: row.proposer_signature || '',
       offloadPreviewFn
     });
+    if (payload?.pairedOutgoingLinkId) {
+      await db
+        .run(
+          "UPDATE entity_links SET direction = 'bidirectional', updated_at = ? WHERE id = ? AND link_type = 'transport' AND enabled = 1",
+          [new Date().toISOString(), String(payload.pairedOutgoingLinkId).trim()]
+        )
+        .catch(() => {});
+    }
     return { executed: true, action, link };
   }
 
