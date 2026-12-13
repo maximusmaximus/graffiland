@@ -38,7 +38,9 @@ import {
   encryptPinnedIpfsBatch,
   generateRoomKeyB64,
   getOrCreateDeviceIdentity,
-  loadLocalRoomKey,
+  listAllLocalRoomKeysForUserAsync,
+  loadLocalRoomKeyAsync,
+  removeLocalRoomKey,
   saveLocalRoomKey,
   signParcelPresenceProof,
   signSightProof,
@@ -73,6 +75,7 @@ export default function SculptureChatDrawer({
   const [identity, setIdentity] = useState(null);
   const [roomKeyB64, setRoomKeyB64] = useState('');
   const [messages, setMessages] = useState([]);
+  const [unreadablePriorCount, setUnreadablePriorCount] = useState(0);
   const [pendingGrants, setPendingGrants] = useState([]);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -115,6 +118,9 @@ export default function SculptureChatDrawer({
   const autoInitRef = useRef(false);
   const pinAttemptedRef = useRef(false);
   const syncInFlightRef = useRef(false);
+  const syncSeqRef = useRef(0);
+  const latestAppliedSeqRef = useRef(0);
+  const keyMapRef = useRef(new Map());
   const mountedRef = useRef(true);
   const lastUnlockedSeqRef = useRef(Number(initialPinData?.batchSeq || 0));
   const sightRef = useRef(initialSightProof);
@@ -282,6 +288,9 @@ export default function SculptureChatDrawer({
     reqSentRef.current = false;
     autoInitRef.current = false;
     pinAttemptedRef.current = false;
+    latestAppliedSeqRef.current = 0;
+    keyMapRef.current = new Map();
+    setUnreadablePriorCount(0);
   }, [initialSightProof, sculpture.id]);
 
   const activeBoardId = entered?.board?.sculptureId || entered?.boardId || sculpture.id;
@@ -324,24 +333,34 @@ export default function SculptureChatDrawer({
   );
 
   const autoWrapPendingGrants = useCallback(
-    async (activeKeyB64, activeIdentity, targetBoardId = null) => {
+    async (activeKeyOrMap, activeIdentity, targetBoardId = null) => {
       const roomId = targetBoardId || boardIdRef.current || sculpture.id;
-      if (!activeKeyB64 || !activeIdentity || !roomId) return;
+      const hasAnyKey =
+        activeKeyOrMap instanceof Map ? activeKeyOrMap.size > 0 : Boolean(activeKeyOrMap);
+      if (!hasAnyKey || !activeIdentity || !roomId) return;
       try {
         const res = await api.listSculpturePendingGrants(roomId);
         const list = res.grants || [];
         setPendingGrants(list);
         for (const reqGrant of list) {
           if (reqGrant.sightDistanceM <= 75 && reqGrant.sightScore >= 45) {
+            const grantBoardId = reqGrant.sculptureId || roomId;
+            const grantKeyB64 =
+              activeKeyOrMap instanceof Map
+                ? activeKeyOrMap.get(`${grantBoardId}:${Number(reqGrant.keyEpoch || 1)}`) || ''
+                : grantBoardId === roomId
+                  ? activeKeyOrMap
+                  : '';
+            if (!grantKeyB64) continue;
             const { wrappedKeyJson, grantSig } = await wrapRoomKeyForRecipient({
-              roomKeyB64: activeKeyB64,
-              sculptureId: roomId,
+              roomKeyB64: grantKeyB64,
+              sculptureId: grantBoardId,
               keyEpoch: reqGrant.keyEpoch,
               recipientEcdhPubJwk: reqGrant.requesterEcdhPubJwk,
               recipientPubFp: reqGrant.requesterPubFp,
               grantorIdentity: activeIdentity
             });
-            await api.submitSculptureChatGrant(roomId, {
+            await api.submitSculptureChatGrant(grantBoardId, {
               targetGrantId: reqGrant.id,
               wrappedKeyJson,
               grantorEcdhPubJwk: activeIdentity.ecdhPublicJwk,
@@ -476,8 +495,10 @@ export default function SculptureChatDrawer({
     }
     if (syncInFlightRef.current && !force) return;
     syncInFlightRef.current = true;
+    const seq = ++syncSeqRef.current;
     try {
       const idObj = await getOrCreateDeviceIdentity(user.id);
+      if (!mountedRef.current || seq < latestAppliedSeqRef.current) return;
       setIdentity(idObj);
       const freshSight = await buildFreshSightProof(idObj);
       let res = await api.enterSculptureChat(sculpture.id, {
@@ -493,7 +514,6 @@ export default function SculptureChatDrawer({
         try {
           const keyB64 = generateRoomKeyB64();
           const epoch = 1;
-          saveLocalRoomKey(user.id, resolvedInitId, epoch, keyB64);
           const { roomKeyCommit } = await computeRoomPossessionProof(keyB64, resolvedInitId, epoch);
           const { wrappedKeyJson, grantSig } = await wrapRoomKeyForRecipient({
             roomKeyB64: keyB64,
@@ -503,7 +523,7 @@ export default function SculptureChatDrawer({
             recipientPubFp: idObj.pubFingerprint,
             grantorIdentity: idObj
           });
-          await api.initSculptureChat(resolvedInitId, {
+          const initRes = await api.initSculptureChat(resolvedInitId, {
             ownerEcdhPubJwk: idObj.ecdhPublicJwk,
             ownerSignPubJwk: idObj.signPublicJwk,
             ownerPubFp: idObj.pubFingerprint,
@@ -513,7 +533,13 @@ export default function SculptureChatDrawer({
             sightProof: freshSight,
             deviceProfile: { isMobile: true }
           });
-          res = await api.enterSculptureChat(resolvedInitId, {
+          const confirmedBoardId = initRes?.boardId || initRes?.board?.sculptureId || resolvedInitId;
+          const confirmedEpoch = Number(initRes?.board?.keyEpoch || epoch);
+          const serverCommit = String(initRes?.board?.roomKeyCommit || '').toLowerCase();
+          if (!serverCommit || serverCommit === roomKeyCommit.toLowerCase()) {
+            saveLocalRoomKey(user.id, confirmedBoardId, confirmedEpoch, keyB64);
+          }
+          res = await api.enterSculptureChat(confirmedBoardId, {
             requesterPubFp: idObj.pubFingerprint,
             sightProof: freshSight,
             deviceProfile: { isMobile: true }
@@ -528,6 +554,8 @@ export default function SculptureChatDrawer({
         }
       }
 
+      if (!mountedRef.current || seq < latestAppliedSeqRef.current) return;
+
       const canonicalBoardId = res.board?.sculptureId || res.boardId || sculpture.id;
       boardIdRef.current = canonicalBoardId;
       setEntered(res);
@@ -535,14 +563,72 @@ export default function SculptureChatDrawer({
 
       await syncPinnedBatch(res, idObj, freshSight);
 
+      if (!mountedRef.current || seq < latestAppliedSeqRef.current) return;
+
       if (!res.initialized || !res.board) {
+        latestAppliedSeqRef.current = seq;
+        keyMapRef.current = new Map();
         setRoomKeyB64('');
         setMessages([]);
+        setUnreadablePriorCount(0);
         return;
       }
 
-      const epoch = res.board.keyEpoch;
-      let activeKey = loadLocalRoomKey(user.id, canonicalBoardId, epoch);
+      const epoch = Number(res.board.keyEpoch || 1);
+      const relatedIds = new Set(
+        [
+          canonicalBoardId,
+          sculpture.id,
+          ...(Array.isArray(res.relatedBoardIds) ? res.relatedBoardIds : [])
+        ].filter(Boolean)
+      );
+      const boardCommitMap = new Map();
+      const boardsList = Array.isArray(res.boards) && res.boards.length > 0 ? res.boards : [res.board];
+      for (const b of boardsList) {
+        if (b?.sculptureId && b?.roomKeyCommit) {
+          boardCommitMap.set(
+            `${b.sculptureId}:${Number(b.keyEpoch || 1)}`,
+            String(b.roomKeyCommit).toLowerCase()
+          );
+        }
+      }
+
+      const keyMap = new Map();
+      const verifyKeyAgainstCommit = async (candidateKey, bId, ep) => {
+        if (!candidateKey) return false;
+        const expectedCommit = boardCommitMap.get(`${bId}:${Number(ep || 1)}`);
+        if (!expectedCommit) return true;
+        try {
+          const { roomKeyCommit } = await computeRoomPossessionProof(candidateKey, bId, Number(ep || 1));
+          return roomKeyCommit.toLowerCase() === expectedCommit;
+        } catch {
+          return false;
+        }
+      };
+
+      // 1) Hydrate all cached keys for this Land from localStorage + IndexedDB, verifying commitments
+      const localEntries = await listAllLocalRoomKeysForUserAsync(user.id);
+      const directCurrentKey = await loadLocalRoomKeyAsync(user.id, canonicalBoardId, epoch);
+      if (directCurrentKey) {
+        localEntries.push({
+          sculptureId: canonicalBoardId,
+          keyEpoch: epoch,
+          roomKeyB64: directCurrentKey
+        });
+      }
+      for (const entry of localEntries) {
+        if (!entry?.sculptureId || !entry?.roomKeyB64) continue;
+        if (!relatedIds.has(entry.sculptureId)) continue;
+        const mapKey = `${entry.sculptureId}:${Number(entry.keyEpoch || 1)}`;
+        if (keyMap.has(mapKey)) continue;
+        const valid = await verifyKeyAgainstCommit(entry.roomKeyB64, entry.sculptureId, entry.keyEpoch);
+        if (valid) {
+          keyMap.set(mapKey, entry.roomKeyB64);
+        } else {
+          // Discard mismatched/corrupted local key (e.g. from a concurrent init race) so grant unwrap runs cleanly
+          removeLocalRoomKey(user.id, entry.sculptureId, entry.keyEpoch);
+        }
+      }
 
       // Only unwrap grants specifically addressed to THIS device's ECDH/ECDSA key fingerprint;
       // grants wrapped for a prior browser/device fingerprint can never verify or decrypt here.
@@ -552,33 +638,55 @@ export default function SculptureChatDrawer({
       );
       const myDeviceGrant = myGrantMatchesDevice ? res.myGrant : null;
 
-      if (!activeKey && myDeviceGrant?.status === 'granted' && myDeviceGrant?.wrappedKeyJson) {
+      // 2) Unwrap ALL granted envelopes across every legacy board & prior epoch on this Land
+      const grantCandidates = [];
+      const seenGrantKeys = new Set();
+      for (const g of [
+        ...(Array.isArray(res.myGrants) ? res.myGrants : []),
+        ...(myDeviceGrant ? [myDeviceGrant] : [])
+      ]) {
+        if (!g || g.status !== 'granted' || !g.wrappedKeyJson) continue;
+        if (g.requesterPubFp && g.requesterPubFp !== idObj.pubFingerprint) continue;
+        const gKey = `${g.id || ''}:${g.sculptureId || canonicalBoardId}:${Number(g.keyEpoch || epoch)}`;
+        if (seenGrantKeys.has(gKey)) continue;
+        seenGrantKeys.add(gKey);
+        grantCandidates.push(g);
+      }
+
+      for (const grant of grantCandidates) {
+        const gBoardId = grant.sculptureId || canonicalBoardId;
+        const gEpoch = Number(grant.keyEpoch || epoch);
+        const mapKey = `${gBoardId}:${gEpoch}`;
+        if (keyMap.has(mapKey)) continue;
         const candidateIds = Array.from(
-          new Set([myDeviceGrant.sculptureId, canonicalBoardId, sculpture.id].filter(Boolean))
+          new Set([grant.sculptureId, canonicalBoardId, sculpture.id].filter(Boolean))
         );
-        let unwrapErr = null;
         for (const candId of candidateIds) {
           try {
-            activeKey = await unwrapRoomKeyFromGrant({
-              wrappedKeyJson: myDeviceGrant.wrappedKeyJson,
-              grantSig: myDeviceGrant.grantSig,
-              grantorSignPubJwk: myDeviceGrant.grantorSignPubJwk,
+            const unwrapped = await unwrapRoomKeyFromGrant({
+              wrappedKeyJson: grant.wrappedKeyJson,
+              grantSig: grant.grantSig,
+              grantorSignPubJwk: grant.grantorSignPubJwk,
               sculptureId: candId,
-              keyEpoch: epoch,
+              keyEpoch: gEpoch,
               identity: idObj
             });
-            saveLocalRoomKey(user.id, canonicalBoardId, epoch, activeKey);
-            unwrapErr = null;
+            const valid = await verifyKeyAgainstCommit(unwrapped, candId, gEpoch);
+            if (!valid) continue;
+            keyMap.set(`${candId}:${gEpoch}`, unwrapped);
+            keyMap.set(mapKey, unwrapped);
+            saveLocalRoomKey(user.id, candId, gEpoch, unwrapped);
+            if (candId !== gBoardId) {
+              saveLocalRoomKey(user.id, gBoardId, gEpoch, unwrapped);
+            }
             break;
-          } catch (err) {
-            unwrapErr = err;
+          } catch {
+            // Try next candidate ID cleanly
           }
         }
-        if (!activeKey && unwrapErr) {
-          // Non-fatal: fall through to request a fresh grant for this device cleanly
-          setErrorMsg('');
-        }
       }
+
+      const activeKey = keyMap.get(`${canonicalBoardId}:${epoch}`) || '';
 
       const chatAdminCoolingDown =
         getActionCooldown('chat_admin').active || getActionCooldown('global').active;
@@ -597,19 +705,31 @@ export default function SculptureChatDrawer({
           .catch(() => {});
       }
 
-      setRoomKeyB64(activeKey);
+      const decList = [];
+      let priorUnreadable = 0;
+      for (const rawMsg of res.messages || []) {
+        const msgBoardId = rawMsg.sculptureId || canonicalBoardId;
+        const msgEpoch = Number(rawMsg.keyEpoch || epoch);
+        const isCurrentBucket = msgBoardId === canonicalBoardId && msgEpoch === epoch;
+        const msgKey =
+          keyMap.get(`${msgBoardId}:${msgEpoch}`) || (isCurrentBucket ? activeKey : '');
 
-      if (activeKey) {
-        const decList = [];
-        for (const rawMsg of res.messages || []) {
-          try {
-            const plain = await decryptChatMessage({
-              msg: rawMsg,
-              roomKeyB64: activeKey,
-              sculptureId: canonicalBoardId
-            });
-            decList.push(plain);
-          } catch {
+        if (!msgKey) {
+          if (activeKey) {
+            priorUnreadable += 1;
+          }
+          continue;
+        }
+
+        try {
+          const plain = await decryptChatMessage({
+            msg: rawMsg,
+            roomKeyB64: msgKey,
+            sculptureId: msgBoardId
+          });
+          decList.push(plain);
+        } catch {
+          if (isCurrentBucket) {
             decList.push({
               id: rawMsg.id,
               senderSub: rawMsg.senderSub,
@@ -619,16 +739,23 @@ export default function SculptureChatDrawer({
               verifiedSig: false,
               createdAt: rawMsg.createdAt
             });
+          } else {
+            priorUnreadable += 1;
           }
         }
-        setMessages(decList);
-        if (res.pendingRequestsCount > 0 && !chatAdminCoolingDown) {
-          await autoWrapPendingGrants(activeKey, idObj, canonicalBoardId);
-        } else if (res.pendingRequestsCount === 0) {
-          setPendingGrants([]);
-        }
-      } else {
-        setMessages([]);
+      }
+
+      if (!mountedRef.current || seq < latestAppliedSeqRef.current) return;
+      latestAppliedSeqRef.current = seq;
+      keyMapRef.current = keyMap;
+      setRoomKeyB64(activeKey);
+      setMessages(decList);
+      setUnreadablePriorCount(priorUnreadable);
+
+      if ((activeKey || keyMap.size > 0) && res.pendingRequestsCount > 0 && !chatAdminCoolingDown) {
+        await autoWrapPendingGrants(keyMap, idObj, canonicalBoardId);
+      } else if (res.pendingRequestsCount === 0) {
+        setPendingGrants([]);
       }
     } catch (err) {
       if (mountedRef.current) {
@@ -699,7 +826,6 @@ export default function SculptureChatDrawer({
       const roomId = activeBoardId;
       const epoch = forceResetEpoch ? Math.max(2, Number(entered?.board?.keyEpoch || 1) + 1) : 1;
       const keyB64 = generateRoomKeyB64();
-      saveLocalRoomKey(user.id, roomId, epoch, keyB64);
       const { roomKeyCommit } = await computeRoomPossessionProof(keyB64, roomId, epoch);
       const { wrappedKeyJson, grantSig } = await wrapRoomKeyForRecipient({
         roomKeyB64: keyB64,
@@ -710,7 +836,7 @@ export default function SculptureChatDrawer({
         grantorIdentity: identity
       });
       const freshSight = await buildFreshSightProof(identity);
-      await api.initSculptureChat(roomId, {
+      const initRes = await api.initSculptureChat(roomId, {
         ownerEcdhPubJwk: identity.ecdhPublicJwk,
         ownerSignPubJwk: identity.signPublicJwk,
         ownerPubFp: identity.pubFingerprint,
@@ -721,6 +847,12 @@ export default function SculptureChatDrawer({
         sightProof: freshSight,
         deviceProfile: { isMobile: true }
       });
+      const confirmedBoardId = initRes?.boardId || initRes?.board?.sculptureId || roomId;
+      const confirmedEpoch = Number(initRes?.board?.keyEpoch || epoch);
+      const serverCommit = String(initRes?.board?.roomKeyCommit || '').toLowerCase();
+      if (!serverCommit || serverCommit === roomKeyCommit.toLowerCase()) {
+        saveLocalRoomKey(user.id, confirmedBoardId, confirmedEpoch, keyB64);
+      }
       reqSentRef.current = false;
       await syncBoard({ force: true });
     } catch (err) {
@@ -786,25 +918,45 @@ export default function SculptureChatDrawer({
       const roomId = activeBoardId;
       const epoch = entered?.board?.keyEpoch || 1;
       const freshSight = await buildFreshSightProof(identity);
+      const sentText = msgInput.trim();
+      const sentReply = replyTarget;
+      const authorLabel = resolveAuthorHandleForStorage(user, 'Artist');
       const payload = await encryptChatMessage({
         roomKeyB64,
         sculptureId: roomId,
         keyEpoch: epoch,
         senderSub: user.id,
         identity,
-        text: msgInput,
-        authorName: resolveAuthorHandleForStorage(user, 'Artist'),
+        text: sentText,
+        authorName: authorLabel,
         authorUsername: user?.username || '',
-        replyTo: replyTarget,
+        replyTo: sentReply,
         sightDistM: entered?.sight?.distanceMeters ?? null,
         altM: location?.altitude != null ? Math.round(location.altitude) : null
       });
-      await api.postSculptureChatMessage(roomId, {
+      const postRes = await api.postSculptureChatMessage(roomId, {
         ...payload,
         sightProof: freshSight,
         deviceProfile: { isMobile: true }
       });
-      const sentText = msgInput.trim();
+      const optimisticMsg = {
+        id: postRes?.message?.id || payload.id,
+        senderSub: user.id,
+        senderUsername: user?.username || '',
+        senderAvatar: user?.avatarImage || '',
+        senderPubFp: identity.pubFingerprint,
+        createdAt: postRes?.message?.createdAt || new Date().toISOString(),
+        sentAt: postRes?.message?.createdAt || new Date().toISOString(),
+        verifiedSig: true,
+        text: sentText,
+        authorName: authorLabel,
+        replyTo: sentReply,
+        sightDistM: entered?.sight?.distanceMeters ?? null,
+        altM: location?.altitude != null ? Math.round(location.altitude) : null
+      };
+      setMessages((prev) =>
+        prev.some((m) => m.id === optimisticMsg.id) ? prev : [...prev, optimisticMsg]
+      );
       setMsgInput('');
       setReplyTarget(null);
       await syncBoard({ force: true });
@@ -1393,12 +1545,16 @@ export default function SculptureChatDrawer({
                 <div className="chat-board-empty-card">
                   <XeroIcon emoji="🔒" size={22} />
                   <strong>
-                    Encrypted Board ({entered?.messages?.length || 0} past{' '}
-                    {(entered?.messages?.length || 0) === 1 ? 'post' : 'posts'})
+                    Encrypted Board (
+                    {Number(entered?.totalMessageCount ?? entered?.messages?.length ?? 0)} past{' '}
+                    {Number(entered?.totalMessageCount ?? entered?.messages?.length ?? 0) === 1
+                      ? 'post'
+                      : 'posts'}
+                    )
                   </strong>
                   <p>
                     {entered?.otherDeviceHasGrant
-                      ? 'This chat key lives on another device or browser. Unlock it from your other device, answer the on-site clue, or start a fresh key on this phone.'
+                      ? 'This chat key lives on your other device or browser. Open SPRAY.LAND on that device to sync the key here automatically (keeping all past messages), answer the on-site clue, or start a fresh key on this phone.'
                       : 'Messages are end-to-end encrypted. Answer the on-site visual clue or wait for a nearby keyholder to admit your device.'}
                   </p>
                   {user && (entered?.isLandHolder || entered?.board?.creatorSub === user.id) && (
@@ -1412,6 +1568,18 @@ export default function SculptureChatDrawer({
                     </button>
                   )}
                 </div>
+                {messages.length > 0 && (
+                  <div className="chat-locked-history-preview" data-testid="chat-locked-history-preview">
+                    <div className="chat-locked-history-title">
+                      Earlier readable messages ({messages.length})
+                    </div>
+                    {messages.map((m) => (
+                      <div key={m.id} className="chat-bubble is-other" data-testid="chat-locked-history-bubble">
+                        <div className="chat-bubble-text">{renderRichChatText(m.text)}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {entered?.board?.hasClue && (
                   <form onSubmit={handleUnlockClue} className="chat-board-clue-card">
                     <div className="chat-board-clue-title">
@@ -1469,6 +1637,16 @@ export default function SculptureChatDrawer({
                     data-testid="chat-board-feed"
                     onScroll={handleFeedScroll}
                   >
+                    {unreadablePriorCount > 0 && (
+                      <div className="chat-prior-epoch-banner" data-testid="chat-prior-epoch-banner">
+                        <XeroIcon emoji="🔒" size={12} />{' '}
+                        <span>
+                          {unreadablePriorCount} earlier{' '}
+                          {unreadablePriorCount === 1 ? 'message was' : 'messages were'} encrypted
+                          on a previous device key
+                        </span>
+                      </div>
+                    )}
                     {timelineItems.length === 0 ? (
                       <div className="chat-board-empty-card is-compact">
                         <XeroIcon emoji="💬" size={22} />

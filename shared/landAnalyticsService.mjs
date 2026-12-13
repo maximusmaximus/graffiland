@@ -933,7 +933,7 @@ async function loadBulkLandContext(db, { window = '30d', nowMs = Date.now() } = 
                 COUNT(DISTINCT m.sender_sub) AS unique_chatters
          FROM sculpture_chat_messages m
          LEFT JOIN sculptures s ON s.id = m.sculpture_id
-         WHERE m.sculpture_id LIKE 'GLAND-%' OR (s.parcel_id IS NOT NULL AND s.hidden = 0)
+         WHERE m.sculpture_id LIKE 'GLAND-%' OR (s.parcel_id IS NOT NULL AND s.parcel_id != '')
          GROUP BY COALESCE(NULLIF(s.parcel_id, ''), m.sculpture_id)`,
         [sevenDaysAgoIso]
       )
