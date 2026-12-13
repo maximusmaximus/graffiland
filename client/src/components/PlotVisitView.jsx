@@ -3079,11 +3079,11 @@ export default function PlotVisitView({
           <LandViewLoadingStage
             variant="hero"
             context="land-view"
-            title="Loading your land"
+            title="Loading land view"
             spraySize={56}
             testId="plot-loading-card"
             loaderTestId="land-models-spray-loader"
-            ariaLabel="Loading your land"
+            ariaLabel="Loading land view"
           />
         </div>
       ) : (

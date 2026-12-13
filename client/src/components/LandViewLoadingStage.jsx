@@ -18,7 +18,7 @@ const FUN_QUIPS_BY_CONTEXT = {
     'Spinning up the 3D skyline',
     'Lining up the street grid',
     'Shaking up fresh spray paint',
-    'Locking in the isometric angle'
+    'Locking in the best 3D angle'
   ],
   'land-models': [
     'Dropping 3D art onto the turf',
