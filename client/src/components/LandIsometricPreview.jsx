@@ -78,7 +78,7 @@ import InfoTip from './InfoTip.jsx';
 import NeighborEdgeArrowsOverlay from './NeighborEdgeArrowsOverlay.jsx';
 import PreviewCalloutActions from './PreviewCalloutActions.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
-import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import LandViewLoadingStage from './LandViewLoadingStage.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
@@ -2495,9 +2495,15 @@ export default function LandIsometricPreview({
               </div>
             )}
             {!mapReady && (
-              <div className="land-preview-loading-pill" role="status">
-                <SprayCanPendingLoader size={20} testId="land-preview-init-spray-loader" /> Loading 3D map…
-              </div>
+              <LandViewLoadingStage
+                variant="overlay"
+                context="map-init"
+                title="Launching 3D land view"
+                spraySize={48}
+                testId="land-preview-init-loading"
+                loaderTestId="land-preview-init-spray-loader"
+                ariaLabel="Launching 3D land view"
+              />
             )}
           </>
         ) : (
@@ -2522,32 +2528,20 @@ export default function LandIsometricPreview({
         )}
 
         {(!webglAvailable || mapReady) && (threeLoadingCount > 0 || hydratingModelsCount > 0) && (
-          <div
-            className="land-models-loading-center"
-            data-testid="land-models-loading-indicator"
-            data-loading-count={threeLoadingCount + hydratingModelsCount}
-            role="status"
-            aria-live="polite"
-            aria-label="Loading 3D models on land"
-          >
-            <div className="land-models-loading-orbit" aria-hidden="true">
-              <span className="land-models-loading-pulse" />
-              <SprayCanPendingLoader size={44} testId="land-models-spray-loader" />
-            </div>
-            <div className="land-models-loading-meta" data-testid="land-models-loading-meta">
-              <span className="land-models-loading-text">
-                {threeLoadingCount + hydratingModelsCount > 1
-                  ? `Loading ${threeLoadingCount + hydratingModelsCount} models`
-                  : 'Loading 3D preview'}
-                <span className="land-models-loading-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-              </span>
-              <span className="land-models-loading-bar" aria-hidden="true" />
-            </div>
-          </div>
+          <LandViewLoadingStage
+            variant="overlay"
+            context="land-models"
+            title={
+              threeLoadingCount + hydratingModelsCount > 1
+                ? `Loading ${threeLoadingCount + hydratingModelsCount} 3D models`
+                : 'Loading 3D preview'
+            }
+            spraySize={48}
+            testId="land-models-loading-indicator"
+            loaderTestId="land-models-spray-loader"
+            loadingCount={threeLoadingCount + hydratingModelsCount}
+            ariaLabel="Loading 3D models on land"
+          />
         )}
 
         {/* Non-overlapping Top HUD Bar: View Mode Switcher + Rotating Compass & 90° Orbit */}

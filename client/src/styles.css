@@ -19789,6 +19789,10 @@ button.is-spray-pending:disabled::after {
   .land-models-loading-pulse,
   .land-models-loading-dots span,
   .land-models-loading-bar::after,
+  .land-view-loader-stage,
+  .land-view-loader-aura,
+  .land-view-loader-spark,
+  .land-view-loader-quip,
   .mobile-iso-loading-pill::after,
   .land-preview-loading-pill::after,
   .btn:has(.spray-can-pending-loader):disabled::after,
@@ -39680,4 +39684,307 @@ body.is-whats-new-page {
   border-color: rgba(0, 245, 212, 0.72);
   transform: translateY(-1px);
   outline: none;
+}
+
+/* ============================================================================
+ * Big, Clean & Fun Unified Land View Waiting Spinner (`LandViewLoadingStage`)
+ * ============================================================================ */
+
+.land-view-loader-stage {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-align: center;
+  border-radius: 26px;
+  background:
+    radial-gradient(circle at 50% 18%, rgba(16, 46, 78, 0.95), rgba(6, 12, 26, 0.95) 72%);
+  border: 1.5px solid rgba(0, 245, 212, 0.62);
+  box-shadow:
+    0 22px 58px rgba(0, 0, 0, 0.68),
+    0 0 42px rgba(0, 245, 212, 0.26),
+    0 0 24px rgba(255, 62, 157, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: landLoaderStageBreath 2.2s ease-in-out infinite;
+}
+
+.land-view-loader-stage.is-variant-hero {
+  min-width: min(86vw, 276px);
+  padding: 28px 30px 24px;
+  gap: 16px;
+}
+
+.land-view-loader-stage.is-variant-overlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: auto;
+  height: auto;
+  min-width: min(82vw, 224px);
+  padding: 20px 24px 18px;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.land-view-loader-stage.is-variant-compact {
+  width: 100%;
+  max-width: 340px;
+  margin: 12px auto;
+  padding: 22px 24px 18px;
+  gap: 13px;
+}
+
+.land-view-loader-aura {
+  position: absolute;
+  inset: -40%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(0, 245, 212, 0.14),
+    rgba(0, 187, 249, 0.08),
+    rgba(255, 62, 157, 0.14),
+    rgba(255, 209, 102, 0.09),
+    rgba(0, 245, 212, 0.14)
+  );
+  filter: blur(28px);
+  opacity: 0.72;
+  animation: landLoaderOrbitSpin 8.5s linear infinite;
+  pointer-events: none;
+}
+
+.land-view-loader-orbit {
+  position: relative;
+  z-index: 1;
+  width: 108px;
+  height: 108px;
+}
+
+.land-view-loader-stage.is-variant-overlay .land-view-loader-orbit {
+  width: 88px;
+  height: 88px;
+}
+
+.land-view-loader-stage.is-variant-compact .land-view-loader-orbit {
+  width: 96px;
+  height: 96px;
+}
+
+.land-view-loader-orbit::before {
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+}
+
+.land-view-loader-orbit::after {
+  inset: 9px;
+  border-width: 2px;
+}
+
+.land-models-loading-pulse.is-echo {
+  border-color: rgba(255, 62, 157, 0.56);
+  box-shadow: 0 0 20px rgba(255, 62, 157, 0.34);
+  animation-delay: 0.72s;
+}
+
+.land-view-loader-stage .spray-can-pending-svg {
+  width: 68px;
+  height: 68px;
+  filter: drop-shadow(0 0 12px rgba(0, 245, 212, 0.72)) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.52));
+}
+
+.land-view-loader-stage.is-variant-overlay .spray-can-pending-svg {
+  width: 56px;
+  height: 56px;
+}
+
+.land-view-loader-stage.is-variant-compact .spray-can-pending-svg {
+  width: 62px;
+  height: 62px;
+}
+
+.land-view-loader-sparks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.land-view-loader-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--spark-size, 7px);
+  height: var(--spark-size, 7px);
+  margin-left: calc(var(--spark-size, 7px) * -0.5);
+  margin-top: calc(var(--spark-size, 7px) * -0.5);
+  background: var(--spark-color, #00f5d4);
+  box-shadow: 0 0 10px var(--spark-color, #00f5d4);
+  opacity: 0;
+  animation: landLoaderSparkFloat 1.85s ease-in-out var(--spark-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.land-view-loader-spark.is-dot {
+  border-radius: 999px;
+}
+
+.land-view-loader-spark.is-cube {
+  border-radius: 2px;
+}
+
+.land-view-loader-spark.is-star {
+  clip-path: polygon(
+    50% 0%,
+    63% 37%,
+    100% 50%,
+    63% 63%,
+    50% 100%,
+    37% 63%,
+    0% 50%,
+    37% 37%
+  );
+}
+
+.land-view-loader-meta {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 164px;
+}
+
+.land-view-loader-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  letter-spacing: 0.015em;
+  color: #f4fffe;
+  text-shadow: 0 2px 12px rgba(0, 245, 212, 0.42);
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.land-view-loader-stage.is-variant-overlay .land-view-loader-title {
+  font-size: 14px;
+}
+
+.land-view-loader-quip {
+  font-size: 12px;
+  font-weight: 600;
+  color: #a5f3fc;
+  opacity: 0.92;
+  line-height: 1.3;
+  max-width: 240px;
+  animation: landLoaderQuipFade 0.36s ease-out;
+}
+
+.land-view-loader-stage.is-variant-overlay .land-view-loader-quip {
+  font-size: 11px;
+  max-width: 210px;
+}
+
+.land-view-loader-bar {
+  margin-top: 3px;
+  height: 5.5px;
+  background: rgba(148, 163, 184, 0.24);
+}
+
+/* Keep shorter embedded preview boxes clean and unclipped */
+.land-preview-stage .land-view-loader-stage.is-variant-overlay {
+  min-width: 192px;
+  padding: 14px 18px 13px;
+  border-radius: 20px;
+  gap: 9px;
+}
+
+.land-preview-stage .land-view-loader-stage.is-variant-overlay .land-view-loader-orbit {
+  width: 78px;
+  height: 78px;
+}
+
+.land-preview-stage .land-view-loader-stage.is-variant-overlay .spray-can-pending-svg {
+  width: 52px;
+  height: 52px;
+}
+
+@media (min-width: 700px) {
+  .land-view-loader-stage.is-variant-hero {
+    min-width: 316px;
+    padding: 34px 40px 28px;
+    gap: 18px;
+    border-radius: 28px;
+  }
+
+  .land-view-loader-stage.is-variant-hero .land-view-loader-orbit {
+    width: 126px;
+    height: 126px;
+  }
+
+  .land-view-loader-stage.is-variant-hero .spray-can-pending-svg {
+    width: 82px;
+    height: 82px;
+  }
+
+  .land-view-loader-stage.is-variant-hero .land-view-loader-title {
+    font-size: 17px;
+  }
+
+  .land-view-loader-stage.is-variant-hero .land-view-loader-quip {
+    font-size: 12.5px;
+    max-width: 268px;
+  }
+
+  .land-view-loader-stage.is-variant-overlay {
+    min-width: 248px;
+    padding: 24px 30px 20px;
+    gap: 14px;
+    border-radius: 26px;
+  }
+
+  .land-view-loader-stage.is-variant-overlay .land-view-loader-orbit {
+    width: 104px;
+    height: 104px;
+  }
+
+  .land-view-loader-stage.is-variant-overlay .spray-can-pending-svg {
+    width: 68px;
+    height: 68px;
+  }
+
+  .land-view-loader-stage.is-variant-overlay .land-view-loader-title {
+    font-size: 15px;
+  }
+}
+
+@keyframes landLoaderSparkFloat {
+  0%,
+  100% {
+    opacity: 0;
+    transform: rotate(var(--spark-angle, 0deg)) translateY(calc(var(--spark-dist, 56px) * -0.78)) scale(0.45);
+  }
+  38% {
+    opacity: 0.96;
+    transform: rotate(var(--spark-angle, 0deg)) translateY(calc(var(--spark-dist, 56px) * -1.04)) scale(1.12);
+  }
+  72% {
+    opacity: 0.72;
+    transform: rotate(var(--spark-angle, 0deg)) translateY(calc(var(--spark-dist, 56px) * -1.16)) scale(0.86);
+  }
+}
+
+@keyframes landLoaderQuipFade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 0.92;
+    transform: translateY(0);
+  }
 }

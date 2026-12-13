@@ -8,6 +8,7 @@ import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import ShareIcon from './ShareIcon.jsx';
+import LandViewLoadingStage from './LandViewLoadingStage.jsx';
 import { DesktopWindowControls, useDesktopWindow } from './DesktopWindowManager.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
@@ -237,9 +238,15 @@ export default function LandArchiveModal({
 
         <div style={{ overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
           {loading ? (
-            <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 24 }}>
-              Loading archived lands…
-            </div>
+            <LandViewLoadingStage
+              variant="compact"
+              context="archive"
+              title="Loading archived lands"
+              spraySize={52}
+              testId="land-archive-loading-stage"
+              loaderTestId="land-archive-spray-loader"
+              ariaLabel="Loading archived lands"
+            />
           ) : error ? (
             <div className="card" style={{ color: '#ff6b8b', padding: 16 }}>
               {error}

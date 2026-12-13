@@ -43,6 +43,7 @@ import LandDeedPanel from './LandDeedPanel.jsx';
 import LandDaoSettingsCard from './LandDaoSettingsCard.jsx';
 import LandIsometricPreview from './LandIsometricPreview.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
+import LandViewLoadingStage from './LandViewLoadingStage.jsx';
 import { GlobalNotificationBell, useNotificationCenter } from './NotificationCenter.jsx';
 import PrimitivesPanel from './PrimitivesPanel.jsx';
 import SculptureRevisionsPanel from './SculptureRevisionsPanel.jsx';
@@ -2950,8 +2951,16 @@ export default function LandManagementModal({
         </div>
 
         {loading ? (
-          <div className="land-mgmt-state-box">
-            <XeroIcon emoji="⏳" size={18} /> Loading your lands…
+          <div className="land-mgmt-state-box" data-testid="land-mgmt-loading-container">
+            <LandViewLoadingStage
+              variant="hero"
+              context="your-lands"
+              title="Loading your lands"
+              spraySize={64}
+              testId="land-mgmt-loading-stage"
+              loaderTestId="land-mgmt-loading-spray-loader"
+              ariaLabel="Loading your lands"
+            />
           </div>
         ) : !workspace?.parcels?.length ? (
           <div className="land-mgmt-state-box">

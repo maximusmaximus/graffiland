@@ -130,13 +130,67 @@ describe('Desktop Substantial & High-Motion Loading Indicators', () => {
       );
       const center = view.getByTestId('plot-loading-center');
       assert.ok(center.querySelector('.land-models-loading-card'));
+      assert.ok(center.querySelector('.land-view-loader-stage.is-variant-hero'));
       assert.ok(center.querySelector('.land-models-loading-orbit'));
       assert.ok(center.querySelector('.land-models-loading-pulse'));
+      assert.ok(center.querySelector('.land-models-loading-pulse.is-echo'));
+      assert.ok(center.querySelector('.land-view-loader-sparks'));
+      assert.equal(center.querySelectorAll('.land-view-loader-spark').length, 6);
+      assert.ok(center.querySelector('.land-view-loader-quip'));
       assert.ok(center.querySelector('.land-models-loading-bar'));
       assert.equal(
         view.getByTestId('land-models-spray-loader').querySelector('svg')?.getAttribute('width'),
         '56'
       );
+    } finally {
+      globalThis.fetch = origFetch;
+      RTL.cleanup();
+    }
+  });
+
+  test('2b. LandManagementModal ("Your Lands") renders big, fun LandViewLoadingStage instead of static hourglass while loading', async () => {
+    const { default: LandManagementModal } = await loadJsx(
+      'client/src/components/LandManagementModal.jsx'
+    );
+    let resolveWorkspace;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const s = String(url || '');
+      if (s.includes('/api/my-lands/workspace') || s.includes('/api/lands/my')) {
+        return new Promise((resolve) => {
+          resolveWorkspace = () =>
+            resolve({
+              ok: true,
+              status: 200,
+              headers: { get: () => 'application/json' },
+              json: async () => ({ ok: true, parcels: [], sculptures: [], pendingRequests: [] })
+            });
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ ok: true, parcels: [], sculptures: [], requests: [] })
+      };
+    };
+    try {
+      const view = RTL.render(
+        React.createElement(LandManagementModal, {
+          user: { id: 'u-1', username: 'bigdog', walletAddress: '0x1111111111111111111111111111111111111111' },
+          config: { chain: { network: { name: 'Robinhood Testnet', chainId: 46630 } } },
+          onClose: () => {}
+        })
+      );
+      const stage = view.getByTestId('land-mgmt-loading-stage');
+      assert.equal(stage.getAttribute('data-loader-variant'), 'hero');
+      assert.equal(stage.getAttribute('data-loader-context'), 'your-lands');
+      assert.ok(stage.querySelector('.land-models-loading-orbit'));
+      assert.ok(stage.querySelector('.land-models-loading-bar'));
+      assert.equal(stage.querySelectorAll('.land-view-loader-spark').length, 6);
+      assert.ok(view.getByTestId('land-mgmt-loading-spray-loader'));
+      assert.doesNotMatch(stage.textContent || '', /⏳/);
+      resolveWorkspace?.();
     } finally {
       globalThis.fetch = origFetch;
       RTL.cleanup();
@@ -150,6 +204,13 @@ describe('Desktop Substantial & High-Motion Loading Indicators', () => {
     assert.match(css, /\.map3d-stage\s+\.land-models-loading-center\s*\{[\s\S]*?min-width:\s*204px;/);
     assert.match(css, /\.map3d-stage\s+\.land-models-loading-center\s+\.land-models-loading-orbit\s*\{[\s\S]*?width:\s*86px;[\s\S]*?height:\s*86px;/);
     assert.match(css, /\.map3d-stage\s+\.land-models-loading-center\s+\.spray-can-pending-svg\s*\{[\s\S]*?width:\s*54px;[\s\S]*?height:\s*54px;/);
+
+    // Big, fun unified Land View loader hero/overlay sizing & playful spark keyframes
+    assert.match(css, /\.land-view-loader-stage\.is-variant-hero\s*\{/);
+    assert.match(css, /\.land-view-loader-stage\.is-variant-overlay\s*\{/);
+    assert.match(css, /\.land-view-loader-sparks\s*\{/);
+    assert.match(css, /@keyframes\s+landLoaderSparkFloat\b/);
+    assert.match(css, /@keyframes\s+landLoaderQuipFade\b/);
 
     // Dual counter-rotating orbital rings, sonar pulse wave, bouncing dots, indeterminate progress bar, shimmer
     for (const kf of [
@@ -179,20 +240,45 @@ describe('Desktop Substantial & High-Motion Loading Indicators', () => {
     const reducedBlock = css.slice(css.indexOf('.spray-can-pending-svg .spray-loader-motion-lines,'));
     assert.match(reducedBlock, /\.land-models-loading-orbit::before/);
     assert.match(reducedBlock, /\.land-models-loading-bar::after/);
+    assert.match(reducedBlock, /\.land-view-loader-spark/);
     assert.match(reducedBlock, /animation:\s*none;/);
 
-    // All key desktop loading views mount the upgraded orbital stage + SprayCanPendingLoader
+    // Unified LandViewLoadingStage component itself renders orbital ring, progress bar, sparks & SprayCanPendingLoader
+    const stageSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/LandViewLoadingStage.jsx'),
+      'utf8'
+    );
+    assert.match(stageSrc, /land-models-loading-orbit/);
+    assert.match(stageSrc, /land-models-loading-bar/);
+    assert.match(stageSrc, /land-view-loader-sparks/);
+    assert.match(stageSrc, /<SprayCanPendingLoader\b/);
+
+    // All key desktop & land loading views mount either the orbital stage markup directly or LandViewLoadingStage
     for (const rel of [
       'client/src/components/MapView3D.jsx',
       'client/src/components/LandIsometricPreview.jsx',
       'client/src/components/studio/MobileIsometricMap.jsx',
+      'client/src/components/LandManagementModal.jsx',
+      'client/src/components/PlotVisitView.jsx',
+      'client/src/components/studio/MobileMapSheet.jsx',
+      'client/src/components/LandArchiveModal.jsx',
       'client/src/components/SculptureViewer3D.jsx',
       'client/src/App.jsx'
     ]) {
       const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-      assert.match(src, /land-models-loading-orbit/, `${rel} must render orbital loading ring`);
-      assert.match(src, /land-models-loading-bar/, `${rel} must render indeterminate loading bar`);
-      assert.match(src, /<SprayCanPendingLoader\b/, `${rel} must render SprayCanPendingLoader`);
+      const usesUnifiedStage = /<LandViewLoadingStage\b/.test(src);
+      if (!usesUnifiedStage) {
+        assert.match(src, /land-models-loading-orbit/, `${rel} must render orbital loading ring`);
+        assert.match(src, /land-models-loading-bar/, `${rel} must render indeterminate loading bar`);
+        assert.match(src, /<SprayCanPendingLoader\b/, `${rel} must render SprayCanPendingLoader`);
+      }
     }
+
+    // Legacy static hourglass "Loading your lands…" is completely removed from LandManagementModal
+    const mgmtSrc = fs.readFileSync(
+      path.join(ROOT, 'client/src/components/LandManagementModal.jsx'),
+      'utf8'
+    );
+    assert.doesNotMatch(mgmtSrc, /emoji="⏳"[\s\S]{0,40}Loading your lands/);
   });
 });
