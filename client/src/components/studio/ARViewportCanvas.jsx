@@ -22,6 +22,7 @@ import {
   buildLockedPlaneFrame,
   projectPointOntoLockedPlane
 } from '../../../../shared/pencilPlane.mjs';
+import InfoTip from '../InfoTip.jsx';
 import SceneErrorBoundary from '../SceneErrorBoundary.jsx';
 import {
   createLiveEnvUpdater,
@@ -209,6 +210,7 @@ function ARViewportCanvasInner({
   spraycanStrokeDistRef = null,
   onSpraycanProgressChange = null,
   onRequestContextRecover = null,
+  onOpenMap = null,
   snapshotEligibleRef = null,
   nearbyCameraLandRef = null,
   activeLandVerticalRef = null,
@@ -218,6 +220,8 @@ function ARViewportCanvasInner({
   snapshotCaptureBridgeRef = null
 }) {
   const [contextLost, setContextLost] = useState(false);
+  const [contextLostDismissed, setContextLostDismissed] = useState(false);
+  const contextLostBackdropTipRef = useRef(false);
   const contextLostRef = useRef(false);
   const needsRemountOnResumeRef = useRef(false);
   const contextRecoverTimerRef = useRef(null);
@@ -271,6 +275,31 @@ function ARViewportCanvasInner({
   const effectiveRenderPaused = Boolean(renderPaused || cameraHidden);
   const renderPausedRef = useRef(effectiveRenderPaused);
   renderPausedRef.current = effectiveRenderPaused;
+  const [hasBeenUnpaused, setHasBeenUnpaused] = useState(() => !effectiveRenderPaused);
+  useEffect(() => {
+    if (!effectiveRenderPaused && !hasBeenUnpaused) {
+      setHasBeenUnpaused(true);
+    }
+  }, [effectiveRenderPaused, hasBeenUnpaused]);
+  useEffect(() => {
+    if (!contextLost) {
+      setContextLostDismissed(false);
+      return undefined;
+    }
+    if (effectiveRenderPaused || contextLostDismissed || typeof window === 'undefined') {
+      return undefined;
+    }
+    const onKeyDown = (e) => {
+      if (e.defaultPrevented || e.key !== 'Escape') return;
+      if (typeof document !== 'undefined' && document.querySelector('[data-info-tip-mode]')) {
+        return;
+      }
+      e.preventDefault();
+      setContextLostDismissed(true);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [contextLost, effectiveRenderPaused, contextLostDismissed]);
   const cameraHiddenRef = useRef(Boolean(cameraHidden));
   cameraHiddenRef.current = Boolean(cameraHidden);
   const xrOpaqueBackdropRef = useRef(Boolean(xrOpaqueBackdrop));
@@ -337,6 +366,7 @@ function ARViewportCanvasInner({
   ]);
 
   useEffect(() => {
+    if (!hasBeenUnpaused) return undefined;
     const host = canvasHostRef.current;
     if (!host) return undefined;
     const draftMatCache = draftMatCacheRef.current;
@@ -2736,7 +2766,8 @@ function ARViewportCanvasInner({
     voxelsRef,
     webxrControllerRef,
     wsRef,
-    yawOffsetRef
+    yawOffsetRef,
+    hasBeenUnpaused
   ]);
 
   // Pause live camera video element while camera view is intentionally hidden (e.g. Search 3D models)
@@ -2912,25 +2943,129 @@ function ARViewportCanvasInner({
             />
           )}
           {contextLost && !renderPaused && (
-            <div
-              className="scene-error-fallback is-ar-viewport-recovery"
-              data-testid="ar-webgl-recovery-overlay"
-              role="status"
-            >
-              <div className="scene-error-card card">
-                <XeroIcon emoji="⏳" size={20} />
-                <p style={{ fontSize: 13 }}>Recovering mobile WebGL AR context...</p>
+            contextLostDismissed ? (
+              <div
+                className="scene-error-dismissed-pill is-ar-viewport-recovery"
+                data-testid="ar-webgl-recovery-pill"
+                role="status"
+              >
+                <span className="scene-error-dismissed-text">
+                  <XeroIcon emoji="⏳" size={13} /> 3D refreshing
+                </span>
                 <button
                   type="button"
                   className="btn btn-xs btn-primary"
                   data-testid="ar-webgl-reload-btn"
-                  onClick={() => onRequestContextRecover?.()}
-                  style={{ marginTop: 8 }}
+                  onClick={() => {
+                    setContextLostDismissed(false);
+                    onRequestContextRecover?.();
+                  }}
                 >
-                  Reload AR View
+                  Retry
                 </button>
               </div>
-            </div>
+            ) : (
+              <div
+                className="scene-error-fallback is-ar-viewport-recovery"
+                data-testid="ar-webgl-recovery-overlay"
+                role="dialog"
+                aria-modal="false"
+                aria-labelledby="ar-webgl-recovery-title"
+                onPointerDown={(e) => {
+                  if (e.target !== e.currentTarget) {
+                    contextLostBackdropTipRef.current = false;
+                    return;
+                  }
+                  contextLostBackdropTipRef.current = Boolean(
+                    typeof document !== 'undefined' && document.querySelector('[data-info-tip-mode]')
+                  );
+                }}
+                onClick={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (contextLostBackdropTipRef.current) {
+                    contextLostBackdropTipRef.current = false;
+                    return;
+                  }
+                  setContextLostDismissed(true);
+                }}
+              >
+                <div className="scene-error-card card">
+                  <div className="scene-error-header">
+                    <div className="scene-error-title-group">
+                      <XeroIcon emoji="⏳" size={18} />
+                      <h3 id="ar-webgl-recovery-title" className="scene-error-title">
+                        Refreshing 3D View
+                      </h3>
+                      <InfoTip
+                        title="Why 3D is refreshing"
+                        mode="popover"
+                        className="scene-error-info-tip"
+                      >
+                        <div className="scene-error-tech-body">
+                          <p>
+                            Your device temporarily paused WebGL 3D graphics to free GPU memory or
+                            after switching views.
+                          </p>
+                          <p>
+                            Closing extra browser tabs or tapping Try Again brings 3D back cleanly.
+                            Any local drafts stay saved on your device.
+                          </p>
+                        </div>
+                      </InfoTip>
+                    </div>
+                    <button
+                      type="button"
+                      className="scene-error-close-btn"
+                      data-testid="ar-webgl-recovery-close-btn"
+                      aria-label="Close notice"
+                      title="Close and keep browsing"
+                      onClick={() => setContextLostDismissed(true)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <p className="scene-error-summary">
+                    Your device briefly paused 3D graphics. Your work is safe.
+                  </p>
+                  <p className="scene-error-hint">
+                    Wait a moment, try again, or close this notice to keep going.
+                  </p>
+                  <div className="scene-error-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary scene-error-primary-btn"
+                      data-testid="ar-webgl-reload-btn"
+                      onClick={() => onRequestContextRecover?.()}
+                    >
+                      <XeroIcon emoji="🔄" size={15} /> Try Again
+                    </button>
+                    <div className="scene-error-secondary-row">
+                      {typeof onOpenMap === 'function' && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid="ar-webgl-open-map-btn"
+                          onClick={() => {
+                            setContextLostDismissed(true);
+                            onOpenMap();
+                          }}
+                        >
+                          <XeroIcon emoji="🗺️" size={14} /> Open Map
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        data-testid="ar-webgl-dismiss-btn"
+                        onClick={() => setContextLostDismissed(true)}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )
           )}
         </>
       )}
@@ -2942,7 +3077,12 @@ export default function ARViewportCanvas(props) {
   const [sceneMountKey, setSceneMountKey] = useState(0);
   const triggerRecover = () => setSceneMountKey((k) => k + 1);
   return (
-    <SceneErrorBoundary onRecover={triggerRecover}>
+    <SceneErrorBoundary
+      onRecover={triggerRecover}
+      onOpenMap={props.onOpenMap}
+      suppressed={Boolean(props.renderPaused || props.cameraHidden)}
+      scopedToArViewport
+    >
       <ARViewportCanvasInner
         key={sceneMountKey}
         {...props}
