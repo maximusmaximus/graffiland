@@ -51,7 +51,6 @@ export default function ARLandInspectorPanel({
   onOpenProfile = null,
   onInspectSculpture = null,
   onOpenLandChat = null,
-  onOpenSculptureChat = null,
   onShowHint = null,
   isDesktop = false,
   isSignedIn = true,
@@ -136,10 +135,7 @@ export default function ARLandInspectorPanel({
 
   const sculptures = Array.isArray(land.sculptures) ? land.sculptures : [];
   const canonicalChatTarget = resolveLandChatTarget(land, displayName);
-  const canOpenLandChat = Boolean(
-    canonicalChatTarget &&
-      (typeof onOpenLandChat === 'function' || typeof onOpenSculptureChat === 'function')
-  );
+  const canOpenLandChat = Boolean(canonicalChatTarget && typeof onOpenLandChat === 'function');
   const landChatSummary = getLandChatLiveSummary(land);
   const landChatMessageCount = landChatSummary.messageCount;
   const chatAvailability = evaluateLandChatAvailability({
@@ -227,11 +223,8 @@ export default function ARLandInspectorPanel({
       return;
     }
     if (!canonicalChatTarget) return;
-    const onLandDist = land.isInside ? 0 : (edgeDistM ?? land.distanceMeters ?? 0);
     if (typeof onOpenLandChat === 'function') {
       onOpenLandChat(land, canonicalChatTarget);
-    } else if (typeof onOpenSculptureChat === 'function') {
-      onOpenSculptureChat(canonicalChatTarget, onLandDist);
     }
   };
   const currentIdx = nearbyLands.findIndex((item) => item?.parcelId === land.parcelId);

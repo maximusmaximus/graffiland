@@ -36,6 +36,7 @@ export const SENSITIVE_DR_TABLES = Object.freeze([
   'sculpture_chat_boards',
   'sculpture_chat_grants',
   'sculpture_chat_messages',
+  'user_chat_key_backups',
   'sculpture_drafts',
   'abuse_strikes',
   'abuse_action_timestamps'

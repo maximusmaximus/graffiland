@@ -361,44 +361,115 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ hidden, reason })
     }),
+  getChatKeyBackup: () => request('/api/chat/key-backup'),
+  saveChatKeyBackup: (payload) =>
+    request('/api/chat/key-backup', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  deleteChatKeyBackup: () =>
+    request('/api/chat/key-backup', {
+      method: 'DELETE'
+    }),
+  initLandChat: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/init`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  updateLandChatClue: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/clue`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  enterLandChat: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/enter`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  requestLandChatGrant: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/request-grant`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  claimClueLandChatGrant: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/claim-grant`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  listLandPendingGrants: (landId) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/pending-grants`),
+  submitLandChatGrant: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/grants`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  postLandChatMessage: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  // Backward-compatible aliases (route to Land endpoints when given a GLAND-* parcel ID)
   initSculptureChat: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/init`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/init`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   updateSculptureChatClue: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/clue`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/clue`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   enterSculptureChat: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/enter`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/enter`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   requestSculptureChatGrant: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/request-grant`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/request-grant`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   claimClueChatGrant: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/claim-grant`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/claim-grant`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   listPendingChatGrants: () => request('/api/chat/pending-grants'),
   listSculpturePendingGrants: (id) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/pending-grants`),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/pending-grants`
+    ),
   submitSculptureChatGrant: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/grants`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/grants`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   postSculptureChatMessage: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/messages`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   getAgentSpec: () => request('/api/agent/spec'),
   createAgentSession: (payload) =>
     request('/api/agent/sessions', { method: 'POST', body: JSON.stringify(payload) }),

@@ -134,34 +134,34 @@ export function verifyCameraSightProof({
   sculpture
 }) {
   if (!sculpture || sculpture.hidden) {
-    throw new ChatHttpError(404, 'Sculpture not found');
+    throw new ChatHttpError(404, 'Land not found');
   }
 
   if (!looksMobileRequest(deviceProfile, userAgent)) {
     throw new ChatHttpError(
       403,
-      'Encrypted location chats are only accessible on a mobile device while viewing the sculpture through the live AR camera.'
+      'Encrypted location chats are only accessible on a mobile device while standing at the land with the live AR camera.'
     );
   }
 
   if (!sightProof || typeof sightProof !== 'object') {
     throw new ChatHttpError(
       403,
-      'Live AR camera selection proof is required to enter this sculpture chat.'
+      'Live AR camera presence verification is required to enter this land chat.'
     );
   }
 
   if (sightProof.selectionMethod !== 'ar-camera-raycast' || !sightProof.rayHit) {
     throw new ChatHttpError(
       403,
-      'You must tap the 3D sculpture directly inside the live camera view to enter its chat.'
+      'Open chat directly from the land inside your live AR camera view.'
     );
   }
 
   if (!sightProof.inFrustum || !sightProof.cameraReady || Number(sightProof.cameraFrames || 0) < 2) {
     throw new ChatHttpError(
       403,
-      'Enable your live camera and face the sculpture in AR Preview before unlocking chat.'
+      'Enable your live AR camera while standing at this land before unlocking chat.'
     );
   }
 
@@ -169,7 +169,7 @@ export function verifyCameraSightProof({
   if (!Number.isFinite(selectedMs) || Math.abs(Date.now() - selectedMs) > CHAT_SIGHT_MAX_AGE_MS) {
     throw new ChatHttpError(
       403,
-      'Camera sight selection expired. Look at the sculpture in AR Preview and tap it again.'
+      'Camera presence check expired. Open this land in AR Preview and tap Chat again.'
     );
   }
 
@@ -192,7 +192,7 @@ export function verifyCameraSightProof({
   if (distanceMeters > CHAT_SIGHT_MAX_DISTANCE_M) {
     throw new ChatHttpError(
       403,
-      `Walk closer to this sculpture in person (${distanceMeters}m away; must be within ${CHAT_SIGHT_MAX_DISTANCE_M}m to enter chat).`
+      `Walk closer to this land in person (${distanceMeters}m away; must be within ${CHAT_SIGHT_MAX_DISTANCE_M}m to enter chat).`
     );
   }
 
@@ -210,7 +210,7 @@ export function verifyCameraSightProof({
     if (altDeltaMeters > CHAT_SIGHT_MAX_ALT_DELTA_M) {
       throw new ChatHttpError(
         403,
-        `Elevation mismatch (${altDeltaMeters}m vertical offset). View the sculpture from its physical level.`
+        `Elevation mismatch (${altDeltaMeters}m vertical offset). Visit this land from its physical level.`
       );
     }
   }

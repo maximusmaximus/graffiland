@@ -891,4 +891,536 @@ describe('Persistent Land Chat: Hidden Boards, Split Legacy Boards, Multi-Epoch 
       }
     }
   });
+
+  test('5. Land-first /api/lands/:parcelId/chat/* anchors new boards to GLAND-* (Land only, never a sculpture) with Land-only error copy', async () => {
+    const lat = 39.7512;
+    const lng = -121.8612;
+    const owner = await loginDevUser('land-only-board@spray.test', 'Land Only Owner', 'landonlyowner');
+
+    const pub = await apiJson('/api/sculptures/publish', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        title: 'Plaza Beacon',
+        description: 'Marks this Land.',
+        voxels: [
+          { x: 0, y: 0, z: 0, color: '#00f5d4', material: 'neon' },
+          { x: 0, y: 0.05, z: 0, color: '#ff3e7f', material: 'matte' },
+          { x: 0, y: 0.1, z: 0, color: '#ffd166', material: 'glass' }
+        ],
+        location: { lat, lng, accuracy: 6, altitude: 22 },
+        proofOfLocation: makeValidPol(lat, lng),
+        deviceProfile: { isMobile: true, hasCamera: true, screenWidth: 390, screenHeight: 844 },
+        termsAccepted: true
+      })
+    });
+    assert.equal(pub.status, 201);
+    const parcelId = pub.body.sculpture.parcelId;
+
+    // Far-away check must use Land-only copy (no "sculpture")
+    const ownerId = await chatCrypto.getOrCreateDeviceIdentity(owner.user.id);
+    const farRes = await apiJson(`/api/lands/${parcelId}/chat/enter`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        requesterPubFp: ownerId.pubFingerprint,
+        sightProof: await makeSight(ownerId, parcelId, parcelId, lat + 0.02, lng),
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(farRes.status, 403);
+    assert.match(farRes.body.error || '', /this land/i);
+    assert.ok(!/sculpture/i.test(farRes.body.error || ''), `Unexpected sculpture wording: ${farRes.body.error}`);
+
+    // Initializing via /api/lands/:parcelId/chat/init anchors boardId strictly to parcelId (GLAND-...)
+    const roomKey = chatCrypto.generateRoomKeyB64();
+    const { roomKeyCommit } = await chatCrypto.computeRoomPossessionProof(roomKey, parcelId, 1);
+    const selfWrap = await chatCrypto.wrapRoomKeyForRecipient({
+      roomKeyB64: roomKey,
+      sculptureId: parcelId,
+      keyEpoch: 1,
+      recipientEcdhPubJwk: ownerId.ecdhPublicJwk,
+      recipientPubFp: ownerId.pubFingerprint,
+      grantorIdentity: ownerId
+    });
+    const initRes = await apiJson(`/api/lands/${parcelId}/chat/init`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        ownerEcdhPubJwk: ownerId.ecdhPublicJwk,
+        ownerSignPubJwk: ownerId.signPublicJwk,
+        ownerPubFp: ownerId.pubFingerprint,
+        selfGrantEnvelope: selfWrap.wrappedKeyJson,
+        selfGrantSig: selfWrap.grantSig,
+        roomKeyCommit,
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(initRes.status, 200, JSON.stringify(initRes.body));
+    assert.equal(initRes.body.boardId, parcelId, 'New Land Chat board MUST be anchored to GLAND-* parcelId');
+
+    const encMsg = await chatCrypto.encryptChatMessage({
+      roomKeyB64: roomKey,
+      sculptureId: parcelId,
+      keyEpoch: 1,
+      senderSub: owner.user.id,
+      identity: ownerId,
+      text: 'Hello strictly from Land Chat!',
+      authorName: '@landonlyowner',
+      authorUsername: 'landonlyowner'
+    });
+    const postRes = await apiJson(`/api/lands/${parcelId}/chat/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        ...encMsg,
+        sightProof: await makeSight(ownerId, parcelId, parcelId, lat, lng),
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(postRes.status, 200, JSON.stringify(postRes.body));
+    assert.equal(postRes.body.boardId, parcelId);
+
+    const enterRes = await apiJson(`/api/lands/${parcelId}/chat/enter`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        requesterPubFp: ownerId.pubFingerprint,
+        sightProof: await makeSight(ownerId, parcelId, parcelId, lat, lng),
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(enterRes.status, 200);
+    assert.equal(enterRes.body.boardId, parcelId);
+    assert.equal(enterRes.body.messages.length, 1);
+  });
+
+  test('6. Zero-knowledge cross-device chat key backup (Recovery PIN + Passkey PRF) restores identity & past messages on a new phone', async () => {
+    const lat = 39.7575;
+    const lng = -121.8675;
+    const owner = await loginDevUser('backup-owner@spray.test', 'Backup Owner', 'backupowner');
+
+    const pub = await apiJson('/api/sculptures/publish', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        title: 'Vault Monument',
+        description: 'Tests zero-knowledge cross-device key backup.',
+        voxels: [
+          { x: 0, y: 0, z: 0, color: '#00f5d4', material: 'neon' },
+          { x: 0, y: 0.05, z: 0, color: '#ff3e7f', material: 'matte' },
+          { x: 0, y: 0.1, z: 0, color: '#ffd166', material: 'glass' }
+        ],
+        location: { lat, lng, accuracy: 6, altitude: 22 },
+        proofOfLocation: makeValidPol(lat, lng),
+        deviceProfile: { isMobile: true, hasCamera: true, screenWidth: 390, screenHeight: 844 },
+        termsAccepted: true
+      })
+    });
+    assert.equal(pub.status, 201);
+    const parcelId = pub.body.sculpture.parcelId;
+
+    // 1) Server strictly rejects plaintext secrets/PINs
+    const rejectPlain = await apiJson('/api/chat/key-backup', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify({
+        pin: '123456',
+        wrapMethod: 'pin-pbkdf2',
+        saltB64: 'c2FsdA==',
+        ivB64: 'aXY=',
+        ciphertextB64: 'Y3Q=',
+        aadJson: '{}'
+      })
+    });
+    assert.equal(rejectPlain.status, 400);
+
+    // 2) Phone A initializes Land Chat, posts a secret message, and uploads a PIN-encrypted backup
+    globalThis.localStorage.clear();
+    const phoneAId = await chatCrypto.getOrCreateDeviceIdentity(owner.user.id);
+    const roomKey = chatCrypto.generateRoomKeyB64();
+    chatCrypto.saveLocalRoomKey(owner.user.id, parcelId, 1, roomKey);
+
+    const { roomKeyCommit } = await chatCrypto.computeRoomPossessionProof(roomKey, parcelId, 1);
+    const selfWrap = await chatCrypto.wrapRoomKeyForRecipient({
+      roomKeyB64: roomKey,
+      sculptureId: parcelId,
+      keyEpoch: 1,
+      recipientEcdhPubJwk: phoneAId.ecdhPublicJwk,
+      recipientPubFp: phoneAId.pubFingerprint,
+      grantorIdentity: phoneAId
+    });
+    const initRes = await apiJson(`/api/lands/${parcelId}/chat/init`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        ownerEcdhPubJwk: phoneAId.ecdhPublicJwk,
+        ownerSignPubJwk: phoneAId.signPublicJwk,
+        ownerPubFp: phoneAId.pubFingerprint,
+        selfGrantEnvelope: selfWrap.wrappedKeyJson,
+        selfGrantSig: selfWrap.grantSig,
+        roomKeyCommit,
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(initRes.status, 200);
+
+    const secretMsg = 'Restored cleanly on brand-new phone via zero-knowledge PIN!';
+    const encMsg = await chatCrypto.encryptChatMessage({
+      roomKeyB64: roomKey,
+      sculptureId: parcelId,
+      keyEpoch: 1,
+      senderSub: owner.user.id,
+      identity: phoneAId,
+      text: secretMsg,
+      authorName: '@backupowner',
+      authorUsername: 'backupowner'
+    });
+    const postRes = await apiJson(`/api/lands/${parcelId}/chat/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        ...encMsg,
+        sightProof: await makeSight(phoneAId, parcelId, parcelId, lat, lng),
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(postRes.status, 200);
+
+    const recoveryPin = 'spray-vault-9942';
+    const vaultPayload = await chatCrypto.exportLocalChatVaultPayload(owner.user.id);
+    const encryptedPinBackup = await chatCrypto.encryptChatKeyBackup({
+      userId: owner.user.id,
+      vaultPayload,
+      wrapMethod: 'pin-pbkdf2',
+      recoveryPin
+    });
+    assert.ok(!JSON.stringify(encryptedPinBackup).includes(recoveryPin), 'PIN must never appear in backup payload');
+    assert.ok(!JSON.stringify(encryptedPinBackup).includes(roomKey), 'Room key must never appear in plaintext');
+
+    const saveRes = await apiJson('/api/chat/key-backup', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${owner.token}` },
+      body: JSON.stringify(encryptedPinBackup)
+    });
+    assert.equal(saveRes.status, 200, JSON.stringify(saveRes.body));
+    assert.equal(saveRes.body.hasBackup, true);
+
+    // 3) Verify Passkey PRF encrypt/decrypt round-trip as well
+    const fakePrfSecret = crypto.getRandomValues(new Uint8Array(32));
+    const prfEncrypted = await chatCrypto.encryptChatKeyBackup({
+      userId: owner.user.id,
+      vaultPayload,
+      wrapMethod: 'passkey-prf',
+      prfBytes: fakePrfSecret,
+      prfCredentialId: 'cred-demo-123'
+    });
+    const prfDecrypted = await chatCrypto.decryptChatKeyBackup({
+      userId: owner.user.id,
+      backup: prfEncrypted,
+      prfBytes: fakePrfSecret
+    });
+    assert.equal(prfDecrypted.pubFingerprint, phoneAId.pubFingerprint);
+    assert.equal(prfDecrypted.roomKeys[0].roomKeyB64, roomKey);
+
+    // Wrong PIN must fail decryption
+    await assert.rejects(() =>
+      chatCrypto.decryptChatKeyBackup({
+        userId: owner.user.id,
+        backup: saveRes.body.backup,
+        recoveryPin: 'wrong-pin-0000'
+      })
+    );
+
+    // 4) Simulate brand-new Phone B (cleared localStorage -> new fingerprint!) opening SculptureChatDrawer
+    globalThis.localStorage.clear();
+    const { default: SculptureChatDrawer } = await loadJsxModule(
+      'client/src/components/SculptureChatDrawer.jsx'
+    );
+
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      const targetUrl = u.startsWith('http') ? u : `${baseUrl}${u}`;
+      const headers = new Headers(init.headers || {});
+      headers.set('Authorization', `Bearer ${owner.token}`);
+      headers.set('User-Agent', mobileUa);
+      return origFetch(targetUrl, { ...init, headers });
+    };
+
+    try {
+      const view = RTL.render(
+        React.createElement(SculptureChatDrawer, {
+          sculpture: {
+            id: parcelId,
+            parcelId,
+            parcelName: 'Vault Land',
+            landDescription: 'Private test land.',
+            creatorSub: owner.user.id,
+            creatorUsername: 'backupowner',
+            isParcelChat: true,
+            isLandChatTarget: true,
+            distanceMeters: 1.5
+          },
+          user: { id: owner.user.id, username: 'backupowner' },
+          location: { lat, lng, altitude: 22 },
+          cameraReady: true,
+          onRequestLogin: () => {},
+          onClose: () => {}
+        })
+      );
+
+      // Phone B initially lands on locked state with the zero-knowledge Restore Backup card!
+      await RTL.waitFor(() => {
+        assert.ok(view.getByTestId('chat-backup-restore-card'));
+      });
+
+      RTL.fireEvent.change(view.getByTestId('chat-backup-restore-pin-input'), {
+        target: { value: recoveryPin }
+      });
+      RTL.fireEvent.click(view.getByTestId('chat-backup-restore-submit-btn'));
+
+      // After restoring PIN backup, Phone B immediately decrypts Phone A's past message with zero epoch reset!
+      await RTL.waitFor(
+        () => {
+          const bubbles = view.getAllByTestId('chat-bubble');
+          assert.equal(bubbles.length, 1);
+          assert.ok(bubbles[0].textContent.includes(secretMsg));
+        },
+        { timeout: 5000 }
+      );
+
+      const restoredId = await chatCrypto.getOrCreateDeviceIdentity(owner.user.id);
+      assert.equal(restoredId.pubFingerprint, phoneAId.pubFingerprint);
+      cleanup();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 5) Delete backup removes server row cleanly
+    const delRes = await apiJson('/api/chat/key-backup', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${owner.token}` }
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(delRes.body.hasBackup, false);
+  });
+
+  test('7. Cursor pagination ("Load older messages") pages cleanly through deep Land Chat history in API and UI', async () => {
+    const lat = 39.7635;
+    const lng = -121.8735;
+    const owner = await loginDevUser('paginate-owner@spray.test', 'Paginate Owner', 'paginateowner');
+
+    const pub = await apiJson('/api/sculptures/publish', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        title: 'Archive Tower',
+        description: 'Tests Load Older Messages cursor pagination.',
+        voxels: [
+          { x: 0, y: 0, z: 0, color: '#00f5d4', material: 'neon' },
+          { x: 0, y: 0.05, z: 0, color: '#ff3e7f', material: 'matte' },
+          { x: 0, y: 0.1, z: 0, color: '#ffd166', material: 'glass' }
+        ],
+        location: { lat, lng, accuracy: 6, altitude: 22 },
+        proofOfLocation: makeValidPol(lat, lng),
+        deviceProfile: { isMobile: true, hasCamera: true, screenWidth: 390, screenHeight: 844 },
+        termsAccepted: true
+      })
+    });
+    assert.equal(pub.status, 201);
+    const parcelId = pub.body.sculpture.parcelId;
+
+    globalThis.localStorage.clear();
+    const ownerId = await chatCrypto.getOrCreateDeviceIdentity(owner.user.id);
+    const roomKey = chatCrypto.generateRoomKeyB64();
+    chatCrypto.saveLocalRoomKey(owner.user.id, parcelId, 1, roomKey);
+
+    const { roomKeyCommit } = await chatCrypto.computeRoomPossessionProof(roomKey, parcelId, 1);
+    const selfWrap = await chatCrypto.wrapRoomKeyForRecipient({
+      roomKeyB64: roomKey,
+      sculptureId: parcelId,
+      keyEpoch: 1,
+      recipientEcdhPubJwk: ownerId.ecdhPublicJwk,
+      recipientPubFp: ownerId.pubFingerprint,
+      grantorIdentity: ownerId
+    });
+    const initRes = await apiJson(`/api/lands/${parcelId}/chat/init`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        ownerEcdhPubJwk: ownerId.ecdhPublicJwk,
+        ownerSignPubJwk: ownerId.signPublicJwk,
+        ownerPubFp: ownerId.pubFingerprint,
+        selfGrantEnvelope: selfWrap.wrappedKeyJson,
+        selfGrantSig: selfWrap.grantSig,
+        roomKeyCommit,
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(initRes.status, 200);
+
+    // Insert 15 real E2EE messages in chronological order
+    const insertMsg = db.prepare(
+      `INSERT INTO sculpture_chat_messages (
+        id, sculpture_id, key_epoch, sender_sub, sender_pub_fp, sender_sign_pub_jwk,
+        iv_b64, ciphertext_b64, aad_json, signature_b64, created_at
+      ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const baseMs = Date.parse('2026-12-05T10:00:00.000Z');
+    const createdIds = [];
+    for (let i = 1; i <= 15; i += 1) {
+      const enc = await chatCrypto.encryptChatMessage({
+        roomKeyB64: roomKey,
+        sculptureId: parcelId,
+        keyEpoch: 1,
+        senderSub: owner.user.id,
+        identity: ownerId,
+        text: `History post #${i}`,
+        authorName: '@paginateowner',
+        authorUsername: 'paginateowner'
+      });
+      createdIds.push(enc.id);
+      insertMsg.run(
+        enc.id,
+        parcelId,
+        owner.user.id,
+        enc.senderPubFp,
+        JSON.stringify(enc.senderSignPubJwk),
+        enc.ivB64,
+        enc.ciphertextB64,
+        enc.aadJson,
+        enc.signatureB64,
+        new Date(baseMs + i * 60_000).toISOString()
+      );
+    }
+
+    // Backend cursor pagination with limit=6 -> Page 1: #10..#15, Page 2: #4..#9, Page 3: #1..#3
+    const p1 = await apiJson(`/api/lands/${parcelId}/chat/enter`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        requesterPubFp: ownerId.pubFingerprint,
+        sightProof: await makeSight(ownerId, parcelId, parcelId, lat, lng),
+        limit: 6,
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(p1.status, 200);
+    assert.equal(p1.body.totalMessageCount, 15);
+    assert.equal(p1.body.messages.length, 6);
+    assert.equal(p1.body.hasMoreOlder, true);
+    assert.deepEqual(
+      p1.body.messages.map((m) => m.id),
+      createdIds.slice(9, 15)
+    );
+
+    const p2 = await apiJson(`/api/lands/${parcelId}/chat/enter`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        requesterPubFp: ownerId.pubFingerprint,
+        sightProof: await makeSight(ownerId, parcelId, parcelId, lat, lng),
+        limit: 6,
+        beforeCreatedAt: p1.body.oldestCursor.createdAt,
+        beforeId: p1.body.oldestCursor.id,
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(p2.status, 200);
+    assert.equal(p2.body.messages.length, 6);
+    assert.equal(p2.body.hasMoreOlder, true);
+    assert.deepEqual(
+      p2.body.messages.map((m) => m.id),
+      createdIds.slice(3, 9)
+    );
+
+    const p3 = await apiJson(`/api/lands/${parcelId}/chat/enter`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${owner.token}`, 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        requesterPubFp: ownerId.pubFingerprint,
+        sightProof: await makeSight(ownerId, parcelId, parcelId, lat, lng),
+        limit: 6,
+        beforeCreatedAt: p2.body.oldestCursor.createdAt,
+        beforeId: p2.body.oldestCursor.id,
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(p3.status, 200);
+    assert.equal(p3.body.messages.length, 3);
+    assert.equal(p3.body.hasMoreOlder, false);
+    assert.deepEqual(
+      p3.body.messages.map((m) => m.id),
+      createdIds.slice(0, 3)
+    );
+
+    // UI test: clicking "↑ Load older messages" prepends older page and hides button once all loaded
+    const { default: SculptureChatDrawer } = await loadJsxModule(
+      'client/src/components/SculptureChatDrawer.jsx'
+    );
+    let enterCallNum = 0;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u.includes('/chat/enter')) {
+        enterCallNum += 1;
+        const bodyObj = init?.body ? JSON.parse(String(init.body)) : {};
+        const pagedPayload = { ...bodyObj, limit: 10 };
+        const headers = new Headers(init.headers || {});
+        headers.set('Authorization', `Bearer ${owner.token}`);
+        headers.set('User-Agent', mobileUa);
+        return origFetch(`${baseUrl}/api/lands/${parcelId}/chat/enter`, {
+          ...init,
+          headers,
+          body: JSON.stringify(pagedPayload)
+        });
+      }
+      const targetUrl = u.startsWith('http') ? u : `${baseUrl}${u}`;
+      const headers = new Headers(init.headers || {});
+      headers.set('Authorization', `Bearer ${owner.token}`);
+      headers.set('User-Agent', mobileUa);
+      return origFetch(targetUrl, { ...init, headers });
+    };
+
+    try {
+      const view = RTL.render(
+        React.createElement(SculptureChatDrawer, {
+          sculpture: {
+            id: parcelId,
+            parcelId,
+            parcelName: 'Archive Land',
+            creatorSub: owner.user.id,
+            creatorUsername: 'paginateowner',
+            isParcelChat: true,
+            isLandChatTarget: true,
+            distanceMeters: 2
+          },
+          user: { id: owner.user.id, username: 'paginateowner' },
+          location: { lat, lng, altitude: 22 },
+          cameraReady: true,
+          onRequestLogin: () => {},
+          onClose: () => {}
+        })
+      );
+
+      await RTL.waitFor(() => {
+        assert.equal(view.getAllByTestId('chat-bubble').length, 10);
+        assert.ok(view.getByTestId('chat-load-older-btn'));
+      });
+
+      RTL.fireEvent.click(view.getByTestId('chat-load-older-btn'));
+
+      await RTL.waitFor(() => {
+        assert.equal(view.getAllByTestId('chat-bubble').length, 15);
+        assert.equal(view.queryByTestId('chat-load-older-btn'), null);
+      });
+
+      const texts = view.getAllByTestId('chat-bubble').map((el) => el.textContent || '');
+      assert.ok(texts[0].includes('History post #1'), `First message should be #1, got: ${texts[0]}`);
+      assert.ok(texts[14].includes('History post #15'), `Last message should be #15, got: ${texts[14]}`);
+      assert.ok(enterCallNum >= 2);
+      cleanup();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

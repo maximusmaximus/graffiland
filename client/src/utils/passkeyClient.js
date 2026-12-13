@@ -97,3 +97,60 @@ export async function requestPasskeyAssertion(challengeB64Url, allowedCredential
     signature: bufferToB64Url(assertResp.signature)
   };
 }
+
+/**
+ * Derives deterministic 32-byte client-side key material via the WebAuthn PRF extension
+ * for zero-knowledge cross-device Land Chat key backup/restore.
+ * Throws a clear message if the current authenticator/browser does not support PRF.
+ */
+export async function derivePasskeyPrfKeyMaterial({ saltBytes, allowedCredentialIds = [] }) {
+  if (!isWebAuthnSupported()) {
+    throw new Error('Hardware Passkeys are not supported on this browser. Use a Recovery PIN instead.');
+  }
+  const salt = saltBytes instanceof Uint8Array ? saltBytes : new Uint8Array(saltBytes || 0);
+  if (salt.byteLength < 16) {
+    throw new Error('Valid 16+ byte backup salt is required for Passkey unlock.');
+  }
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  /** @type {PublicKeyCredentialDescriptor[]} */
+  const allowCredentials = Array.isArray(allowedCredentialIds)
+    ? allowedCredentialIds
+        .filter(Boolean)
+        .map((id) => ({ type: /** @type {const} */ ('public-key'), id: b64UrlToUint8(id) }))
+    : [];
+
+  const assertion = /** @type {PublicKeyCredential | null} */ (
+    await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        ...(allowCredentials.length > 0 ? { allowCredentials } : {}),
+        userVerification: 'required',
+        timeout: 60000,
+        extensions: /** @type {any} */ ({
+          prf: {
+            eval: {
+              first: salt
+            }
+          }
+        })
+      }
+    })
+  );
+  if (!assertion) {
+    throw new Error('Passkey verification was cancelled.');
+  }
+  const extResults =
+    typeof assertion.getClientExtensionResults === 'function'
+      ? /** @type {any} */ (assertion.getClientExtensionResults())
+      : null;
+  const prfFirst = extResults?.prf?.results?.first;
+  if (!prfFirst || prfFirst.byteLength < 16) {
+    throw new Error(
+      'This browser or passkey does not support PRF encryption yet. Use a Recovery PIN instead — it works on every phone and browser.'
+    );
+  }
+  return {
+    credentialId: assertion.id || bufferToB64Url(assertion.rawId),
+    prfBytes: new Uint8Array(prfFirst)
+  };
+}

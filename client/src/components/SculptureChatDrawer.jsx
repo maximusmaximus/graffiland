@@ -31,13 +31,18 @@ import {
 } from '../utils/visualViewportMetrics.js';
 import { scrollFieldInsideContainer } from '../utils/virtualKeyboardOverlay.js';
 import {
+  CHAT_BACKUP_MIN_PIN_LEN,
   computeRoomPossessionProof,
+  decryptChatKeyBackup,
   decryptChatMessage,
   decryptPinnedIpfsBatch,
+  encryptChatKeyBackup,
   encryptChatMessage,
   encryptPinnedIpfsBatch,
+  exportLocalChatVaultPayload,
   generateRoomKeyB64,
   getOrCreateDeviceIdentity,
+  importLocalChatVaultPayload,
   listAllLocalRoomKeysForUserAsync,
   loadLocalRoomKeyAsync,
   removeLocalRoomKey,
@@ -49,6 +54,7 @@ import {
   wrapRoomKeyForRecipient,
   wrapRoomKeyWithClue
 } from '../utils/chatCrypto.js';
+import { derivePasskeyPrfKeyMaterial, isWebAuthnSupported } from '../utils/passkeyClient.js';
 import { EmojiInput } from './EmojiField.jsx';
 import { GlobalNotificationBell } from './NotificationCenter.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
@@ -76,8 +82,25 @@ export default function SculptureChatDrawer({
   const [roomKeyB64, setRoomKeyB64] = useState('');
   const [messages, setMessages] = useState([]);
   const [unreadablePriorCount, setUnreadablePriorCount] = useState(0);
+  const [hasMoreOlder, setHasMoreOlder] = useState(false);
+  const [oldestCursor, setOldestCursor] = useState(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [pendingGrants, setPendingGrants] = useState([]);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Zero-knowledge cross-device chat key backup state
+  const [keyBackupState, setKeyBackupState] = useState({
+    loaded: false,
+    hasBackup: false,
+    backup: null,
+    passkeyCredentialIds: []
+  });
+  const [backupMode, setBackupMode] = useState(''); // '' | 'setup-pin' | 'restore-pin'
+  const [backupPinInput, setBackupPinInput] = useState('');
+  const [backupPinConfirm, setBackupPinConfirm] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState('');
+  const [backupStatusMsg, setBackupStatusMsg] = useState('');
 
   const [pinMeta, setPinMeta] = useState(initialPinData?.meta || sculpture.pinSummary || null);
   const [pinnedItems, setPinnedItems] = useState(initialPinData?.pins || []);
@@ -121,6 +144,8 @@ export default function SculptureChatDrawer({
   const syncSeqRef = useRef(0);
   const latestAppliedSeqRef = useRef(0);
   const keyMapRef = useRef(new Map());
+  const olderMessagesRef = useRef([]);
+  const skipNextAutoScrollRef = useRef(false);
   const mountedRef = useRef(true);
   const lastUnlockedSeqRef = useRef(Number(initialPinData?.batchSeq || 0));
   const sightRef = useRef(initialSightProof);
@@ -282,19 +307,50 @@ export default function SculptureChatDrawer({
     }
   }, []);
 
+  const landChatRouteId = String(sculpture?.parcelId || '').trim() || sculpture.id;
+
   useEffect(() => {
-    boardIdRef.current = sculpture.id;
+    boardIdRef.current = landChatRouteId;
     sightRef.current = initialSightProof;
     reqSentRef.current = false;
     autoInitRef.current = false;
     pinAttemptedRef.current = false;
     latestAppliedSeqRef.current = 0;
     keyMapRef.current = new Map();
+    olderMessagesRef.current = [];
+    skipNextAutoScrollRef.current = false;
     setUnreadablePriorCount(0);
-  }, [initialSightProof, sculpture.id]);
+    setHasMoreOlder(false);
+    setOldestCursor(null);
+    setLoadingOlder(false);
+  }, [initialSightProof, landChatRouteId, sculpture.id]);
 
-  const activeBoardId = entered?.board?.sculptureId || entered?.boardId || sculpture.id;
+  const activeBoardId = entered?.board?.sculptureId || entered?.boardId || landChatRouteId;
   const chatCooldown = useActionCooldown('chat_message');
+
+  const refreshKeyBackupState = useCallback(async () => {
+    if (!user?.id || typeof api.getChatKeyBackup !== 'function') return null;
+    try {
+      const res = await api.getChatKeyBackup();
+      if (!mountedRef.current) return null;
+      const next = {
+        loaded: true,
+        hasBackup: Boolean(res?.hasBackup && res?.backup),
+        backup: res?.backup || null,
+        passkeyCredentialIds: Array.isArray(res?.passkeyCredentialIds)
+          ? res.passkeyCredentialIds
+          : []
+      };
+      setKeyBackupState(next);
+      return next;
+    } catch {
+      return null;
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    refreshKeyBackupState();
+  }, [refreshKeyBackupState]);
 
   const buildFreshSightProof = useCallback(
     async (idObj) => {
@@ -334,12 +390,12 @@ export default function SculptureChatDrawer({
 
   const autoWrapPendingGrants = useCallback(
     async (activeKeyOrMap, activeIdentity, targetBoardId = null) => {
-      const roomId = targetBoardId || boardIdRef.current || sculpture.id;
+      const roomId = targetBoardId || boardIdRef.current || landChatRouteId;
       const hasAnyKey =
         activeKeyOrMap instanceof Map ? activeKeyOrMap.size > 0 : Boolean(activeKeyOrMap);
       if (!hasAnyKey || !activeIdentity || !roomId) return;
       try {
-        const res = await api.listSculpturePendingGrants(roomId);
+        const res = await api.listLandPendingGrants(landChatRouteId);
         const list = res.grants || [];
         setPendingGrants(list);
         for (const reqGrant of list) {
@@ -360,7 +416,7 @@ export default function SculptureChatDrawer({
               recipientPubFp: reqGrant.requesterPubFp,
               grantorIdentity: activeIdentity
             });
-            await api.submitSculptureChatGrant(grantBoardId, {
+            await api.submitLandChatGrant(landChatRouteId, {
               targetGrantId: reqGrant.id,
               wrappedKeyJson,
               grantorEcdhPubJwk: activeIdentity.ecdhPublicJwk,
@@ -370,14 +426,14 @@ export default function SculptureChatDrawer({
           }
         }
         if (list.length > 0) {
-          const refreshed = await api.listSculpturePendingGrants(roomId);
+          const refreshed = await api.listLandPendingGrants(landChatRouteId);
           setPendingGrants(refreshed.grants || []);
         }
       } catch {
         // non-fatal background check
       }
     },
-    [sculpture.id]
+    [landChatRouteId]
   );
 
   const syncPinnedBatch = useCallback(
@@ -501,14 +557,14 @@ export default function SculptureChatDrawer({
       if (!mountedRef.current || seq < latestAppliedSeqRef.current) return;
       setIdentity(idObj);
       const freshSight = await buildFreshSightProof(idObj);
-      let res = await api.enterSculptureChat(sculpture.id, {
+      let res = await api.enterLandChat(landChatRouteId, {
         requesterPubFp: idObj.pubFingerprint,
         sightProof: freshSight,
         deviceProfile: { isMobile: true }
       });
 
       // Automatically join/initialize the land's shared chatbox on selection so the selector is immediately part of it
-      const resolvedInitId = res.board?.sculptureId || res.boardId || sculpture.id;
+      const resolvedInitId = res.board?.sculptureId || res.boardId || landChatRouteId;
       if (!res.initialized && !autoInitRef.current) {
         autoInitRef.current = true;
         try {
@@ -523,7 +579,7 @@ export default function SculptureChatDrawer({
             recipientPubFp: idObj.pubFingerprint,
             grantorIdentity: idObj
           });
-          const initRes = await api.initSculptureChat(resolvedInitId, {
+          const initRes = await api.initLandChat(landChatRouteId, {
             ownerEcdhPubJwk: idObj.ecdhPublicJwk,
             ownerSignPubJwk: idObj.signPublicJwk,
             ownerPubFp: idObj.pubFingerprint,
@@ -539,14 +595,14 @@ export default function SculptureChatDrawer({
           if (!serverCommit || serverCommit === roomKeyCommit.toLowerCase()) {
             saveLocalRoomKey(user.id, confirmedBoardId, confirmedEpoch, keyB64);
           }
-          res = await api.enterSculptureChat(confirmedBoardId, {
+          res = await api.enterLandChat(landChatRouteId, {
             requesterPubFp: idObj.pubFingerprint,
             sightProof: freshSight,
             deviceProfile: { isMobile: true }
           });
         } catch {
           // Another user may have initialized concurrently; re-enter cleanly
-          res = await api.enterSculptureChat(sculpture.id, {
+          res = await api.enterLandChat(landChatRouteId, {
             requesterPubFp: idObj.pubFingerprint,
             sightProof: freshSight,
             deviceProfile: { isMobile: true }
@@ -556,10 +612,14 @@ export default function SculptureChatDrawer({
 
       if (!mountedRef.current || seq < latestAppliedSeqRef.current) return;
 
-      const canonicalBoardId = res.board?.sculptureId || res.boardId || sculpture.id;
+      const canonicalBoardId = res.board?.sculptureId || res.boardId || landChatRouteId;
       boardIdRef.current = canonicalBoardId;
       setEntered(res);
       setErrorMsg('');
+
+      if (res.hasKeyBackup) {
+        refreshKeyBackupState();
+      }
 
       await syncPinnedBatch(res, idObj, freshSight);
 
@@ -568,9 +628,12 @@ export default function SculptureChatDrawer({
       if (!res.initialized || !res.board) {
         latestAppliedSeqRef.current = seq;
         keyMapRef.current = new Map();
+        olderMessagesRef.current = [];
         setRoomKeyB64('');
         setMessages([]);
         setUnreadablePriorCount(0);
+        setHasMoreOlder(false);
+        setOldestCursor(null);
         return;
       }
 
@@ -578,6 +641,7 @@ export default function SculptureChatDrawer({
       const relatedIds = new Set(
         [
           canonicalBoardId,
+          landChatRouteId,
           sculpture.id,
           ...(Array.isArray(res.relatedBoardIds) ? res.relatedBoardIds : [])
         ].filter(Boolean)
@@ -695,7 +759,7 @@ export default function SculptureChatDrawer({
       if (!activeKey && !myDeviceGrant && !reqSentRef.current && !chatAdminCoolingDown) {
         reqSentRef.current = true;
         await api
-          .requestSculptureChatGrant(canonicalBoardId, {
+          .requestLandChatGrant(landChatRouteId, {
             requesterEcdhPubJwk: idObj.ecdhPublicJwk,
             requesterSignPubJwk: idObj.signPublicJwk,
             requesterPubFp: idObj.pubFingerprint,
@@ -749,7 +813,17 @@ export default function SculptureChatDrawer({
       latestAppliedSeqRef.current = seq;
       keyMapRef.current = keyMap;
       setRoomKeyB64(activeKey);
-      setMessages(decList);
+
+      // Preserve any older paginated messages already loaded by the user across background polls
+      if (olderMessagesRef.current.length > 0) {
+        const latestIds = new Set(decList.map((m) => m.id));
+        const keptOlder = olderMessagesRef.current.filter((m) => !latestIds.has(m.id));
+        setMessages([...keptOlder, ...decList]);
+      } else {
+        setMessages(decList);
+        setHasMoreOlder(Boolean(res.hasMoreOlder));
+        setOldestCursor(res.oldestCursor || null);
+      }
       setUnreadablePriorCount(priorUnreadable);
 
       if ((activeKey || keyMap.size > 0) && res.pendingRequestsCount > 0 && !chatAdminCoolingDown) {
@@ -759,7 +833,7 @@ export default function SculptureChatDrawer({
       }
     } catch (err) {
       if (mountedRef.current) {
-        setErrorMsg(err.message || 'Unable to verify AR camera sight for chat');
+        setErrorMsg(err.message || 'Unable to verify AR camera presence for chat');
       }
     } finally {
       syncInFlightRef.current = false;
@@ -767,7 +841,15 @@ export default function SculptureChatDrawer({
         setLoading(false);
       }
     }
-  }, [autoWrapPendingGrants, buildFreshSightProof, sculpture.id, syncPinnedBatch, user]);
+  }, [
+    autoWrapPendingGrants,
+    buildFreshSightProof,
+    landChatRouteId,
+    refreshKeyBackupState,
+    sculpture.id,
+    syncPinnedBatch,
+    user
+  ]);
 
   useEffect(() => {
     syncBoard();
@@ -779,6 +861,10 @@ export default function SculptureChatDrawer({
   }, [syncBoard]);
 
   useEffect(() => {
+    if (skipNextAutoScrollRef.current) {
+      skipNextAutoScrollRef.current = false;
+      return;
+    }
     scrollFeedToBottom(true);
   }, [messages.length, scrollFeedToBottom]);
 
@@ -836,7 +922,7 @@ export default function SculptureChatDrawer({
         grantorIdentity: identity
       });
       const freshSight = await buildFreshSightProof(identity);
-      const initRes = await api.initSculptureChat(roomId, {
+      const initRes = await api.initLandChat(landChatRouteId, {
         ownerEcdhPubJwk: identity.ecdhPublicJwk,
         ownerSignPubJwk: identity.signPublicJwk,
         ownerPubFp: identity.pubFingerprint,
@@ -888,7 +974,7 @@ export default function SculptureChatDrawer({
         grantorIdentity: identity
       });
       const freshSight = await buildFreshSightProof(identity);
-      await api.claimClueChatGrant(roomId, {
+      await api.claimClueLandChatGrant(landChatRouteId, {
         roomProofToken,
         requesterEcdhPubJwk: identity.ecdhPublicJwk,
         requesterSignPubJwk: identity.signPublicJwk,
@@ -934,7 +1020,7 @@ export default function SculptureChatDrawer({
         sightDistM: entered?.sight?.distanceMeters ?? null,
         altM: location?.altitude != null ? Math.round(location.altitude) : null
       });
-      const postRes = await api.postSculptureChatMessage(roomId, {
+      const postRes = await api.postLandChatMessage(landChatRouteId, {
         ...payload,
         sightProof: freshSight,
         deviceProfile: { isMobile: true }
@@ -1018,7 +1104,7 @@ export default function SculptureChatDrawer({
           clueAnswer: newClueAnswer
         });
       }
-      await api.updateSculptureChatClue(roomId, {
+      await api.updateLandChatClue(landChatRouteId, {
         cluePrompt: newCluePrompt.trim(),
         clueWrappedJson,
         deviceProfile: { isMobile: true }
@@ -1030,6 +1116,293 @@ export default function SculptureChatDrawer({
       setErrorMsg(err.message || 'Failed to update on-site clue');
     } finally {
       setSavingClue(false);
+    }
+  }
+
+  async function handleLoadOlderMessages() {
+    if (!user || !identity || !oldestCursor?.createdAt || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const freshSight = await buildFreshSightProof(identity);
+      const olderRes = await api.enterLandChat(landChatRouteId, {
+        requesterPubFp: identity.pubFingerprint,
+        sightProof: freshSight,
+        beforeCreatedAt: oldestCursor.createdAt,
+        beforeId: oldestCursor.id || '',
+        deviceProfile: { isMobile: true }
+      });
+
+      const canonicalBoardId = olderRes.board?.sculptureId || olderRes.boardId || activeBoardId;
+      const epoch = Number(olderRes.board?.keyEpoch || entered?.board?.keyEpoch || 1);
+      const keyMap = keyMapRef.current;
+
+      const decOlder = [];
+      let addedUnreadable = 0;
+      for (const rawMsg of olderRes.messages || []) {
+        const msgBoardId = rawMsg.sculptureId || canonicalBoardId;
+        const msgEpoch = Number(rawMsg.keyEpoch || epoch);
+        const msgKey =
+          keyMap.get(`${msgBoardId}:${msgEpoch}`) ||
+          (msgBoardId === canonicalBoardId && msgEpoch === epoch ? roomKeyB64 : '');
+        if (!msgKey) {
+          addedUnreadable += 1;
+          continue;
+        }
+        try {
+          const plain = await decryptChatMessage({
+            msg: rawMsg,
+            roomKeyB64: msgKey,
+            sculptureId: msgBoardId
+          });
+          decOlder.push(plain);
+        } catch {
+          addedUnreadable += 1;
+        }
+      }
+
+      if (!mountedRef.current) return;
+      const feedEl = feedRef.current;
+      const prevScrollHeight = feedEl?.scrollHeight || 0;
+
+      const existingIds = new Set([
+        ...olderMessagesRef.current.map((m) => m.id),
+        ...messages.map((m) => m.id)
+      ]);
+      const uniqueOlder = decOlder.filter((m) => !existingIds.has(m.id));
+      if (uniqueOlder.length > 0) {
+        olderMessagesRef.current = [...uniqueOlder, ...olderMessagesRef.current];
+        skipNextAutoScrollRef.current = true;
+        setMessages((prev) => {
+          const prevIds = new Set(prev.map((m) => m.id));
+          const toPrepend = uniqueOlder.filter((m) => !prevIds.has(m.id));
+          return [...toPrepend, ...prev];
+        });
+        requestAnimationFrame(() => {
+          const curFeed = feedRef.current;
+          if (curFeed && prevScrollHeight > 0) {
+            curFeed.scrollTop += Math.max(0, curFeed.scrollHeight - prevScrollHeight);
+          }
+        });
+      }
+      if (addedUnreadable > 0) {
+        setUnreadablePriorCount((c) => c + addedUnreadable);
+      }
+      setHasMoreOlder(Boolean(olderRes.hasMoreOlder));
+      setOldestCursor(olderRes.oldestCursor || null);
+    } catch (err) {
+      if (mountedRef.current) {
+        setErrorMsg(err.message || 'Could not load older messages');
+      }
+    } finally {
+      if (mountedRef.current) {
+        setLoadingOlder(false);
+      }
+    }
+  }
+
+  async function handleSaveBackupWithPin(e) {
+    e.preventDefault();
+    if (!user?.id) return;
+    setBackupError('');
+    setBackupStatusMsg('');
+    const pin = backupPinInput.trim();
+    if (pin.length < CHAT_BACKUP_MIN_PIN_LEN) {
+      setBackupError(`Use at least ${CHAT_BACKUP_MIN_PIN_LEN} characters for your Recovery PIN.`);
+      return;
+    }
+    if (backupPinConfirm && pin !== backupPinConfirm.trim()) {
+      setBackupError('Recovery PIN confirmation does not match.');
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      const vaultPayload = await exportLocalChatVaultPayload(user.id);
+      const encrypted = await encryptChatKeyBackup({
+        userId: user.id,
+        vaultPayload,
+        wrapMethod: 'pin-pbkdf2',
+        recoveryPin: pin
+      });
+      const saved = await api.saveChatKeyBackup(encrypted);
+      if (!mountedRef.current) return;
+      setKeyBackupState((prev) => ({
+        ...prev,
+        loaded: true,
+        hasBackup: Boolean(saved?.hasBackup && saved?.backup),
+        backup: saved?.backup || encrypted
+      }));
+      setBackupPinInput('');
+      setBackupPinConfirm('');
+      setBackupMode('');
+      setBackupStatusMsg(
+        `Encrypted backup saved (${vaultPayload.keyCount} land ${
+          vaultPayload.keyCount === 1 ? 'key' : 'keys'
+        }).`
+      );
+      notifySettingsSaved('☁️ Encrypted Land Chat key backup saved!');
+    } catch (err) {
+      if (mountedRef.current) {
+        setBackupError(err.message || 'Could not save encrypted key backup.');
+      }
+    } finally {
+      if (mountedRef.current) setBackupBusy(false);
+    }
+  }
+
+  async function handleSaveBackupWithPasskey() {
+    if (!user?.id) return;
+    setBackupError('');
+    setBackupStatusMsg('');
+    setBackupBusy(true);
+    try {
+      const saltBytes = crypto.getRandomValues(new Uint8Array(32));
+      const { credentialId, prfBytes } = await derivePasskeyPrfKeyMaterial({
+        saltBytes,
+        allowedCredentialIds: keyBackupState.passkeyCredentialIds || []
+      });
+      const vaultPayload = await exportLocalChatVaultPayload(user.id);
+      let saltBin = '';
+      for (let i = 0; i < saltBytes.length; i += 1) saltBin += String.fromCharCode(saltBytes[i]);
+      const encrypted = await encryptChatKeyBackup({
+        userId: user.id,
+        vaultPayload,
+        wrapMethod: 'passkey-prf',
+        prfBytes,
+        prfCredentialId: credentialId,
+        saltB64: btoa(saltBin)
+      });
+      const saved = await api.saveChatKeyBackup(encrypted);
+      if (!mountedRef.current) return;
+      setKeyBackupState((prev) => ({
+        ...prev,
+        loaded: true,
+        hasBackup: Boolean(saved?.hasBackup && saved?.backup),
+        backup: saved?.backup || encrypted
+      }));
+      setBackupMode('');
+      setBackupStatusMsg(
+        `Passkey-encrypted backup saved (${vaultPayload.keyCount} land ${
+          vaultPayload.keyCount === 1 ? 'key' : 'keys'
+        }).`
+      );
+      notifySettingsSaved('☁️ Passkey-protected Land Chat key backup saved!');
+    } catch (err) {
+      if (mountedRef.current) {
+        setBackupError(err.message || 'Passkey backup unavailable — use Recovery PIN instead.');
+      }
+    } finally {
+      if (mountedRef.current) setBackupBusy(false);
+    }
+  }
+
+  async function handleRestoreBackupWithPin(e) {
+    e.preventDefault();
+    if (!user?.id) return;
+    setBackupError('');
+    setBackupStatusMsg('');
+    setBackupBusy(true);
+    try {
+      const latest = keyBackupState.backup ? keyBackupState : await refreshKeyBackupState();
+      if (!latest?.backup) {
+        throw new Error('No cloud key backup found for this account.');
+      }
+      const vaultPayload = await decryptChatKeyBackup({
+        userId: user.id,
+        backup: latest.backup,
+        recoveryPin: backupPinInput
+      });
+      const restored = await importLocalChatVaultPayload(user.id, vaultPayload);
+      if (!mountedRef.current) return;
+      setBackupPinInput('');
+      setBackupMode('');
+      reqSentRef.current = false;
+      olderMessagesRef.current = [];
+      setBackupStatusMsg(
+        `Restored device key ${restored.pubFingerprint} + ${restored.restoredKeyCount} land ${
+          restored.restoredKeyCount === 1 ? 'key' : 'keys'
+        }.`
+      );
+      notifySettingsSaved('🔓 Chat history keys restored on this phone!');
+      await syncBoard({ force: true });
+    } catch (err) {
+      if (mountedRef.current) {
+        setBackupError(err.message || 'Could not restore encrypted key backup.');
+      }
+    } finally {
+      if (mountedRef.current) setBackupBusy(false);
+    }
+  }
+
+  async function handleRestoreBackupWithPasskey() {
+    if (!user?.id) return;
+    setBackupError('');
+    setBackupStatusMsg('');
+    setBackupBusy(true);
+    try {
+      const latest = keyBackupState.backup ? keyBackupState : await refreshKeyBackupState();
+      if (!latest?.backup) {
+        throw new Error('No cloud key backup found for this account.');
+      }
+      const saltBin = atob(String(latest.backup.saltB64 || ''));
+      const saltBytes = new Uint8Array(saltBin.length);
+      for (let i = 0; i < saltBin.length; i += 1) saltBytes[i] = saltBin.charCodeAt(i);
+      const allowedIds = Array.from(
+        new Set(
+          [latest.backup.prfCredentialId, ...(latest.passkeyCredentialIds || [])].filter(Boolean)
+        )
+      );
+      const { prfBytes } = await derivePasskeyPrfKeyMaterial({
+        saltBytes,
+        allowedCredentialIds: allowedIds
+      });
+      const vaultPayload = await decryptChatKeyBackup({
+        userId: user.id,
+        backup: latest.backup,
+        prfBytes
+      });
+      const restored = await importLocalChatVaultPayload(user.id, vaultPayload);
+      if (!mountedRef.current) return;
+      setBackupMode('');
+      reqSentRef.current = false;
+      olderMessagesRef.current = [];
+      setBackupStatusMsg(
+        `Restored device key ${restored.pubFingerprint} + ${restored.restoredKeyCount} land ${
+          restored.restoredKeyCount === 1 ? 'key' : 'keys'
+        }.`
+      );
+      notifySettingsSaved('🔓 Chat history keys restored via Passkey!');
+      await syncBoard({ force: true });
+    } catch (err) {
+      if (mountedRef.current) {
+        setBackupError(err.message || 'Could not restore key backup with Passkey.');
+      }
+    } finally {
+      if (mountedRef.current) setBackupBusy(false);
+    }
+  }
+
+  async function handleDeleteCloudBackup() {
+    if (!user?.id) return;
+    setBackupBusy(true);
+    setBackupError('');
+    setBackupStatusMsg('');
+    try {
+      await api.deleteChatKeyBackup();
+      if (!mountedRef.current) return;
+      setKeyBackupState((prev) => ({
+        ...prev,
+        loaded: true,
+        hasBackup: false,
+        backup: null
+      }));
+      setBackupMode('');
+      setBackupStatusMsg('Cloud key backup removed. Keys remain stored locally on this phone.');
+    } catch (err) {
+      if (mountedRef.current) {
+        setBackupError(err.message || 'Could not delete cloud key backup.');
+      }
+    } finally {
+      if (mountedRef.current) setBackupBusy(false);
     }
   }
 
@@ -1542,6 +1915,52 @@ export default function SculptureChatDrawer({
               </div>
             ) : !roomKeyB64 ? (
               <div className="chat-board-locked-wrap">
+                {(entered?.hasKeyBackup || keyBackupState.hasBackup) && (
+                  <div className="chat-board-clue-card chat-backup-card" data-testid="chat-backup-restore-card">
+                    <div className="chat-board-clue-title">
+                      <XeroIcon emoji="☁️" size={14} /> Restore Chat History from Backup
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4 }}>
+                      Your encrypted Land Chat key backup is ready. Unlock it on this phone to
+                      restore your identity key and decrypt all past messages immediately.
+                    </div>
+                    {keyBackupState.backup?.wrapMethod === 'passkey-prf' ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        data-testid="chat-backup-restore-passkey-btn"
+                        disabled={backupBusy}
+                        onClick={handleRestoreBackupWithPasskey}
+                      >
+                        <XeroIcon emoji="🛡️" size={14} />{' '}
+                        {backupBusy ? 'Restoring…' : 'Restore with Passkey'}
+                      </button>
+                    ) : (
+                      <form onSubmit={handleRestoreBackupWithPin} className="chat-board-inline-row">
+                        <input
+                          type="password"
+                          className="input"
+                          data-testid="chat-backup-restore-pin-input"
+                          value={backupPinInput}
+                          onChange={(e) => setBackupPinInput(e.target.value)}
+                          placeholder="Enter Recovery PIN / passphrase…"
+                          autoComplete="off"
+                          required
+                        />
+                        <button
+                          type="submit"
+                          className="btn btn-primary"
+                          data-testid="chat-backup-restore-submit-btn"
+                          disabled={backupBusy || !backupPinInput.trim()}
+                        >
+                          {backupBusy ? 'Restoring…' : 'Restore'}
+                        </button>
+                      </form>
+                    )}
+                    {backupError && <div className="chat-board-inline-err">{backupError}</div>}
+                    {backupStatusMsg && <div className="chat-backup-status-ok">{backupStatusMsg}</div>}
+                  </div>
+                )}
                 <div className="chat-board-empty-card">
                   <XeroIcon emoji="🔒" size={22} />
                   <strong>
@@ -1554,7 +1973,7 @@ export default function SculptureChatDrawer({
                   </strong>
                   <p>
                     {entered?.otherDeviceHasGrant
-                      ? 'This chat key lives on your other device or browser. Open SPRAY.LAND on that device to sync the key here automatically (keeping all past messages), answer the on-site clue, or start a fresh key on this phone.'
+                      ? 'This chat key lives on your other device or browser. Restore your cloud key backup above, open SPRAY.LAND on that other device to sync automatically, answer the on-site clue, or start a fresh key on this phone.'
                       : 'Messages are end-to-end encrypted. Answer the on-site visual clue or wait for a nearby keyholder to admit your device.'}
                   </p>
                   {user && (entered?.isLandHolder || entered?.board?.creatorSub === user.id) && (
@@ -1637,6 +2056,19 @@ export default function SculptureChatDrawer({
                     data-testid="chat-board-feed"
                     onScroll={handleFeedScroll}
                   >
+                    {hasMoreOlder && (
+                      <div className="chat-load-older-wrap">
+                        <button
+                          type="button"
+                          className="chat-load-older-btn"
+                          data-testid="chat-load-older-btn"
+                          disabled={loadingOlder}
+                          onClick={handleLoadOlderMessages}
+                        >
+                          {loadingOlder ? 'Loading older messages…' : '↑ Load older messages'}
+                        </button>
+                      </div>
+                    )}
                     {unreadablePriorCount > 0 && (
                       <div className="chat-prior-epoch-banner" data-testid="chat-prior-epoch-banner">
                         <XeroIcon emoji="🔒" size={12} />{' '}
@@ -2244,6 +2676,183 @@ export default function SculptureChatDrawer({
               </div>
             )}
 
+            {user && (
+              <div className="chat-pin-card chat-backup-card" data-testid="chat-access-backup-card">
+                <div className="chat-board-section-head" style={{ marginBottom: 2 }}>
+                  <strong>
+                    <XeroIcon emoji="☁️" size={13} /> Cross-Device Chat Key Backup
+                  </strong>
+                  <span style={{ fontSize: 11, color: keyBackupState.hasBackup ? '#6ee7b7' : 'var(--muted)' }}>
+                    {keyBackupState.hasBackup
+                      ? `${keyBackupState.backup?.wrapMethod === 'passkey-prf' ? 'Passkey' : 'Recovery PIN'} · ${
+                          Number(keyBackupState.backup?.keyCount || 0)
+                        } ${Number(keyBackupState.backup?.keyCount || 0) === 1 ? 'key' : 'keys'}`
+                      : 'Not backed up'}
+                  </span>
+                </div>
+                <div className="chat-backup-zero-note">
+                  Back up your encrypted chat identity &amp; Land keys so a new phone or cleared
+                  browser can decrypt all past messages. Everything is encrypted on your phone —
+                  SPRAY.LAND never sees your PIN or keys.
+                </div>
+
+                {!backupMode && (
+                  <div className="chat-backup-actions-row">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      data-testid="chat-backup-pin-open-btn"
+                      disabled={backupBusy}
+                      onClick={() => {
+                        setBackupError('');
+                        setBackupStatusMsg('');
+                        setBackupPinInput('');
+                        setBackupPinConfirm('');
+                        setBackupMode('setup-pin');
+                      }}
+                    >
+                      <XeroIcon emoji="🔐" size={11} />{' '}
+                      {keyBackupState.hasBackup ? 'Update PIN Backup' : 'Back Up with PIN'}
+                    </button>
+                    {isWebAuthnSupported() && (
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        data-testid="chat-backup-passkey-btn"
+                        disabled={backupBusy}
+                        onClick={handleSaveBackupWithPasskey}
+                      >
+                        <XeroIcon emoji="🛡️" size={11} />{' '}
+                        {backupBusy ? 'Working…' : 'Back Up with Passkey'}
+                      </button>
+                    )}
+                    {keyBackupState.hasBackup && (
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        data-testid="chat-backup-restore-open-btn"
+                        disabled={backupBusy}
+                        onClick={() => {
+                          setBackupError('');
+                          setBackupStatusMsg('');
+                          setBackupPinInput('');
+                          if (keyBackupState.backup?.wrapMethod === 'passkey-prf') {
+                            handleRestoreBackupWithPasskey();
+                          } else {
+                            setBackupMode('restore-pin');
+                          }
+                        }}
+                      >
+                        <XeroIcon emoji="⬇️" size={11} /> Restore on This Phone
+                      </button>
+                    )}
+                    {keyBackupState.hasBackup && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-danger"
+                        data-testid="chat-backup-delete-btn"
+                        disabled={backupBusy}
+                        onClick={handleDeleteCloudBackup}
+                      >
+                        <XeroIcon emoji="🗑️" size={11} /> Remove
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {backupMode === 'setup-pin' && (
+                  <form
+                    onSubmit={handleSaveBackupWithPin}
+                    data-testid="chat-backup-setup-form"
+                    style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                  >
+                    <input
+                      type="password"
+                      className="input"
+                      data-testid="chat-backup-pin-input"
+                      value={backupPinInput}
+                      onChange={(e) => setBackupPinInput(e.target.value)}
+                      placeholder={`Recovery PIN or passphrase (${CHAT_BACKUP_MIN_PIN_LEN}+ chars)`}
+                      autoComplete="new-password"
+                      required
+                    />
+                    <input
+                      type="password"
+                      className="input"
+                      data-testid="chat-backup-pin-confirm-input"
+                      value={backupPinConfirm}
+                      onChange={(e) => setBackupPinConfirm(e.target.value)}
+                      placeholder="Confirm Recovery PIN or passphrase"
+                      autoComplete="new-password"
+                      required
+                    />
+                    <div className="chat-backup-actions-row">
+                      <button
+                        type="submit"
+                        className="btn btn-xs btn-primary"
+                        data-testid="chat-backup-pin-save-btn"
+                        disabled={backupBusy}
+                      >
+                        {backupBusy ? 'Encrypting…' : 'Save Encrypted Backup'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        onClick={() => {
+                          setBackupMode('');
+                          setBackupError('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {backupMode === 'restore-pin' && (
+                  <form
+                    onSubmit={handleRestoreBackupWithPin}
+                    data-testid="chat-backup-access-restore-form"
+                    style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                  >
+                    <input
+                      type="password"
+                      className="input"
+                      data-testid="chat-backup-access-restore-pin"
+                      value={backupPinInput}
+                      onChange={(e) => setBackupPinInput(e.target.value)}
+                      placeholder="Enter your Recovery PIN or passphrase"
+                      autoComplete="off"
+                      required
+                    />
+                    <div className="chat-backup-actions-row">
+                      <button
+                        type="submit"
+                        className="btn btn-xs btn-primary"
+                        data-testid="chat-backup-access-restore-submit"
+                        disabled={backupBusy || !backupPinInput.trim()}
+                      >
+                        {backupBusy ? 'Restoring…' : 'Restore Keys'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        onClick={() => {
+                          setBackupMode('');
+                          setBackupError('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {backupError && <div className="chat-board-inline-err">{backupError}</div>}
+                {backupStatusMsg && <div className="chat-backup-status-ok">{backupStatusMsg}</div>}
+              </div>
+            )}
+
             <div className="chat-access-grid" data-testid="chat-access-details-grid">
               {creatorProfileHref && (
                 <div className="chat-access-stat">
@@ -2307,11 +2916,11 @@ export default function SculptureChatDrawer({
               )}
             </div>
 
-            {sculpture.description && (
+            {(sculpture.landDescription || sculpture.description) && (
               <div className="chat-pin-card">
-                <span className="chat-access-label">Artwork Description</span>
+                <span className="chat-access-label">Land Description</span>
                 <div style={{ fontSize: 12.5, marginTop: 4, lineHeight: 1.4 }}>
-                  {sculpture.description}
+                  {sculpture.landDescription || sculpture.description}
                 </div>
               </div>
             )}

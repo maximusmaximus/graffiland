@@ -446,13 +446,14 @@ describe('Mobile UX polish round: Slow Down in Notifications, Tool Drawer Pairin
 
     const unlockIdx = accessBlock.indexOf('data-testid="chat-access-clue-unlock-form"');
     const editIdx = accessBlock.indexOf('data-testid="chat-access-clue-editor-card"');
+    const backupIdx = accessBlock.indexOf('data-testid="chat-access-backup-card"');
     const gridIdx = accessBlock.indexOf('data-testid="chat-access-details-grid"');
-    const descIdx = accessBlock.indexOf('Artwork Description');
+    const descIdx = accessBlock.indexOf('Land Description');
 
-    assert.ok(unlockIdx > 0 && editIdx > 0 && gridIdx > 0 && descIdx > 0);
+    assert.ok(unlockIdx > 0 && editIdx > 0 && backupIdx > 0 && gridIdx > 0 && descIdx > 0);
     assert.ok(
-      unlockIdx < gridIdx && editIdx < gridIdx,
-      'Interactive clue unlock & clue editor controls must appear BEFORE the read-only stats grid'
+      unlockIdx < gridIdx && editIdx < gridIdx && backupIdx < gridIdx,
+      'Interactive clue unlock, clue editor & key backup controls must appear BEFORE the read-only stats grid'
     );
     assert.ok(gridIdx < descIdx, 'Read-only stats grid appears before read-only description');
   });
