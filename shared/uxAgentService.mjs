@@ -331,6 +331,16 @@ export async function listUxAgents(db, { q = '', status = 'all', role = 'all', e
   );
   const reviewRow = await db.get('SELECT COUNT(*) AS cnt FROM v_ux_agent_recertification_queue');
   const clusterRow = await db.get("SELECT COUNT(*) AS cnt FROM ux_feedback_clusters WHERE status = 'open'");
+  const sweepRow = await db
+    .get(
+      `SELECT COUNT(*) AS cnt, MAX(CASE WHEN released_at != '' THEN released_at ELSE acquired_at END) AS last_at
+       FROM ux_agent_run_leases
+       WHERE acquired_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')`
+    )
+    .catch(() => null);
+  const proposalCountRow = await db
+    .get('SELECT COUNT(*) AS cnt FROM ux_agent_proposals')
+    .catch(() => null);
   const summary = {
     totalAgents: agents.length,
     activeAgents: agents.filter((a) => a.status === 'active').length,
@@ -342,7 +352,10 @@ export async function listUxAgents(db, { q = '', status = 'all', role = 'all', e
     fleetMaxOpenDraftPrs: guardrails.fleetMaxOpenDraftPrs,
     pendingRequests: Number(pendingReqRow?.cnt || 0),
     reviewCount: Number(reviewRow?.cnt || 0),
-    openClusters: Number(clusterRow?.cnt || 0)
+    openClusters: Number(clusterRow?.cnt || 0),
+    recentSweeps30d: Number(sweepRow?.cnt || 0),
+    lastSweepAt: String(sweepRow?.last_at || ''),
+    totalProposals: Number(proposalCountRow?.cnt || 0)
   };
   return { agents, summary, guardrails };
 }
@@ -549,7 +562,16 @@ function normalizeGrantSpec(input, guardrails) {
   const pathDenylist = cleanStringList(input?.pathDenylist ?? [], { maxItems: 40 });
   const rawViews = Array.isArray(input?.allowedViews)
     ? input.allowedViews
-    : ['ar_calibration_funnel', 'ar_hud_friction', 'user_action_summary', 'feature_adoption', 'status_probe_health'];
+    : [
+        'ar_calibration_funnel',
+        'ar_hud_friction',
+        'ar_drift_hotspots',
+        'land_engagement_analytics',
+        'user_action_summary',
+        'feature_adoption',
+        'status_probe_health',
+        'release_deltas'
+      ];
   const allowedViews = rawViews.filter((v, idx) => ALLOWED_SPRAYLAND_VIEWS.includes(v) && rawViews.indexOf(v) === idx);
 
   const ttlDays = Math.max(
@@ -1985,4 +2007,167 @@ export async function computeAndStorePostShipDeltas(db, nowMs = Date.now()) {
   }
 
   return { evaluated: rows.length, updated7d, updated30d, insufficientSample };
+}
+
+/**
+ * Returns the live fleet-wide UX evolution updates feed for `admin.spray.land`:
+ * recent scheduled sweep digests (`ux_agent_run_leases`), cross-agent proposals with
+ * T+7d / T+30d telemetry deltas (`ux_agent_proposals`), and a concise pulse summary
+ * suitable for the Overview & Pulse dashboard card.
+ *
+ * @param {DbAdapter} db
+ * @param {{ limit?: number }} [opts]
+ */
+export async function getUxEvolutionUpdatesFeed(db, { limit = 25 } = {}) {
+  const safeLimit = Math.max(1, Math.min(60, Number(limit) || 25));
+  const [guardrails, sweepRows, proposalRows, agentCounts, clusterRow] = await Promise.all([
+    getUxAgentGuardrails(db).catch(() => null),
+    db
+      .all(
+        `SELECT l.id, l.agent_id, l.cadence, l.window_key, l.outcome, l.run_summary_json,
+                l.acquired_at, l.expires_at, l.released_at,
+                COALESCE(p.slug, '') AS agent_slug,
+                COALESCE(p.display_name, '') AS agent_name
+         FROM ux_agent_run_leases l
+         LEFT JOIN ux_agent_principals p ON p.id = l.agent_id
+         ORDER BY l.acquired_at DESC
+         LIMIT ?`,
+        [safeLimit]
+      )
+      .catch(() => []),
+    db
+      .all(
+        `SELECT pr.id, pr.agent_id, pr.tier, pr.repo, pr.external_ref, pr.external_url,
+                pr.branch_name, pr.head_sha, pr.title, pr.cluster_ids_json,
+                pr.query_receipt_ids_json, pr.priority_score, pr.status,
+                pr.rejection_reason, pr.rejection_note,
+                pr.post_ship_delta_7d_json, pr.post_ship_delta_30d_json,
+                pr.created_at, pr.decided_at, pr.merged_at,
+                COALESCE(p.slug, '') AS agent_slug,
+                COALESCE(p.display_name, '') AS agent_name
+         FROM ux_agent_proposals pr
+         LEFT JOIN ux_agent_principals p ON p.id = pr.agent_id
+         ORDER BY pr.created_at DESC
+         LIMIT ?`,
+        [safeLimit]
+      )
+      .catch(() => []),
+    db
+      .get(
+        `SELECT COUNT(*) AS total_agents,
+                SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_agents
+         FROM ux_agent_principals`
+      )
+      .catch(() => null),
+    db
+      .get("SELECT COUNT(*) AS cnt FROM ux_feedback_clusters WHERE status = 'open'")
+      .catch(() => null)
+  ]);
+
+  const sweeps = (sweepRows || []).map((row) => {
+    const summary = parseJson(row.run_summary_json, {});
+    return {
+      id: row.id,
+      agentId: row.agent_id,
+      agentSlug: row.agent_slug || row.agent_id,
+      agentName: row.agent_name || row.agent_slug || row.agent_id,
+      cadence: row.cadence,
+      windowKey: row.window_key,
+      outcome: row.outcome || (row.released_at ? 'completed' : 'running'),
+      acquiredAt: row.acquired_at,
+      releasedAt: row.released_at || '',
+      expiresAt: row.expires_at,
+      summary: {
+        headline: String(summary?.headline || '').trim(),
+        startDate: String(summary?.start_date || ''),
+        endDate: String(summary?.end_date || ''),
+        candidatesEvaluated: Number(summary?.candidates_evaluated || 0),
+        proposalsCreated: Number(summary?.proposals_created || 0),
+        bugClustersCount:
+          summary?.bug_clusters_count !== undefined ? Number(summary.bug_clusters_count || 0) : null,
+        featureClustersCount:
+          summary?.feature_clusters_count !== undefined ? Number(summary.feature_clusters_count || 0) : null,
+        injectionFlags: Number(summary?.injection_flags_encountered || 0),
+        viewsQueried: Array.isArray(summary?.views_queried) ? summary.views_queried : [],
+        receiptsUsed: Array.isArray(summary?.receipts_used) ? summary.receipts_used : [],
+        highlights: Array.isArray(summary?.highlights) ? summary.highlights : [],
+        driftHotspots: Array.isArray(summary?.drift_hotspots) ? summary.drift_hotspots : [],
+        landEngagement: summary?.land_engagement && typeof summary.land_engagement === 'object' ? summary.land_engagement : null,
+        githubRunUrl: String(summary?.github_run_url || ''),
+        digestIssueUrl: String(summary?.digest_issue_url || ''),
+        reportExcerpt: String(summary?.report_excerpt || '')
+      }
+    };
+  });
+
+  const proposals = (proposalRows || []).map((p) => {
+    const delta7d = parseJson(p.post_ship_delta_7d_json, {});
+    const delta30d = parseJson(p.post_ship_delta_30d_json, {});
+    return {
+      id: p.id,
+      agentId: p.agent_id,
+      agentSlug: p.agent_slug || p.agent_id,
+      agentName: p.agent_name || p.agent_slug || p.agent_id,
+      tier: p.tier,
+      repo: p.repo,
+      externalRef: p.external_ref,
+      externalUrl: p.external_url,
+      branchName: p.branch_name,
+      headSha: p.head_sha,
+      title: p.title,
+      clusterIds: parseJson(p.cluster_ids_json, []),
+      queryReceiptIds: parseJson(p.query_receipt_ids_json, []),
+      priorityScore: Number(p.priority_score || 0),
+      status: p.status,
+      rejectionReason: p.rejection_reason || '',
+      rejectionNote: p.rejection_note || '',
+      delta7d,
+      delta30d,
+      createdAt: p.created_at,
+      decidedAt: p.decided_at || '',
+      mergedAt: p.merged_at || ''
+    };
+  });
+
+  const cutoff30dMs = Date.now() - 30 * 86_400_000;
+  const sweeps30d = sweeps.filter((s) => Date.parse(s.acquiredAt) >= cutoff30dMs);
+  const latestSweep = sweeps[0] || null;
+  const openDraftPrs = proposals.filter(
+    (p) => p.tier === 'tier1_pr' && ['draft', 'ci_failed', 'in_review'].includes(p.status)
+  ).length;
+  const mergedProposals = proposals.filter((p) => p.status === 'merged' || p.status === 'merged_with_edits');
+  const proposalsWithDelta = mergedProposals.filter((p) => p.delta7d?.status === 'ok' || p.delta30d?.status === 'ok');
+  const positiveDeltaCount = proposalsWithDelta.filter((p) => {
+    const d = p.delta7d?.status === 'ok' ? p.delta7d : p.delta30d;
+    return Number(d?.calibration_lock_rate_pp || 0) > 0 || Number(d?.abandon_rate_pp || 0) < 0;
+  }).length;
+
+  return scrubForbiddenAdminFields({
+    pulse: {
+      globalPaused: Boolean(guardrails?.globalPaused),
+      totalAgents: Number(agentCounts?.total_agents || 0),
+      activeAgents: Number(agentCounts?.active_agents || 0),
+      openClusters: Number(clusterRow?.cnt || 0),
+      totalSweeps30d: sweeps30d.length,
+      completedSweeps30d: sweeps30d.filter((s) => s.outcome === 'completed').length,
+      lastSweepAt: latestSweep ? latestSweep.releasedAt || latestSweep.acquiredAt : '',
+      lastSweepOutcome: latestSweep?.outcome || '',
+      lastSweepCadence: latestSweep?.cadence || '',
+      lastSweepWindow: latestSweep?.windowKey || '',
+      lastSweepAgentSlug: latestSweep?.agentSlug || '',
+      lastSweepHeadline: latestSweep?.summary?.headline || '',
+      lastSweepHighlights: Array.isArray(latestSweep?.summary?.highlights)
+        ? [...latestSweep.summary.highlights]
+        : [],
+      lastSweepRunUrl: latestSweep?.summary?.githubRunUrl || '',
+      openDraftPrs,
+      fleetMaxOpenDraftPrs: Number(guardrails?.fleetMaxOpenDraftPrs ?? 5),
+      totalProposals: proposals.length,
+      mergedProposals: mergedProposals.length,
+      proposalsWithDelta: proposalsWithDelta.length,
+      positiveDeltaCount
+    },
+    sweeps,
+    proposals
+  });
 }

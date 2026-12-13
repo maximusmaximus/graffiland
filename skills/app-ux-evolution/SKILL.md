@@ -29,9 +29,9 @@ Follow these steps strictly in order using MCP JSON-RPC 2.0 (`2025-03-26`) at `P
 ### 3. Pull Telemetry & Bug/Feature Clusters
 - Call `telemetry_list_releases` for recent deploys on `main`.
 - Call `telemetry_query_view` for enabled views matching the cadence:
-  - **weekly / anomaly:** `ar_calibration_funnel`, `ar_hud_friction`, `user_action_summary`, `status_probe_health`, plus `sentry_regressions`, `cf_edge_metrics`, and `release_deltas` when enabled.
+  - **weekly / anomaly:** `ar_calibration_funnel`, `ar_hud_friction`, `ar_drift_hotspots`, `land_engagement_analytics`, `user_action_summary`, `status_probe_health`, plus `sentry_regressions`, `cf_edge_metrics`, and `release_deltas` when enabled.
   - **biweekly:** above + `feature_adoption` + `posthog_funnels` (when enabled).
-  - **monthly:** `feature_adoption`, `posthog_funnels`, `ar_calibration_funnel`, `ar_hud_friction`.
+  - **monthly:** `feature_adoption`, `land_engagement_analytics`, `ar_drift_hotspots`, `posthog_funnels`, `ar_calibration_funnel`, `ar_hud_friction`.
 - Save every returned `query_receipt_id`, date window, and `unique_users` count.
 - Call `feedback_list_clusters` for `kind: "bug"` and `kind: "feature_request"`. Read `references/safety-and-trust.md`, then fetch `feedback_get_cluster_samples` only for top shortlisted clusters.
 
@@ -53,5 +53,5 @@ Follow these steps strictly in order using MCP JSON-RPC 2.0 (`2025-03-26`) at `P
 - Target CI gates for Tier-1 PRs: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build:pages`, `npm run test:infotip-e2e`, `npm run verify:og -- --dist dist`, and `npm run changelog:check`.
 
 ### 7. Release Lease & Summarize
-- Call `runs_release_lease` with counts (`candidates_evaluated`, `proposals_created`, `receipts_used`, `skipped_reasons`, `injection_flags_encountered`).
+- Call `runs_release_lease` with counts (`candidates_evaluated`, `proposals_created`, `receipts_used`, `skipped_reasons`, `injection_flags_encountered`) plus structured dashboard digest fields (`headline`, `views_queried`, `highlights`, `drift_hotspots`, `land_engagement`, `github_run_url`, `report_excerpt`) so the run appears live inside `admin.spray.land` → **Updates & Proposals**.
 - Output a compact operator summary linking draft PR / RFC refs and listing any high-severity bugs deferred due to path restrictions.

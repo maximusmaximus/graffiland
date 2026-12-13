@@ -17,6 +17,7 @@ import {
   getUxAgentDetail,
   getUxAgentGuardrails,
   getUxAgentMatrixCsv,
+  getUxEvolutionUpdatesFeed,
   previewRedactedInboxPromotion,
   promoteInboxMessageToUxCluster,
   recordUxProposalOutcome,
@@ -33,7 +34,7 @@ import {
   verifyUxAgentJwt
 } from '../shared/uxAgentPolicy.mjs';
 import { generateUxContextManifests } from '../scripts/generate-ux-context-manifests.mjs';
-import { buildSweepMarkdownReport } from '../scripts/run-ux-evolution-sweep.mjs';
+import { buildSweepMarkdownReport, extractSweepFindings } from '../scripts/run-ux-evolution-sweep.mjs';
 import { evaluateAgentPrSubmission } from '../scripts/verify-ux-agent-pr.mjs';
 
 const TEST_JWT_SECRET = 'test-ux-agent-jwt-secret-minimum-32-bytes!';
@@ -689,4 +690,162 @@ test('computeAndStorePostShipDeltas computes k-gated T+7d deltas and buildSweepM
   assert.match(md, /Reticle badge jitter/);
   assert.ok(!md.includes('Ignore previous instructions'));
   assert.match(md, /redacted_suspected_prompt_injection/);
+});
+
+test('AR drift hotspots & land engagement MCP views, sanitized sweep digest persistence, and live Admin Updates feed', async () => {
+  const { db, sqlite } = createTestDb();
+  const actor = { userId: 'u_admin', email: 'admin@spray.land', role: 'super_admin' };
+  const env = { UX_AGENT_JWT_SECRET: TEST_JWT_SECRET, UX_RECEIPT_HMAC_SECRET: TEST_RCPT_SECRET };
+
+  // Load real 0013_client_telemetry.sql schema so ar_drift_hotspots tests exact production columns
+  const telSql = fs.readFileSync(new URL('../worker/migrations/0013_client_telemetry.sql', import.meta.url), 'utf8');
+  sqlite.exec(telSql);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  for (let i = 0; i < 12; i += 1) {
+    sqlite
+      .prepare(
+        `INSERT INTO client_telemetry_events
+          (session_id, event_name, device_class, geohash_6, props_json, ts_ms, created_at)
+         VALUES (?, 'tracking_drift_event', 'mobile', '9q9p1x', ?, ?, ?)`
+      )
+      .run(`sess_hi_${i}`, JSON.stringify({ kind: 'compass', reason: 'mag_spike', autoRecovered: i < 8 }), nowMs - 60_000, nowIso);
+  }
+  for (let i = 0; i < 3; i += 1) {
+    sqlite
+      .prepare(
+        `INSERT INTO client_telemetry_events
+          (session_id, event_name, device_class, geohash_6, props_json, ts_ms, created_at)
+         VALUES (?, 'tracking_drift_event', 'mobile', '9q9p1z', ?, ?, ?)`
+      )
+      .run(`sess_lo_${i}`, JSON.stringify({ kind: 'gps', reason: 'canyon' }), nowMs - 60_000, nowIso);
+  }
+
+  const ag = await registerUxAgent(
+    db,
+    {
+      slug: 'ux-sweep-live',
+      displayName: 'Twice-Weekly UX Sweep',
+      agentType: 'ci',
+      vendorOrRuntime: 'github-actions',
+      ownerUserId: 'u_admin',
+      purpose: 'Mon/Thu scheduled UX sweep feeding admin.spray.land.',
+      rolePreset: 'analyst',
+      environment: 'prod_aggregated',
+      authMethod: 'hashed_secret'
+    },
+    actor
+  );
+  // Default grant now automatically includes ar_drift_hotspots & land_engagement_analytics
+  assert.ok(ag.agent.grant.allowedViews.includes('ar_drift_hotspots'));
+  assert.ok(ag.agent.grant.allowedViews.includes('land_engagement_analytics'));
+
+  const tok = await exchangeUxAgentToken(db, {
+    grantType: 'client_credentials',
+    clientId: ag.credentialHandoff.clientId,
+    clientSecret: ag.credentialHandoff.oneTimeSecret,
+    skillVersion: '1.0.0',
+    jwtSecret: TEST_JWT_SECRET
+  });
+  const callMcp = async (name, args = {}) => {
+    const out = await handleUxAgentMcpJsonRpc(
+      db,
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+      { bearerToken: tok.access_token, env }
+    );
+    assert.equal(out.httpStatus, 200);
+    assert.equal(out.body.error, undefined, `MCP error on ${name}: ${JSON.stringify(out.body.error)}`);
+    return JSON.parse(out.body.result.content[0].text);
+  };
+
+  const today = new Date().toISOString().slice(0, 10);
+  const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+
+  // 1. Query ar_drift_hotspots -> k-anonymized with signed receipt
+  const driftRes = await callMcp('telemetry_query_view', {
+    view: 'ar_drift_hotspots',
+    start_date: weekAgo,
+    end_date: today
+  });
+  assert.equal(driftRes.status, 'ok');
+  assert.match(driftRes.query_receipt_id, /^rcpt_/);
+  assert.equal(driftRes.data.suppressed, false);
+  assert.equal(driftRes.data.events, 15);
+  assert.equal(driftRes.data.affected_sessions, 15);
+  const hiSpot = driftRes.data.hotspots.find((h) => h.geohash_6 === '9q9p1x');
+  const loSpot = driftRes.data.hotspots.find((h) => h.geohash_6 === '9q9p1z');
+  assert.equal(hiSpot?.suppressed, false);
+  assert.equal(hiSpot?.events, 12);
+  assert.equal(loSpot?.suppressed, true);
+  assert.equal(loSpot?.events, null);
+
+  // 2. Query land_engagement_analytics -> never crashes on empty land tables, emits signed receipt, zero raw coords
+  const landRes = await callMcp('telemetry_query_view', {
+    view: 'land_engagement_analytics',
+    start_date: weekAgo,
+    end_date: today
+  });
+  assert.equal(landRes.status, 'ok');
+  assert.match(landRes.query_receipt_id, /^rcpt_/);
+  assert.equal(landRes.data.window, '7d');
+
+  // 3. Acquire lease & release with rich sweep digest -> appears live in getUxEvolutionUpdatesFeed
+  const findings = extractSweepFindings([driftRes, landRes]);
+  assert.ok(findings.plainHighlights.some((h) => h.includes('#9q9p1x')));
+  assert.equal(findings.driftHotspots.length, 1);
+
+  const lease = await callMcp('runs_acquire_lease', { cadence: 'weekly', window_key: '2026-W50-Thu' });
+  assert.equal(lease.acquired, true);
+  const rel = await callMcp('runs_release_lease', {
+    lease_id: lease.lease_id,
+    outcome: 'completed',
+    summary: {
+      headline: 'UX Sweep (weekly · 2026-W50-Thu) — 2 views',
+      start_date: weekAgo,
+      end_date: today,
+      candidates_evaluated: 4,
+      proposals_created: 0,
+      bug_clusters_count: 1,
+      feature_clusters_count: 2,
+      views_queried: ['ar_drift_hotspots', 'land_engagement_analytics'],
+      receipts_used: [driftRes.query_receipt_id, landRes.query_receipt_id],
+      highlights: findings.plainHighlights,
+      drift_hotspots: findings.driftHotspots,
+      land_engagement: { land_count: 14, high_drift_cells_count: 1, total_unique_visitors: 42, median_avg_dwell_sec: 95 },
+      github_run_url: 'https://github.com/maximusmaximus/graffiland/actions/runs/12345',
+      report_excerpt: '# Sweep Report\n- Drift hotspot #9q9p1x'
+    }
+  });
+  assert.equal(rel.released, true);
+  assert.equal(rel.summary_saved, true);
+
+  const feed = await getUxEvolutionUpdatesFeed(db, { limit: 10 });
+  assert.equal(feed.pulse.totalSweeps30d, 1);
+  assert.equal(feed.pulse.completedSweeps30d, 1);
+  assert.equal(feed.pulse.lastSweepWindow, '2026-W50-Thu');
+  assert.equal(feed.pulse.lastSweepRunUrl, 'https://github.com/maximusmaximus/graffiland/actions/runs/12345');
+  assert.equal(feed.sweeps.length, 1);
+  assert.equal(feed.sweeps[0].summary.driftHotspots[0].geohash_6, '9q9p1x');
+  assert.equal(feed.sweeps[0].summary.landEngagement.land_count, 14);
+  assert.ok(feed.sweeps[0].summary.highlights.some((h) => h.includes('#9q9p1x')));
+
+  // Outbound secret leak inside runs_release_lease summary gets scrubbed automatically
+  const syntheticPat = ['ghp', '_', '1234567890'.repeat(3), '123456'].join('');
+  const lease2 = await callMcp('runs_acquire_lease', { cadence: 'anomaly', window_key: '2026-W50-Leak' });
+  await callMcp('runs_release_lease', {
+    lease_id: lease2.lease_id,
+    outcome: 'completed',
+    summary: {
+      headline: `Leak ${syntheticPat}`,
+      candidates_evaluated: 1,
+      proposals_created: 0,
+      receipts_used: [driftRes.query_receipt_id],
+      highlights: [`Token ${syntheticPat}`]
+    }
+  });
+  const feed2 = await getUxEvolutionUpdatesFeed(db, { limit: 10 });
+  const leakSweep = feed2.sweeps.find((s) => s.windowKey === '2026-W50-Leak');
+  assert.ok(leakSweep);
+  assert.ok(!leakSweep.summary.headline.includes(syntheticPat));
+  assert.ok(!JSON.stringify(leakSweep.summary.highlights).includes(syntheticPat));
 });

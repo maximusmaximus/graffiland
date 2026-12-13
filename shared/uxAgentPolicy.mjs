@@ -96,6 +96,8 @@ export const UX_AGENT_ROLE_PRESETS = Object.freeze({
 export const ALLOWED_SPRAYLAND_VIEWS = Object.freeze([
   'ar_calibration_funnel',
   'ar_hud_friction',
+  'ar_drift_hotspots',
+  'land_engagement_analytics',
   'user_action_summary',
   'feature_adoption',
   'status_probe_health',

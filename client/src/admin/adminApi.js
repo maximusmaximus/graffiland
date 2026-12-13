@@ -348,6 +348,8 @@ export const adminApi = {
       { method: 'DELETE' }
     ),
   getUxAgentReviews: () => adminFetch('/api/admin/v2/ux-agents/reviews'),
+  getUxEvolutionUpdates: (limit = 25) =>
+    adminFetch(`/api/admin/v2/ux-agents/updates?limit=${encodeURIComponent(String(limit))}`),
   listUxAgentRequests: (status = 'pending') =>
     adminFetch(`/api/admin/v2/ux-agents/requests?status=${encodeURIComponent(status)}`),
   reviewUxAgentRequest: (requestId, payload) =>

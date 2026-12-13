@@ -51,14 +51,18 @@ export default function AdminUxAgentsTab({
   canWrite = false,
   canKill = false,
   currentUserEmail = '',
+  requestedSection = '',
+  requestedSectionTick = 0,
   onStepUpRequired = null,
   flash = null
 }) {
-  const [section, setSection] = useState('directory'); // directory | requests | reviews | clusters | guardrails
+  const [section, setSection] = useState('directory'); // directory | updates | requests | reviews | clusters | guardrails
   const [loading, setLoading] = useState(true);
   const [agents, setAgents] = useState([]);
   const [summary, setSummary] = useState(null);
   const [guardrails, setGuardrails] = useState(null);
+  const [updatesFeed, setUpdatesFeed] = useState(null);
+  const [expandedSweepId, setExpandedSweepId] = useState('');
   const [requests, setRequests] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [clusters, setClusters] = useState([]);
@@ -106,9 +110,12 @@ export default function AdminUxAgentsTab({
     allowedViews: [
       'ar_calibration_funnel',
       'ar_hud_friction',
+      'ar_drift_hotspots',
+      'land_engagement_analytics',
       'user_action_summary',
       'feature_adoption',
-      'status_probe_health'
+      'status_probe_health',
+      'release_deltas'
     ],
     pathAllowlist: SPRAYLAND_DEFAULT_PATH_ALLOWLIST.join('\n'),
     ttlDays: 60,
@@ -185,7 +192,10 @@ export default function AdminUxAgentsTab({
 
   const loadSectionData = useCallback(async () => {
     try {
-      if (section === 'requests') {
+      if (section === 'updates') {
+        const r = await adminApi.getUxEvolutionUpdates(25);
+        setUpdatesFeed(r || null);
+      } else if (section === 'requests') {
         const r = await adminApi.listUxAgentRequests('pending');
         setRequests(r.requests || []);
       } else if (section === 'reviews') {
@@ -200,6 +210,12 @@ export default function AdminUxAgentsTab({
       flash?.(err?.message || `Could not load ${section}.`, 'err');
     }
   }, [section, flash]);
+
+  useEffect(() => {
+    if (requestedSectionTick > 0 && requestedSection) {
+      setSection(requestedSection);
+    }
+  }, [requestedSection, requestedSectionTick]);
 
   const loadDetail = useCallback(
     async (agentId) => {
@@ -429,6 +445,10 @@ export default function AdminUxAgentsTab({
         <div className="adm-toolbar" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
           {[
             ['directory', `Directory (${summary?.totalAgents ?? agents.length})`],
+            [
+              'updates',
+              `Updates & Proposals (${(summary?.recentSweeps30d ?? updatesFeed?.sweeps?.length ?? 0)} runs · ${summary?.totalProposals ?? updatesFeed?.proposals?.length ?? 0} PRs)`
+            ],
             ['requests', `Requests (${summary?.pendingRequests ?? requests.length})`],
             ['reviews', `Access Reviews (${summary?.reviewCount ?? reviews.length})`],
             ['clusters', `Feedback Clusters (${summary?.openClusters ?? clusters.length})`],
@@ -437,6 +457,7 @@ export default function AdminUxAgentsTab({
             <button
               key={id}
               type="button"
+              data-testid={`ux-agents-subtab-${id}`}
               className={`adm-btn sm ${section === id ? 'primary' : ''}`}
               onClick={() => setSection(id)}
             >
@@ -658,6 +679,272 @@ export default function AdminUxAgentsTab({
               </table>
             </div>
           </>
+        )}
+
+        {section === 'updates' && (
+          <div style={{ display: 'grid', gap: 14 }} data-testid="ux-agents-updates-feed">
+            <div className="adm-toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                Live scheduled sweeps (Mondays &amp; Thursdays 14:00 UTC + on-demand runs) and closed-loop T+7d / T+30d outcomes across all registered UX agents.
+              </div>
+              <div className="adm-toolbar">
+                <button
+                  type="button"
+                  className="adm-btn sm"
+                  disabled={busy}
+                  onClick={() => loadSectionData()}
+                >
+                  ↻ Refresh Feed
+                </button>
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="adm-btn sm primary"
+                    disabled={busy}
+                    onClick={async () => {
+                      const out = await runAction(
+                        () => adminApi.recomputeUxProposalDeltas(),
+                        'Recomputed T+7d / T+30d telemetry deltas.'
+                      );
+                      if (out) await loadSectionData();
+                    }}
+                  >
+                    Recompute T+7d / T+30d Deltas
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="adm-card" style={{ display: 'grid', gap: 10 }}>
+              <div className="adm-card-head">
+                <h3 className="adm-card-title" style={{ margin: 0 }}>
+                  📡 Recent Scheduled Sweep Digests ({updatesFeed?.sweeps?.length || 0})
+                </h3>
+                {updatesFeed?.pulse?.lastSweepAt && (
+                  <span className="adm-pill teal mono">
+                    Last sweep: {fmtTime(updatesFeed.pulse.lastSweepAt)}
+                  </span>
+                )}
+              </div>
+              {(updatesFeed?.sweeps || []).length === 0 ? (
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  No sweep digests recorded yet. Once an authorized agent runs <code>scripts/run-ux-evolution-sweep.mjs</code> (scheduled Mon/Thu 14:00 UTC or via GitHub Actions dispatch), its verified digest highlights, AR drift hotspots, land engagement metrics, and signed receipts appear here automatically.
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {(updatesFeed?.sweeps || []).map((sw) => {
+                    const isExpanded = expandedSweepId === sw.id;
+                    const outcomePill =
+                      sw.outcome === 'completed'
+                        ? 'teal'
+                        : sw.outcome === 'running'
+                          ? 'blue'
+                          : sw.outcome === 'partial'
+                            ? 'gold'
+                            : 'danger';
+                    return (
+                      <div
+                        key={sw.id}
+                        className="adm-card"
+                        data-testid={`ux-sweep-card-${sw.windowKey}`}
+                        style={{ padding: 12, display: 'grid', gap: 8, background: 'rgba(255,255,255,0.02)' }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <strong>{sw.summary.headline || `UX Sweep · ${sw.cadence} (${sw.windowKey})`}</strong>
+                              <span className={`adm-pill ${outcomePill} mono`}>{sw.outcome}</span>
+                              <span className="adm-pill mono">{sw.cadence} · {sw.windowKey}</span>
+                            </div>
+                            <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>
+                              Agent: {sw.agentName} ({sw.agentSlug}) · {fmtTime(sw.releasedAt || sw.acquiredAt)} UTC
+                              {sw.summary.startDate && sw.summary.endDate ? ` · Window ${sw.summary.startDate} → ${sw.summary.endDate}` : ''}
+                            </div>
+                          </div>
+                          <div className="adm-toolbar">
+                            {sw.summary.githubRunUrl && (
+                              <a className="adm-btn sm" href={sw.summary.githubRunUrl} target="_blank" rel="noreferrer">
+                                Actions Run ↗
+                              </a>
+                            )}
+                            {sw.summary.digestIssueUrl && (
+                              <a className="adm-btn sm" href={sw.summary.digestIssueUrl} target="_blank" rel="noreferrer">
+                                Issue ↗
+                              </a>
+                            )}
+                            {sw.summary.reportExcerpt && (
+                              <button
+                                type="button"
+                                className="adm-btn sm"
+                                onClick={() => setExpandedSweepId(isExpanded ? '' : sw.id)}
+                              >
+                                {isExpanded ? 'Hide Digest' : 'View Digest'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11 }}>
+                          <span className="adm-pill mono">Views: {sw.summary.viewsQueried.length}</span>
+                          <span className="adm-pill teal mono">Receipts: {sw.summary.receiptsUsed.length}</span>
+                          <span className="adm-pill mono">Candidates: {sw.summary.candidatesEvaluated}</span>
+                          <span className="adm-pill mono">Proposals: {sw.summary.proposalsCreated}</span>
+                          {sw.summary.bugClustersCount !== null && (
+                            <span className="adm-pill gold mono">Open Bugs: {sw.summary.bugClustersCount}</span>
+                          )}
+                          {sw.summary.featureClustersCount !== null && (
+                            <span className="adm-pill blue mono">Features: {sw.summary.featureClustersCount}</span>
+                          )}
+                          {sw.summary.driftHotspots.length > 0 && (
+                            <span className="adm-pill gold mono">
+                              Drift Hotspots: {sw.summary.driftHotspots.map((d) => `#${d.geohash_6}`).join(', ')}
+                            </span>
+                          )}
+                          {sw.summary.landEngagement && (
+                            <span className="adm-pill blue mono">
+                              Lands: {sw.summary.landEngagement.land_count} ({sw.summary.landEngagement.high_drift_cells_count} high-drift)
+                            </span>
+                          )}
+                        </div>
+
+                        {sw.summary.highlights.length > 0 && (
+                          <ul style={{ margin: '2px 0 0', paddingLeft: 18, fontSize: 12, display: 'grid', gap: 4 }}>
+                            {sw.summary.highlights.map((h, i) => (
+                              <li key={i}>{h}</li>
+                            ))}
+                          </ul>
+                        )}
+
+                        {isExpanded && sw.summary.reportExcerpt && (
+                          <pre
+                            className="mono"
+                            style={{
+                              margin: 0,
+                              padding: 10,
+                              borderRadius: 8,
+                              fontSize: 11,
+                              whiteSpace: 'pre-wrap',
+                              maxHeight: 320,
+                              overflowY: 'auto',
+                              background: 'rgba(0,0,0,0.35)'
+                            }}
+                          >
+                            {sw.summary.reportExcerpt}
+                          </pre>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="adm-card" style={{ display: 'grid', gap: 10 }}>
+              <div className="adm-card-head">
+                <h3 className="adm-card-title" style={{ margin: 0 }}>
+                  🚀 Fleet UX Proposals &amp; Post-Ship Outcomes ({updatesFeed?.proposals?.length || 0})
+                </h3>
+                <span className="adm-pill blue mono">
+                  Merged: {updatesFeed?.pulse?.mergedProposals || 0} · Scored: {updatesFeed?.pulse?.proposalsWithDelta || 0}
+                </span>
+              </div>
+              <div className="adm-table-wrap">
+                <table className="adm-table">
+                  <thead>
+                    <tr>
+                      <th>Proposal</th>
+                      <th>Agent</th>
+                      <th>Tier / Status</th>
+                      <th>T+7d Delta</th>
+                      <th>T+30d Delta</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(updatesFeed?.proposals || []).map((p) => (
+                      <tr key={p.id}>
+                        <td>
+                          {p.externalUrl ? (
+                            <a href={p.externalUrl} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
+                              {p.externalRef} · {p.title} ↗
+                            </a>
+                          ) : (
+                            <strong>{p.externalRef} · {p.title}</strong>
+                          )}
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                            {fmtTime(p.createdAt)} · score {p.priorityScore} · {p.queryReceiptIds.length} receipts
+                          </div>
+                        </td>
+                        <td className="mono" style={{ fontSize: 11.5 }}>{p.agentSlug}</td>
+                        <td>
+                          <span className={`adm-pill ${p.status.startsWith('merged') ? 'teal' : p.status === 'rejected' || p.status === 'reverted' ? 'danger' : 'gold'} mono`}>
+                            {p.status}
+                          </span>
+                          <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }}>
+                            {p.tier}{p.rejectionReason ? ` · ${p.rejectionReason}` : ''}
+                          </div>
+                        </td>
+                        <td className="mono" style={{ fontSize: 11 }}>{fmtDeltaChip(p.delta7d)}</td>
+                        <td className="mono" style={{ fontSize: 11 }}>{fmtDeltaChip(p.delta30d)}</td>
+                        <td>
+                          {canWrite ? (
+                            <div className="adm-toolbar">
+                              {p.status !== 'merged' && (
+                                <button
+                                  type="button"
+                                  className="adm-btn sm"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    const ok = await runAction(
+                                      () => adminApi.updateUxProposalOutcome(p.id, { status: 'merged' }),
+                                      `Marked ${p.externalRef} merged.`
+                                    );
+                                    if (ok) await Promise.all([loadSectionData(), loadDirectory()]);
+                                  }}
+                                >
+                                  Mark Merged
+                                </button>
+                              )}
+                              {p.status !== 'rejected' && (
+                                <button
+                                  type="button"
+                                  className="adm-btn sm danger"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    const reason = window.prompt(
+                                      'Rejection reason (intentional_tradeoff, off_roadmap, insufficient_evidence, design_mismatch, duplicate, too_risky, noisy_nitpick):',
+                                      'insufficient_evidence'
+                                    );
+                                    if (!reason) return;
+                                    const ok = await runAction(
+                                      () => adminApi.updateUxProposalOutcome(p.id, { status: 'rejected', rejectionReason: reason.trim() }),
+                                      `Marked ${p.externalRef} rejected.`
+                                    );
+                                    if (ok) await Promise.all([loadSectionData(), loadDirectory()]);
+                                  }}
+                                >
+                                  Reject
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--muted)', fontSize: 11 }}>Read-only</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {(updatesFeed?.proposals || []).length === 0 && (
+                      <tr>
+                        <td colSpan={6} style={{ color: 'var(--muted)' }}>
+                          No Tier 1/2/3 UX proposals filed yet. Shadow sweeps appear above; draft PRs and RFCs filed via MCP will track here with automated T+7d / T+30d telemetry deltas.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         )}
 
         {section === 'requests' && (

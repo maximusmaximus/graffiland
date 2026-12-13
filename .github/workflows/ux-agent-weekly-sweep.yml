@@ -1,11 +1,13 @@
 # Scheduled shadow-mode UX evolution sweep against `POST https://api.spray.land/api/ux-agent/mcp`.
+# Runs twice weekly (Mondays & Thursdays 14:00 UTC) plus on-demand dispatch, pushing structured
+# digest highlights straight into `admin.spray.land` -> AI Agents & MCP -> Updates & Proposals.
 # Uses GitHub Actions OIDC Workload Identity (`id-token: write`, zero static secrets) by default,
 # or optional `UX_AGENT_CLIENT_ID` / `UX_AGENT_CLIENT_SECRET` secrets.
-name: UX Agent Weekly Shadow Sweep
+name: UX Agent Scheduled Shadow Sweep
 
 on:
   schedule:
-    - cron: '0 14 * * 1' # Mondays 14:00 UTC
+    - cron: '0 14 * * 1,4' # Mondays & Thursdays 14:00 UTC
   workflow_dispatch:
     inputs:
       cadence:
@@ -48,6 +50,7 @@ jobs:
           UX_AGENT_API_ORIGIN: https://api.spray.land
           UX_AGENT_CLIENT_ID: ${{ secrets.UX_AGENT_CLIENT_ID }}
           UX_AGENT_CLIENT_SECRET: ${{ secrets.UX_AGENT_CLIENT_SECRET }}
+          GITHUB_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           SOFT_FLAG=""
           if [ "${{ github.event_name }}" = "schedule" ]; then

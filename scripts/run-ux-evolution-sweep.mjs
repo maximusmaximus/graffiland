@@ -39,6 +39,8 @@ function parseCli(argv) {
   return out;
 }
 
+const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
 function computeWindowKey(cadence, now = new Date()) {
   const y = now.getUTCFullYear();
   const m = String(now.getUTCMonth() + 1).padStart(2, '0');
@@ -46,7 +48,9 @@ function computeWindowKey(cadence, now = new Date()) {
   const jan4 = new Date(Date.UTC(y, 0, 4));
   const dayOfYear = Math.floor((now.getTime() - Date.UTC(y, 0, 1)) / 86_400_000) + 1;
   const week = Math.max(1, Math.ceil((dayOfYear + jan4.getUTCDay()) / 7));
-  return cadence === 'biweekly' ? `${y}-BW${String(Math.ceil(week / 2)).padStart(2, '0')}` : `${y}-W${String(week).padStart(2, '0')}`;
+  if (cadence === 'biweekly') return `${y}-BW${String(Math.ceil(week / 2)).padStart(2, '0')}`;
+  const dow = DOW_LABELS[now.getUTCDay()] || 'Run';
+  return `${y}-W${String(week).padStart(2, '0')}-${dow}`;
 }
 
 async function authenticate({ apiOrigin, agentSlug, fetchImpl = globalThis.fetch }) {
@@ -117,6 +121,106 @@ async function callMcp(apiOrigin, accessToken, id, toolName, args = {}, fetchImp
 }
 
 /**
+ * Extracts plain-English telemetry highlights, drift hotspots, and land engagement summary
+ * from signed MCP view responses for both Markdown reports and the `admin.spray.land` feed.
+ */
+export function extractSweepFindings(viewResults = []) {
+  const highlights = [];
+  const plainHighlights = [];
+  const receipts = [];
+  const driftHotspots = [];
+  let landEngagement = null;
+
+  for (const r of viewResults) {
+    if (r.query_receipt_id) receipts.push(r.query_receipt_id);
+    if (r.status === 'ok' && r.view === 'ar_calibration_funnel' && Array.isArray(r.data)) {
+      const visible = r.data.filter((d) => !d.suppressed && Number(d.calibration_started || 0) > 0);
+      const started = visible.reduce((s, d) => s + Number(d.calibration_started || 0), 0);
+      const locked = visible.reduce((s, d) => s + Number(d.calibration_locked || 0), 0);
+      const abandoned = visible.reduce((s, d) => s + Number(d.calibration_abandoned || 0), 0);
+      if (started > 0) {
+        const lockPct = ((locked / started) * 100).toFixed(1);
+        const abandPct = ((abandoned / started) * 100).toFixed(1);
+        highlights.push(`AR calibration: **${lockPct}%** lock rate, **${abandPct}%** abandonment across **${started}** started sessions (\`${r.query_receipt_id}\`).`);
+        plainHighlights.push(`AR calibration: ${lockPct}% lock rate, ${abandPct}% abandonment across ${started} sessions.`);
+      }
+    }
+    if (r.status === 'ok' && r.view === 'ar_hud_friction' && Array.isArray(r.data)) {
+      const visible = r.data.filter((d) => !d.suppressed);
+      const taps = visible.reduce((s, d) => s + Number(d.help_friction_taps || 0), 0);
+      const drifts = visible.reduce((s, d) => s + Number(d.drift_events || 0), 0);
+      if (taps > 0 || drifts > 0) {
+        highlights.push(`AR HUD friction: **${taps}** help-tip taps and **${drifts}** tracking drift events (\`${r.query_receipt_id}\`).`);
+        plainHighlights.push(`AR HUD friction: ${taps} help-tip taps and ${drifts} tracking drift events.`);
+      }
+    }
+    if (r.status === 'ok' && r.view === 'ar_drift_hotspots' && r.data && typeof r.data === 'object') {
+      const d = r.data;
+      const visibleSpots = (Array.isArray(d.hotspots) ? d.hotspots : []).filter((s) => !s.suppressed);
+      for (const spot of visibleSpots.slice(0, 8)) {
+        driftHotspots.push({
+          geohash_6: spot.geohash_6,
+          events: spot.events,
+          affected_sessions: spot.affected_sessions
+        });
+      }
+      if (!d.suppressed && Number(d.events || 0) > 0) {
+        const spotList = visibleSpots.slice(0, 3).map((s) => `#${s.geohash_6} (${s.events})`).join(', ');
+        highlights.push(
+          `AR tracking drift: **${d.events}** events across **${d.affected_sessions}** sessions (auto-recover ${d.auto_recover_pct ?? 0}%${spotList ? `, top hotspots: ${spotList}` : ''}) (\`${r.query_receipt_id}\`).`
+        );
+        plainHighlights.push(
+          `AR tracking drift: ${d.events} events across ${d.affected_sessions} sessions (${d.auto_recover_pct ?? 0}% auto-recover${spotList ? `; hotspots ${spotList}` : ''}).`
+        );
+      }
+    }
+    if (r.status === 'ok' && r.view === 'land_engagement_analytics' && r.data && typeof r.data === 'object') {
+      const reg = r.data.regional_summary || null;
+      const act = r.data.activity_summary || null;
+      if (reg) {
+        landEngagement = {
+          land_count: Number(reg.land_count || 0),
+          high_drift_cells_count: Number(reg.high_drift_cells_count || 0),
+          total_unique_visitors: reg.suppressed ? null : Number(reg.total_unique_visitors || 0),
+          median_avg_dwell_sec: reg.suppressed ? null : Number(reg.median_avg_dwell_sec || 0)
+        };
+        if (!reg.suppressed) {
+          highlights.push(
+            `Land engagement (${r.data.window || '14d'}): **${reg.total_unique_visitors}** unique visitors across **${reg.land_count}** lands (median dwell **${Math.round(Number(reg.median_avg_dwell_sec || 0))}s**, **${reg.high_drift_cells_count}** high-drift cell(s)) (\`${r.query_receipt_id}\`).`
+          );
+          plainHighlights.push(
+            `Land engagement: ${reg.total_unique_visitors} unique visitors across ${reg.land_count} lands (median dwell ${Math.round(Number(reg.median_avg_dwell_sec || 0))}s, ${reg.high_drift_cells_count} high-drift cells).`
+          );
+        }
+      }
+      if (act && act.total_plays !== null && act.total_plays !== undefined) {
+        highlights.push(
+          `Activities & primitives: **${act.total_plays}** plays (**${act.completion_rate_pct ?? 0}%** completion) across **${act.activities_count}** activities (\`${r.query_receipt_id}\`).`
+        );
+        plainHighlights.push(
+          `Activities: ${act.total_plays} plays (${act.completion_rate_pct ?? 0}% completion) across ${act.activities_count} activities.`
+        );
+      }
+    }
+    if (r.status === 'ok' && r.view === 'user_action_summary' && Array.isArray(r.data)) {
+      const topErr = r.data.find((d) => !d.suppressed && (d.status === 'error' || d.status === 'blocked'));
+      if (topErr) {
+        highlights.push(`Top failing/blocked action: \`${topErr.category}:${topErr.action}\` (${topErr.event_count} events across ${topErr.unique_actors} actors, \`${r.query_receipt_id}\`).`);
+        plainHighlights.push(`Top failing/blocked action: ${topErr.category}:${topErr.action} (${topErr.event_count} events across ${topErr.unique_actors} actors).`);
+      }
+    }
+    if (r.status === 'ok' && r.view === 'status_probe_health' && Array.isArray(r.data)) {
+      const degraded = r.data.filter((d) => d.overall_status && d.overall_status !== 'operational');
+      if (degraded.length > 0) {
+        highlights.push(`Status probe recorded **${degraded.length}** non-operational day bucket(s) (\`${r.query_receipt_id}\`).`);
+        plainHighlights.push(`Status probe recorded ${degraded.length} non-operational day bucket(s).`);
+      }
+    }
+  }
+  return { highlights, plainHighlights, receipts, driftHotspots, landEngagement };
+}
+
+/**
  * Formats a deterministic, zero-hallucination shadow-mode Markdown digest from raw MCP outputs.
  */
 export function buildSweepMarkdownReport({
@@ -146,44 +250,11 @@ export function buildSweepMarkdownReport({
     '| --- | --- | --- | ---: | --- |'
   ];
 
-  const highlights = [];
-  const receipts = [];
+  const { highlights, receipts } = extractSweepFindings(viewResults);
   for (const r of viewResults) {
-    if (r.query_receipt_id) receipts.push(r.query_receipt_id);
     lines.push(
       `| \`${r.view}\` | \`${r.source || '—'}\` | ${r.status} | ${r.suppressed_buckets ?? 0} | \`${r.query_receipt_id || '—'}\` |`
     );
-    if (r.status === 'ok' && r.view === 'ar_calibration_funnel' && Array.isArray(r.data)) {
-      const visible = r.data.filter((d) => !d.suppressed && Number(d.calibration_started || 0) > 0);
-      const started = visible.reduce((s, d) => s + Number(d.calibration_started || 0), 0);
-      const locked = visible.reduce((s, d) => s + Number(d.calibration_locked || 0), 0);
-      const abandoned = visible.reduce((s, d) => s + Number(d.calibration_abandoned || 0), 0);
-      if (started > 0) {
-        const lockPct = ((locked / started) * 100).toFixed(1);
-        const abandPct = ((abandoned / started) * 100).toFixed(1);
-        highlights.push(`AR calibration: **${lockPct}%** lock rate, **${abandPct}%** abandonment across **${started}** started sessions (\`${r.query_receipt_id}\`).`);
-      }
-    }
-    if (r.status === 'ok' && r.view === 'ar_hud_friction' && Array.isArray(r.data)) {
-      const visible = r.data.filter((d) => !d.suppressed);
-      const taps = visible.reduce((s, d) => s + Number(d.help_friction_taps || 0), 0);
-      const drifts = visible.reduce((s, d) => s + Number(d.drift_events || 0), 0);
-      if (taps > 0 || drifts > 0) {
-        highlights.push(`AR HUD friction: **${taps}** help-tip taps and **${drifts}** tracking drift events (\`${r.query_receipt_id}\`).`);
-      }
-    }
-    if (r.status === 'ok' && r.view === 'user_action_summary' && Array.isArray(r.data)) {
-      const topErr = r.data.find((d) => !d.suppressed && (d.status === 'error' || d.status === 'blocked'));
-      if (topErr) {
-        highlights.push(`Top failing/blocked action: \`${topErr.category}:${topErr.action}\` (${topErr.event_count} events across ${topErr.unique_actors} actors, \`${r.query_receipt_id}\`).`);
-      }
-    }
-    if (r.status === 'ok' && r.view === 'status_probe_health' && Array.isArray(r.data)) {
-      const degraded = r.data.filter((d) => d.overall_status && d.overall_status !== 'operational');
-      if (degraded.length > 0) {
-        highlights.push(`Status probe recorded **${degraded.length}** non-operational day bucket(s) (\`${r.query_receipt_id}\`).`);
-      }
-    }
   }
 
   lines.push('', '## 2. Automated Telemetry Highlights', '');
@@ -287,12 +358,33 @@ async function main() {
   let features = [];
   let decisions = [];
   let outcome = 'completed';
+  let md = '';
   try {
     const allowedViews = Array.isArray(caps.allowed_views) ? caps.allowed_views : [];
     const desired =
       opts.cadence === 'monthly'
-        ? ['feature_adoption', 'posthog_funnels', 'ar_calibration_funnel', 'ar_hud_friction', 'release_deltas']
-        : ['ar_calibration_funnel', 'ar_hud_friction', 'user_action_summary', 'feature_adoption', 'status_probe_health', 'release_deltas', 'cf_edge_metrics', 'posthog_funnels', 'sentry_regressions'];
+        ? [
+            'feature_adoption',
+            'land_engagement_analytics',
+            'ar_drift_hotspots',
+            'posthog_funnels',
+            'ar_calibration_funnel',
+            'ar_hud_friction',
+            'release_deltas'
+          ]
+        : [
+            'ar_calibration_funnel',
+            'ar_hud_friction',
+            'ar_drift_hotspots',
+            'land_engagement_analytics',
+            'user_action_summary',
+            'feature_adoption',
+            'status_probe_health',
+            'release_deltas',
+            'cf_edge_metrics',
+            'posthog_funnels',
+            'sentry_regressions'
+          ];
 
     for (const view of desired) {
       if (!allowedViews.includes(view)) continue;
@@ -306,37 +398,49 @@ async function main() {
     if ((caps.granted_scopes || []).includes('ledger:read')) {
       decisions = (await mcp('ledger_search_decisions', { lookback_days: 90 })).decisions || [];
     }
+    md = buildSweepMarkdownReport({
+      cadence: opts.cadence,
+      windowKey,
+      startDate,
+      endDate,
+      agentSlug: auth.agentSlug,
+      authMode: auth.mode,
+      capabilities: caps,
+      viewResults,
+      bugs,
+      features,
+      decisions
+    });
   } catch (err) {
     outcome = 'partial';
     throw err;
   } finally {
-    const receiptsUsed = viewResults.map((r) => r.query_receipt_id).filter(Boolean);
+    const { plainHighlights, receipts, driftHotspots, landEngagement } = extractSweepFindings(viewResults);
     const injectionCount = [...bugs, ...features].filter((c) => c.injectionFlagDetected).length;
+    const githubRunUrl = String(process.env.GITHUB_RUN_URL || '').trim();
     await mcp('runs_release_lease', {
       lease_id: lease.lease_id,
       outcome,
       summary: {
+        headline: `UX Sweep (${opts.cadence} · ${windowKey}) — ${viewResults.length} views, ${bugs.length} bug / ${features.length} feature clusters`,
+        start_date: startDate,
+        end_date: endDate,
         candidates_evaluated: bugs.length + features.length + viewResults.length,
         proposals_created: 0,
-        receipts_used: receiptsUsed,
+        bug_clusters_count: bugs.length,
+        feature_clusters_count: features.length,
+        views_queried: viewResults.map((r) => r.view).filter(Boolean),
+        receipts_used: receipts,
+        highlights: plainHighlights.slice(0, 10),
+        drift_hotspots: driftHotspots,
+        ...(landEngagement ? { land_engagement: landEngagement } : {}),
+        ...(githubRunUrl ? { github_run_url: githubRunUrl } : {}),
+        ...(md ? { report_excerpt: md.slice(0, 2200) } : {}),
         injection_flags_encountered: injectionCount
       }
     }).catch(() => {});
   }
 
-  const md = buildSweepMarkdownReport({
-    cadence: opts.cadence,
-    windowKey,
-    startDate,
-    endDate,
-    agentSlug: auth.agentSlug,
-    authMode: auth.mode,
-    capabilities: caps,
-    viewResults,
-    bugs,
-    features,
-    decisions
-  });
   writeSummary(md, opts.outDir, {
     status: 'ok',
     cadence: opts.cadence,

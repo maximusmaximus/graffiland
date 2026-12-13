@@ -150,6 +150,7 @@ import {
   getUxAgentGuardrails,
   getUxAgentMatrixCsv,
   getUxAgentRecertificationQueue,
+  getUxEvolutionUpdatesFeed,
   listUxAgentRequests,
   listUxAgents,
   listUxFeedbackClusters,
@@ -9142,16 +9143,50 @@ export default {
       if (pathname === '/api/admin/v2/overview' && request.method === 'GET') {
         const adm = await requireAdminRequest('admin:read');
         if (adm.errorResponse) return adm.errorResponse;
-        const [overview, health, clientTelemetry] = await Promise.all([
-          getAdminOverviewStats(d1Adapter, adminRuntimeMeta),
-          getOperationalHealthReport(d1Adapter, {
-            chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
-            ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
-          }).catch(() => null),
-          getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null)
-        ]);
+        const [overview, health, clientTelemetry, uxEvolution, landAnalyticsRes, activityAnalyticsRes] =
+          await Promise.all([
+            getAdminOverviewStats(d1Adapter, adminRuntimeMeta),
+            getOperationalHealthReport(d1Adapter, {
+              chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
+              ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
+            }).catch(() => null),
+            getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null),
+            getUxEvolutionUpdatesFeed(d1Adapter, { limit: 6 }).catch(() => null),
+            queryLandsAnalytics(d1Adapter, { window: '14d', limit: 6, authTier: 'authenticated' }).catch(() => null),
+            queryActivityAnalytics(d1Adapter, { authTier: 'authenticated', limit: 6 }).catch(() => null)
+          ]);
+        const landEngagement =
+          landAnalyticsRes || activityAnalyticsRes
+            ? {
+                window: '14d',
+                regionalSummary: landAnalyticsRes?.regionalSummary || null,
+                topLands: (landAnalyticsRes?.lands || []).slice(0, 6).map((l) => ({
+                  parcelId: l.parcelId,
+                  displayName: l.displayName,
+                  uniqueVisitors: Number(l.visitors?.uniqueVisitors || 0),
+                  irlVisitors: Number(l.visitors?.irlVisitors || 0),
+                  avgDwellSec: Number(l.dwell?.avgDwellSec || 0),
+                  popularityScore: Number(l.popularityScore || 0),
+                  driftRiskLevel: l.arHealth?.driftRiskLevel || 'low',
+                  geohash6: l.arHealth?.geohash6 || ''
+                })),
+                activitySummary: activityAnalyticsRes?.summary || null
+              }
+            : null;
         return jsonResponse(
-          scrubForbiddenAdminFields({ ...overview, health, clientTelemetry }),
+          scrubForbiddenAdminFields({
+            ...overview,
+            health,
+            clientTelemetry,
+            uxEvolution: uxEvolution
+              ? {
+                  pulse: uxEvolution.pulse,
+                  recentSweeps: (uxEvolution.sweeps || []).slice(0, 3),
+                  recentProposals: (uxEvolution.proposals || []).slice(0, 4)
+                }
+              : null,
+            landEngagement
+          }),
           200,
           request
         );
@@ -9376,6 +9411,14 @@ export default {
               200,
               request
             );
+          }
+          if (pathname === '/api/admin/v2/ux-agents/updates' && request.method === 'GET') {
+            const adm = await requireAdminRequest('admin:ux_agents:read');
+            if (adm.errorResponse) return adm.errorResponse;
+            const feed = await getUxEvolutionUpdatesFeed(d1Adapter, {
+              limit: Number(url.searchParams.get('limit') || 25)
+            });
+            return jsonResponse(scrubForbiddenAdminFields(feed), 200, request);
           }
           if (pathname === '/api/admin/v2/ux-agents/reviews' && request.method === 'GET') {
             const adm = await requireAdminRequest('admin:ux_agents:read');

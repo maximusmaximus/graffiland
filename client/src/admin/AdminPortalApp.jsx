@@ -80,6 +80,7 @@ export default function AdminPortalApp() {
   const [reasonDraft, setReasonDraft] = useState('');
 
   const [agentsSubtab, setAgentsSubtab] = useState('ux_agents'); // ux_agents | ops_mcp | stewards
+  const [uxAgentsSectionReq, setUxAgentsSectionReq] = useState({ section: '', tick: 0 });
   const [agentsData, setAgentsData] = useState({ accounts: [], pairings: [] });
   const [agentQuery, setAgentQuery] = useState('');
 
@@ -883,6 +884,196 @@ export default function AdminPortalApp() {
                 </section>
               )}
 
+              {overview?.uxEvolution?.pulse && (
+                <section className="adm-card" data-testid="admin-overview-ux-evolution-card">
+                  <div className="adm-card-head" style={{ flexWrap: 'wrap', gap: 8 }}>
+                    <div>
+                      <h2 className="adm-card-title">🤖 Autonomous UX Evolution Loop</h2>
+                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                        Twice-weekly shadow sweeps (Mon &amp; Thu 14:00 UTC) + signed MCP receipts + closed-loop T+7d / T+30d outcome tracking.
+                      </div>
+                    </div>
+                    <div className="adm-toolbar">
+                      <span
+                        className={`adm-pill ${
+                          overview.uxEvolution.pulse.globalPaused
+                            ? 'danger'
+                            : overview.uxEvolution.pulse.activeAgents > 0
+                              ? 'teal'
+                              : 'gold'
+                        } mono`}
+                      >
+                        {overview.uxEvolution.pulse.globalPaused
+                          ? 'Global Pause ON'
+                          : overview.uxEvolution.pulse.activeAgents > 0
+                            ? `${overview.uxEvolution.pulse.activeAgents} Active Agent${overview.uxEvolution.pulse.activeAgents === 1 ? '' : 's'}`
+                            : 'Awaiting Agent Registration'}
+                      </span>
+                      <button
+                        type="button"
+                        className="adm-btn sm primary"
+                        onClick={() => {
+                          setTab('agents');
+                          setAgentsSubtab('ux_agents');
+                          setUxAgentsSectionReq((prev) => ({ section: 'updates', tick: prev.tick + 1 }));
+                        }}
+                      >
+                        Open Updates &amp; Proposals →
+                      </button>
+                    </div>
+                  </div>
+                  <div className="adm-kpi-grid" style={{ marginBottom: 10 }}>
+                    <div className="adm-kpi" style={{ '--kpi-color': 'var(--accent)' }}>
+                      <span className="adm-kpi-label">Sweeps (30d)</span>
+                      <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                        {fmtNum(overview.uxEvolution.pulse.completedSweeps30d)} /{' '}
+                        {fmtNum(overview.uxEvolution.pulse.totalSweeps30d)}
+                      </span>
+                      <span className="adm-kpi-sub">
+                        {overview.uxEvolution.pulse.lastSweepAt
+                          ? `Last: ${fmtTime(overview.uxEvolution.pulse.lastSweepAt)}`
+                          : 'No sweeps yet'}
+                      </span>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': 'var(--blue)' }}>
+                      <span className="adm-kpi-label">Open Draft PRs</span>
+                      <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                        {fmtNum(overview.uxEvolution.pulse.openDraftPrs)} /{' '}
+                        {fmtNum(overview.uxEvolution.pulse.fleetMaxOpenDraftPrs)}
+                      </span>
+                      <span className="adm-kpi-sub">
+                        {fmtNum(overview.uxEvolution.pulse.mergedProposals)} merged total
+                      </span>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': 'var(--gold)' }}>
+                      <span className="adm-kpi-label">Open Feedback Clusters</span>
+                      <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                        {fmtNum(overview.uxEvolution.pulse.openClusters)}
+                      </span>
+                      <span className="adm-kpi-sub">Bugs &amp; feature requests</span>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': 'var(--ok)' }}>
+                      <span className="adm-kpi-label">Scored Outcomes</span>
+                      <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                        {fmtNum(overview.uxEvolution.pulse.positiveDeltaCount)} /{' '}
+                        {fmtNum(overview.uxEvolution.pulse.proposalsWithDelta)}
+                      </span>
+                      <span className="adm-kpi-sub">Positive T+7d/30d lift</span>
+                    </div>
+                  </div>
+                  {overview.uxEvolution.pulse.lastSweepHighlights?.length > 0 ? (
+                    <div style={{ fontSize: 12, display: 'grid', gap: 4 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <strong>
+                          Latest Digest ({overview.uxEvolution.pulse.lastSweepCadence} · {overview.uxEvolution.pulse.lastSweepWindow})
+                        </strong>
+                        {overview.uxEvolution.pulse.lastSweepRunUrl && (
+                          <a href={overview.uxEvolution.pulse.lastSweepRunUrl} target="_blank" rel="noreferrer" className="mono" style={{ fontSize: 11 }}>
+                            GitHub Run ↗
+                          </a>
+                        )}
+                      </div>
+                      <ul style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 3 }}>
+                        {overview.uxEvolution.pulse.lastSweepHighlights.slice(0, 4).map((h, idx) => (
+                          <li key={idx}>{h}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      Register <code>ux-weekly-bot</code> in <strong>AI Agents &amp; MCP → UX Evolution Agents</strong> to start receiving automated twice-weekly telemetry, drift, and feedback updates here.
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {overview?.landEngagement && (
+                <section className="adm-card" data-testid="admin-overview-land-engagement-card">
+                  <div className="adm-card-head" style={{ flexWrap: 'wrap', gap: 8 }}>
+                    <h2 className="adm-card-title">🗺️ Land &amp; Activity Engagement Analytics (14d)</h2>
+                    <span className="adm-pill blue mono">
+                      {fmtNum(overview.landEngagement.regionalSummary?.landCount)} lands tracked · k-anonymized
+                    </span>
+                  </div>
+                  <div className="adm-kpi-grid" style={{ marginBottom: 10 }}>
+                    <div className="adm-kpi" style={{ '--kpi-color': 'var(--accent)' }}>
+                      <span className="adm-kpi-label">Unique / IRL Visitors</span>
+                      <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                        {fmtNum(overview.landEngagement.regionalSummary?.totalUniqueVisitors)} /{' '}
+                        {fmtNum(overview.landEngagement.regionalSummary?.totalIrlVisitors)}
+                      </span>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': 'var(--blue)' }}>
+                      <span className="adm-kpi-label">Median Land Dwell</span>
+                      <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                        {Math.round(Number(overview.landEngagement.regionalSummary?.medianLandAvgDwellSec || 0))}s
+                      </span>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': 'var(--gold)' }}>
+                      <span className="adm-kpi-label">High-Drift Cells</span>
+                      <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                        {fmtNum(overview.landEngagement.regionalSummary?.highDriftCellsCount)}
+                      </span>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': 'var(--pink)' }}>
+                      <span className="adm-kpi-label">Activity Completion</span>
+                      <span className="adm-kpi-val" style={{ fontSize: 17 }}>
+                        {overview.landEngagement.activitySummary
+                          ? `${overview.landEngagement.activitySummary.overallActivityCompletionRatePct}%`
+                          : '—'}
+                      </span>
+                      <span className="adm-kpi-sub">
+                        {fmtNum(overview.landEngagement.activitySummary?.totalActivityPlays)} plays ·{' '}
+                        {fmtNum(overview.landEngagement.activitySummary?.totalTriggerFires)} triggers
+                      </span>
+                    </div>
+                  </div>
+                  {(overview.landEngagement.topLands || []).length > 0 && (
+                    <div className="adm-table-wrap">
+                      <table className="adm-table">
+                        <thead>
+                          <tr>
+                            <th>Top Active Land</th>
+                            <th>Visitors (IRL)</th>
+                            <th>Avg Dwell</th>
+                            <th>Popularity</th>
+                            <th>AR Drift Risk</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {overview.landEngagement.topLands.map((l) => (
+                            <tr key={l.parcelId}>
+                              <td>
+                                <strong>{l.displayName}</strong>{' '}
+                                <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                  {l.parcelId}
+                                </span>
+                              </td>
+                              <td className="mono">{fmtNum(l.uniqueVisitors)} ({fmtNum(l.irlVisitors)})</td>
+                              <td className="mono">{Math.round(Number(l.avgDwellSec || 0))}s</td>
+                              <td className="mono">{Number(l.popularityScore || 0).toFixed(1)}</td>
+                              <td>
+                                <span
+                                  className={`adm-pill ${
+                                    l.driftRiskLevel === 'high'
+                                      ? 'danger'
+                                      : l.driftRiskLevel === 'moderate'
+                                        ? 'gold'
+                                        : 'teal'
+                                  } mono`}
+                                >
+                                  {l.driftRiskLevel}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              )}
+
               <section className="adm-card">
                 <div className="adm-card-head">
                   <h2 className="adm-card-title">🧾 Recent Admin Audit Log</h2>
@@ -1491,6 +1682,8 @@ export default function AdminPortalApp() {
                   canWrite={can('admin:ux_agents:write')}
                   canKill={can('admin:ux_agents:kill_switch')}
                   currentUserEmail={me.user?.email || ''}
+                  requestedSection={uxAgentsSectionReq.section}
+                  requestedSectionTick={uxAgentsSectionReq.tick}
                   flash={flash}
                   onStepUpRequired={async () => {
                     try {

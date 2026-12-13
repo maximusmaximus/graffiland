@@ -66,7 +66,19 @@
               "proposals_created": { "type": "integer", "minimum": 0 },
               "receipts_used": { "type": "array", "items": { "type": "string" } },
               "skipped_reasons": { "type": "object", "additionalProperties": { "type": "integer" } },
-              "injection_flags_encountered": { "type": "integer", "minimum": 0, "default": 0 }
+              "injection_flags_encountered": { "type": "integer", "minimum": 0, "default": 0 },
+              "headline": { "type": "string", "maxLength": 200 },
+              "start_date": { "type": "string", "format": "date" },
+              "end_date": { "type": "string", "format": "date" },
+              "views_queried": { "type": "array", "items": { "type": "string" } },
+              "highlights": { "type": "array", "items": { "type": "string" } },
+              "drift_hotspots": { "type": "array", "items": { "type": "object" } },
+              "land_engagement": { "type": "object" },
+              "bug_clusters_count": { "type": "integer", "minimum": 0 },
+              "feature_clusters_count": { "type": "integer", "minimum": 0 },
+              "github_run_url": { "type": "string", "maxLength": 300 },
+              "digest_issue_url": { "type": "string", "maxLength": 300 },
+              "report_excerpt": { "type": "string", "maxLength": 2400 }
             }
           }
         }
@@ -101,6 +113,8 @@
             "enum": [
               "ar_calibration_funnel",
               "ar_hud_friction",
+              "ar_drift_hotspots",
+              "land_engagement_analytics",
               "user_action_summary",
               "feature_adoption",
               "status_probe_health",

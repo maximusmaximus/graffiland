@@ -15,7 +15,8 @@
  */
 import { recordAdminAuditEvent, scrubForbiddenAdminFields, sha256Hex } from './adminSecurity.mjs';
 import { getAllProfileFeatureMilestones, getWhatsNewChangelogEntries } from './featureCatalog.mjs';
-import { ALLOWED_TELEMETRY_EVENTS } from './telemetryService.mjs';
+import { queryActivityAnalytics, queryLandsAnalytics } from './landAnalyticsService.mjs';
+import { ALLOWED_TELEMETRY_EVENTS, getTelemetryFunnelSummary } from './telemetryService.mjs';
 import {
   ALLOWED_SPRAYLAND_VIEWS,
   DEFAULT_ALLOWED_REPO,
@@ -61,6 +62,73 @@ export const UX_AGENT_MCP_TOOLS = Object.freeze([
 ]);
 
 const TOOL_MAP = new Map(UX_AGENT_MCP_TOOLS.map((t) => [t.name, t]));
+
+function sanitizeRunSummary(rawSummary, repoVisibility = 'private') {
+  const s = rawSummary && typeof rawSummary === 'object' ? rawSummary : {};
+  const cleanStr = (v, maxLen = 220) => String(v || '').trim().slice(0, maxLen);
+  const safeUrl = (v) => {
+    const str = cleanStr(v, 300);
+    return /^https:\/\/(github\.com|api\.spray\.land|admin\.spray\.land|spray\.land)\//i.test(str) ? str : '';
+  };
+  const cleanHighlights = Array.isArray(s.highlights)
+    ? s.highlights.slice(0, 12).map((h) => cleanStr(h, 240)).filter(Boolean)
+    : [];
+  const cleanViews = Array.isArray(s.views_queried)
+    ? s.views_queried.slice(0, 20).map((v) => cleanStr(v, 48)).filter(Boolean)
+    : [];
+  const cleanReceipts = Array.isArray(s.receipts_used)
+    ? s.receipts_used.slice(0, 40).map((r) => cleanStr(r, 64)).filter(Boolean)
+    : [];
+  const cleanDrift = Array.isArray(s.drift_hotspots)
+    ? s.drift_hotspots.slice(0, 8).map((d) => ({
+        geohash_6: cleanStr(d?.geohash_6 || d?.geohash6, 12),
+        events: d?.events === null || d?.events === undefined ? null : Math.max(0, Math.round(Number(d.events) || 0)),
+        affected_sessions:
+          d?.affected_sessions === null || d?.affected_sessions === undefined
+            ? null
+            : Math.max(0, Math.round(Number(d.affected_sessions) || 0))
+      })).filter((d) => d.geohash_6)
+    : [];
+  const rawLandEng = s.land_engagement && typeof s.land_engagement === 'object' ? s.land_engagement : null;
+  const landEngagement = rawLandEng
+    ? {
+        land_count: Math.max(0, Math.round(Number(rawLandEng.land_count) || 0)),
+        high_drift_cells_count: Math.max(0, Math.round(Number(rawLandEng.high_drift_cells_count) || 0)),
+        total_unique_visitors:
+          rawLandEng.total_unique_visitors === null || rawLandEng.total_unique_visitors === undefined
+            ? null
+            : Math.max(0, Math.round(Number(rawLandEng.total_unique_visitors) || 0)),
+        median_avg_dwell_sec:
+          rawLandEng.median_avg_dwell_sec === null || rawLandEng.median_avg_dwell_sec === undefined
+            ? null
+            : Number(rawLandEng.median_avg_dwell_sec) || 0
+      }
+    : null;
+  const rawExcerpt = cleanStr(s.report_excerpt, 2400);
+  const scanText = [cleanStr(s.headline, 200), ...cleanHighlights, rawExcerpt].join('\n');
+  const scan = scanOutboundContent(scanText, repoVisibility === 'public' ? 'public' : 'private');
+  const out = {
+    candidates_evaluated: Math.max(0, Math.round(Number(s.candidates_evaluated) || 0)),
+    proposals_created: Math.max(0, Math.round(Number(s.proposals_created) || 0)),
+    receipts_used: cleanReceipts,
+    injection_flags_encountered: Math.max(0, Math.round(Number(s.injection_flags_encountered) || 0)),
+    ...(s.skipped_reasons && typeof s.skipped_reasons === 'object' ? { skipped_reasons: s.skipped_reasons } : {}),
+    ...(cleanStr(s.headline, 200) ? { headline: scan.clean ? cleanStr(s.headline, 200) : '[redacted_by_outbound_scan]' } : {}),
+    ...(DATE_RE.test(String(s.start_date || '')) ? { start_date: String(s.start_date) } : {}),
+    ...(DATE_RE.test(String(s.end_date || '')) ? { end_date: String(s.end_date) } : {}),
+    ...(cleanViews.length > 0 ? { views_queried: cleanViews } : {}),
+    ...(cleanHighlights.length > 0 ? { highlights: scan.clean ? cleanHighlights : ['Summary redacted by outbound PII/secret scanner.'] } : {}),
+    ...(cleanDrift.length > 0 ? { drift_hotspots: cleanDrift } : {}),
+    ...(landEngagement ? { land_engagement: landEngagement } : {}),
+    ...(s.bug_clusters_count !== undefined ? { bug_clusters_count: Math.max(0, Math.round(Number(s.bug_clusters_count) || 0)) } : {}),
+    ...(s.feature_clusters_count !== undefined ? { feature_clusters_count: Math.max(0, Math.round(Number(s.feature_clusters_count) || 0)) } : {}),
+    ...(safeUrl(s.github_run_url) ? { github_run_url: safeUrl(s.github_run_url) } : {}),
+    ...(safeUrl(s.digest_issue_url) ? { digest_issue_url: safeUrl(s.digest_issue_url) } : {}),
+    ...(rawExcerpt && scan.clean ? { report_excerpt: rawExcerpt } : {}),
+    ...(!scan.clean ? { outbound_redacted: true } : {})
+  };
+  return scrubForbiddenAdminFields(out);
+}
 
 function parseJson(raw, fallback) {
   try {
@@ -186,6 +254,149 @@ async function queryTelemetryView(db, env, view, args, kMin, range, fetchImpl) {
       };
     });
     return { status: 'ok', source: 'cloudflare_d1', rows: out, uniqueUsers: maskBelowK(totalSessions, totalSessions, kMin), suppressedBuckets };
+  }
+
+  if (view === 'ar_drift_hotspots') {
+    const windowDays = Math.max(1, Math.min(30, Number(range?.days) || 14));
+    const cutoffMs = Date.now() - windowDays * 86_400_000;
+    const [funnel, hotspotRows] = await Promise.all([
+      getTelemetryFunnelSummary(db, { days: windowDays }).catch(() => null),
+      db
+        .all(
+          `SELECT geohash_6, COUNT(*) AS events, COUNT(DISTINCT session_id) AS affected_sessions
+           FROM client_telemetry_events
+           WHERE event_name = 'tracking_drift_event' AND geohash_6 != '' AND ts_ms >= ?
+           GROUP BY geohash_6
+           ORDER BY events DESC
+           LIMIT ?`,
+          [cutoffMs, limit]
+        )
+        .catch(() => [])
+    ]);
+    const drift = funnel?.drift || null;
+    const totalAffected = Number(drift?.affectedSessions || 0);
+    const overallBelow = totalAffected < kMin;
+    if (overallBelow) suppressedBuckets += 1;
+    const kindsByCell = new Map(
+      (Array.isArray(drift?.hotspots) ? drift.hotspots : []).map((s) => [
+        String(s.geohash6 || ''),
+        Array.isArray(s.kinds) ? s.kinds : []
+      ])
+    );
+    const hotspots = (hotspotRows || []).map((spot) => {
+      const gh = String(spot.geohash_6 || '');
+      const sCount = Number(spot.affected_sessions || 0);
+      const below = sCount < kMin;
+      if (below) suppressedBuckets += 1;
+      return {
+        geohash_6: gh,
+        suppressed: below,
+        events: below ? null : Number(spot.events || 0),
+        affected_sessions: below ? null : sCount,
+        kinds: below ? [] : kindsByCell.get(gh) || []
+      };
+    });
+    return {
+      status: 'ok',
+      source: 'cloudflare_d1',
+      rows: {
+        window_days: windowDays,
+        suppressed: overallBelow,
+        events: overallBelow ? null : Number(drift?.events || 0),
+        affected_sessions: overallBelow ? null : totalAffected,
+        auto_recovered: overallBelow ? null : Number(drift?.autoRecovered || 0),
+        auto_recover_pct: overallBelow ? null : Number(drift?.autoRecoverPct || 0),
+        recoil_rejected_total: overallBelow ? null : Number(drift?.recoilRejectedTotal || 0),
+        avg_raw_gps_accuracy_m: overallBelow ? null : drift?.avgRawGpsAccuracyM ?? null,
+        by_kind: overallBelow ? {} : drift?.byKind || {},
+        by_reason: overallBelow ? [] : (drift?.byReason || []).slice(0, 12),
+        hotspots
+      },
+      uniqueUsers: maskBelowK(totalAffected, totalAffected, kMin),
+      suppressedBuckets
+    };
+  }
+
+  if (view === 'land_engagement_analytics') {
+    const windowDays = Math.max(1, Number(range?.days) || 14);
+    const winKey = windowDays <= 8 ? '7d' : windowDays <= 15 ? '14d' : '30d';
+    const [landsRes, actRes] = await Promise.all([
+      queryLandsAnalytics(db, { window: winKey, limit: Math.min(limit, 25), authTier: 'authenticated' }).catch(() => null),
+      queryActivityAnalytics(db, { authTier: 'authenticated', limit: Math.min(limit, 15) }).catch(() => null)
+    ]);
+    const reg = landsRes?.regionalSummary || null;
+    const totalVisitors = Number(reg?.totalUniqueVisitors || 0);
+    const regionalBelow = totalVisitors < kMin;
+    if (regionalBelow) suppressedBuckets += 1;
+    const lands = (Array.isArray(landsRes?.lands) ? landsRes.lands : []).map((l) => {
+      const u = Number(l.visitors?.uniqueVisitors || 0);
+      const below = u < kMin;
+      if (below) suppressedBuckets += 1;
+      return {
+        parcel_id: l.parcelId,
+        display_name: l.displayName,
+        geohash_6: String(l.arHealth?.geohash6 || String(l.geohash || '').slice(0, 6)),
+        status: l.status,
+        drift_risk_level: l.arHealth?.driftRiskLevel || 'low',
+        drift_events_14d: below ? null : Number(l.arHealth?.driftEvents14d || 0),
+        suppressed: below,
+        unique_visitors: below ? null : u,
+        irl_visitors: below ? null : Number(l.visitors?.irlVisitors || 0),
+        avg_dwell_sec: below ? null : Number(l.dwell?.avgDwellSec || 0),
+        popularity_score: below ? null : Number(l.popularityScore || 0)
+      };
+    });
+    const activities = (Array.isArray(actRes?.activities) ? actRes.activities : []).map((a) => {
+      const plays = Number(a.playCount || 0);
+      const below = plays < kMin;
+      if (below) suppressedBuckets += 1;
+      return {
+        activity_id: a.activityId || a.id,
+        parcel_id: a.parcelId || '',
+        title: a.title || '',
+        suppressed: below,
+        play_count: below ? null : plays,
+        completion_count: below ? null : Number(a.completionCount || 0),
+        completion_rate_pct: below ? null : a.completionRatePct ?? null
+      };
+    });
+    return {
+      status: 'ok',
+      source: 'cloudflare_d1',
+      rows: {
+        window: winKey,
+        regional_summary: regionalBelow
+          ? {
+              suppressed: true,
+              min_required: kMin,
+              land_count: Number(reg?.landCount || 0),
+              high_drift_cells_count: Number(reg?.highDriftCellsCount || 0)
+            }
+          : {
+              suppressed: false,
+              land_count: Number(reg?.landCount || 0),
+              total_unique_visitors: totalVisitors,
+              total_irl_visitors: Number(reg?.totalIrlVisitors || 0),
+              median_avg_dwell_sec: Number(reg?.medianLandAvgDwellSec || 0),
+              avg_popularity_score: Number(reg?.avgPopularityScore || 0),
+              high_drift_cells_count: Number(reg?.highDriftCellsCount || 0)
+            },
+        activity_summary: actRes?.summary
+          ? {
+              activities_count: Number(actRes.summary.activitiesCount || 0),
+              total_plays: Number(actRes.summary.totalActivityPlays || 0) < kMin ? null : Number(actRes.summary.totalActivityPlays || 0),
+              completion_rate_pct: Number(actRes.summary.totalActivityPlays || 0) < kMin ? null : Number(actRes.summary.overallActivityCompletionRatePct || 0),
+              triggers_count: Number(actRes.summary.triggersCount || 0),
+              links_count: Number(actRes.summary.linksCount || 0),
+              portal_edges_count: Number(actRes.summary.portalEdgesCount || 0)
+            }
+          : null,
+        lands,
+        activities
+      },
+      uniqueUsers: maskBelowK(totalVisitors, totalVisitors, kMin),
+      suppressedBuckets
+    };
   }
 
   if (view === 'user_action_summary') {
@@ -650,12 +861,18 @@ export async function handleUxAgentMcpJsonRpc(db, rpcBody, { bearerToken, env, i
   } else if (toolName === 'runs_release_lease') {
     const leaseId = String(args.lease_id || '');
     const outcome = String(args.outcome || 'completed');
+    const cleanSummary = sanitizeRunSummary(args.summary || {}, guardrails.repoVisibility);
     await db.run(
       "UPDATE ux_agent_run_leases SET released_at = ?, outcome = ?, run_summary_json = ? WHERE id = ? AND agent_id = ? AND released_at = ''",
-      [nowIso, outcome, JSON.stringify(args.summary || {}), leaseId, claims.sub]
+      [nowIso, outcome, JSON.stringify(cleanSummary), leaseId, claims.sub]
     );
-    payload = { released: true, lease_id: leaseId, outcome };
-    auditMeta = { leaseId, outcome };
+    payload = { released: true, lease_id: leaseId, outcome, summary_saved: true };
+    auditMeta = {
+      leaseId,
+      outcome,
+      viewsQueried: (cleanSummary.views_queried || []).length,
+      highlightsCount: (cleanSummary.highlights || []).length
+    };
   } else if (toolName === 'telemetry_list_releases') {
     const rows = await db
       .all(
