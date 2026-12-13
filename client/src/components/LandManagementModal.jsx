@@ -41,6 +41,7 @@ import EthAddressBadge from './EthAddressBadge.jsx';
 import InfoTip from './InfoTip.jsx';
 import LandDeedPanel from './LandDeedPanel.jsx';
 import LandDaoSettingsCard from './LandDaoSettingsCard.jsx';
+import LandInsightsCard from './LandInsightsCard.jsx';
 import LandIsometricPreview from './LandIsometricPreview.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import LandViewLoadingStage from './LandViewLoadingStage.jsx';
@@ -3115,7 +3116,19 @@ export default function LandManagementModal({
 
                         {activeTab === 'overview' && (
                           <div className="land-mgmt-overview-grid">
-                            <div className="land-mgmt-overview-preview-col">{previewNode}</div>
+                            <div className="land-mgmt-overview-preview-col">
+                              {previewNode}
+                              {activeParcel?.parcelId && (
+                                <LandInsightsCard
+                                  parcelId={activeParcel.parcelId}
+                                  compact
+                                  fallbackViews={{
+                                    pageViews: activeParcel.pageViews || 0,
+                                    inPersonViews: activeParcel.inPersonViews || 0
+                                  }}
+                                />
+                              )}
+                            </div>
                             <div className="land-mgmt-overview-form-col">{coreSettingsFormNode}</div>
                           </div>
                         )}
@@ -3272,6 +3285,16 @@ export default function LandManagementModal({
             {activeParcel && (
               <>
                 {previewNode}
+                {activeParcel.parcelId && (
+                  <LandInsightsCard
+                    parcelId={activeParcel.parcelId}
+                    compact
+                    fallbackViews={{
+                      pageViews: activeParcel.pageViews || 0,
+                      inPersonViews: activeParcel.inPersonViews || 0
+                    }}
+                  />
+                )}
                 {coreSettingsFormNode}
                 {whitelistNode}
                 {contributorsNode}

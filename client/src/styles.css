@@ -39988,3 +39988,226 @@ body.is-whats-new-page {
     transform: translateY(0);
   }
 }
+
+/* ── Compact Privacy-Safe Land Insights Card ─────────────────────────────── */
+.land-insights-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(14, 22, 40, 0.92), rgba(9, 14, 28, 0.96));
+  border: 1px solid rgba(0, 245, 212, 0.22);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.land-insights-card.is-compact {
+  padding: 10px 11px;
+  gap: 8px;
+}
+
+.land-insights-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.land-insights-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.land-insights-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.01em;
+}
+
+.land-insights-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  color: #a7f3d0;
+  white-space: nowrap;
+}
+
+.land-insights-live-pill.is-quiet {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.32);
+  color: #bae6fd;
+}
+
+.land-insights-live-pill.is-crowded {
+  background: rgba(255, 62, 127, 0.16);
+  border-color: rgba(255, 62, 127, 0.42);
+  color: #fbcfe8;
+}
+
+.land-insights-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.land-insights-window-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  flex-shrink: 0;
+}
+
+.land-insights-win-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.1;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.land-insights-win-btn:hover {
+  color: #f8fafc;
+}
+
+.land-insights-win-btn.is-active {
+  background: rgba(0, 245, 212, 0.2);
+  color: #99fff0;
+}
+
+.land-insights-loading {
+  font-size: 11.5px;
+  color: #94a3b8;
+  padding: 8px 2px;
+}
+
+.land-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.land-insights-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  min-width: 0;
+}
+
+.land-insights-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(148, 163, 184, 0.85);
+}
+
+.land-insights-value-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+}
+
+.land-insights-value {
+  font-size: 15px;
+  font-weight: 800;
+  color: #f8fafc;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.land-insights-unit {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.land-insights-sub {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.land-insights-meter {
+  width: 100%;
+  height: 4px;
+  margin-top: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.land-insights-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #00bbf9, #00f5d4, #ffd166);
+  transition: width 260ms ease;
+}
+
+.land-insights-drift.is-good {
+  color: #86efac;
+}
+
+.land-insights-drift.is-moderate {
+  color: #fde68a;
+}
+
+.land-insights-drift.is-high {
+  color: #fda4af;
+}
+
+.land-insights-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.land-insights-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  white-space: nowrap;
+}

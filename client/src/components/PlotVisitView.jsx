@@ -82,6 +82,7 @@ import BarcodeIcon from './BarcodeIcon.jsx';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import InfoTip from './InfoTip.jsx';
+import LandInsightsCard from './LandInsightsCard.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import MapLabelsToggleSwitch from './MapLabelsToggleSwitch.jsx';
@@ -5232,6 +5233,16 @@ export default function PlotVisitView({
                           )}
                         </div>
                       )}
+
+                      {/* Compact Privacy-Safe Land Insights Card (popularity, visitors, dwell time & AR health) */}
+                      <LandInsightsCard
+                        parcelId={activeParcel.parcelId}
+                        compact
+                        fallbackViews={{
+                          pageViews: pageViewsCount,
+                          inPersonViews: inPersonViewsCount
+                        }}
+                      />
 
                       {/* Logged-In Land Management Controls (promoted above collapsible Share Preview for cleaner hierarchy) */}
                       {isLandOwner && (
