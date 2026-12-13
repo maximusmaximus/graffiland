@@ -135,10 +135,9 @@ export default function LandInsightsCard({
             <XeroIcon emoji="📊" size={15} />
             <span>Land Insights</span>
           </span>
-          <InfoTip
-            label="How Land Insights work"
-            text="Privacy-safe aggregate stats for this Land: composite popularity (0–100), Proof-of-Location IRL vs web visitors, visibility-gated active dwell time, stars, shares, and coarse AR tracking health. No personal visitor details are ever stored."
-          />
+          <InfoTip title="How Land Insights work">
+            Privacy-safe aggregate stats for this Land: composite popularity (0–100), Proof-of-Location IRL vs web visitors, visibility-gated active dwell time, stars, shares, and coarse AR tracking health. No personal visitor details are ever stored.
+          </InfoTip>
           {occMeta && (
             <span
               className={`land-insights-live-pill ${occMeta.cls}`}
