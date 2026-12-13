@@ -2,10 +2,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { formatCooldownDuration } from '../../../shared/abuseGuard.mjs';
 import { resolveLandDisplayName } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
+import { decodeCoarseGeohash6 } from '../utils/clientTelemetry.js';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
-export default function AdminPanel({ user, config, onModerationChange, onSelectSculpture }) {
+export default function AdminPanel({
+  user,
+  config,
+  onModerationChange,
+  onSelectSculpture,
+  onJumpToLocation = null
+}) {
   const [items, setItems] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [abuseReport, setAbuseReport] = useState(null);
@@ -309,11 +316,60 @@ export default function AdminPanel({ user, config, onModerationChange, onSelectS
               {metrics.clientTelemetry.drift.hotspots?.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
                   <span style={{ color: 'var(--muted)' }}>Hotspots (~100m):</span>
-                  {metrics.clientTelemetry.drift.hotspots.slice(0, 5).map((spot) => (
-                    <span key={spot.geohash6} className="badge mono">
-                      #{spot.geohash6} ({spot.events})
-                    </span>
-                  ))}
+                  {metrics.clientTelemetry.drift.hotspots.slice(0, 5).map((spot) => {
+                    const decoded = decodeCoarseGeohash6(spot.geohash6);
+                    const mapHref = decoded
+                      ? `/?lat=${encodeURIComponent(decoded.lat)}&lng=${encodeURIComponent(decoded.lng)}&zoom=16.5&hotspot=${encodeURIComponent(spot.geohash6)}`
+                      : '';
+                    const tip = decoded
+                      ? `Jump to drift hotspot #${spot.geohash6} on 2D/3D Map (${decoded.lat.toFixed(4)}, ${decoded.lng.toFixed(4)})`
+                      : `Drift hotspot #${spot.geohash6}`;
+                    if (decoded && typeof onJumpToLocation === 'function') {
+                      return (
+                        <button
+                          key={spot.geohash6}
+                          type="button"
+                          className="badge mono admin-drift-hotspot-btn"
+                          data-testid={`admin-drift-hotspot-${spot.geohash6}`}
+                          title={tip}
+                          onClick={() =>
+                            onJumpToLocation(
+                              decoded.lat,
+                              decoded.lng,
+                              `Drift Hotspot #${spot.geohash6}`,
+                              {
+                                geohash6: spot.geohash6,
+                                zoom: 16.5,
+                                bounds: decoded.bounds
+                              }
+                            )
+                          }
+                        >
+                          📍 #{spot.geohash6} ({spot.events}) ↗
+                        </button>
+                      );
+                    }
+                    if (decoded && mapHref) {
+                      return (
+                        <a
+                          key={spot.geohash6}
+                          href={mapHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="badge mono admin-drift-hotspot-btn"
+                          data-testid={`admin-drift-hotspot-${spot.geohash6}`}
+                          title={tip}
+                        >
+                          📍 #{spot.geohash6} ({spot.events}) ↗
+                        </a>
+                      );
+                    }
+                    return (
+                      <span key={spot.geohash6} className="badge mono">
+                        #{spot.geohash6} ({spot.events})
+                      </span>
+                    );
+                  })}
                 </div>
               )}
             </div>

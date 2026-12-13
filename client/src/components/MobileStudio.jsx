@@ -171,6 +171,7 @@ import {
 import {
   activateVehicleArStopTracker,
   buildVehicleArExitMessage,
+  createScreenWakeLockController,
   createVehicleArStopTracker,
   evaluateVehicleArStopTimer,
   resetVehicleArStopTracker,
@@ -393,6 +394,7 @@ export default function MobileStudio({
   const [vehiclePreferredParcelId, setVehiclePreferredParcelId] = useState('');
   const [vehicleCaptureBusy, setVehicleCaptureBusy] = useState(false);
   const [vehicleShutterFlash, setVehicleShutterFlash] = useState(false);
+  const [vehicleWakeLockActive, setVehicleWakeLockActive] = useState(false);
   const [webxrInterferenceDismissedAt, setWebxrInterferenceDismissedAt] = useState(0);
   const vehicleStopTrackerRef = useRef(createVehicleArStopTracker());
   const vehicleTargetLandIdRef = useRef('');
@@ -2761,6 +2763,25 @@ export default function MobileStudio({
       }
     }, 10000);
     return () => window.clearInterval(id);
+  }, [vehicleArMode]);
+
+  // Keep passenger phone screens awake while riding in Live Vehicle AR Mode via Screen Wake Lock API,
+  // auto-reacquiring on foreground return and releasing cleanly on exit or unmount.
+  useEffect(() => {
+    if (!vehicleArMode) {
+      setVehicleWakeLockActive(false);
+      return undefined;
+    }
+    const controller = createScreenWakeLockController({
+      onStateChange: (state) => {
+        setVehicleWakeLockActive(Boolean(state?.active));
+      }
+    });
+    void controller.acquire();
+    return () => {
+      setVehicleWakeLockActive(false);
+      void controller.dispose();
+    };
   }, [vehicleArMode]);
 
   // Auto-release the speed lock if GPS goes silent after stopping (e.g. parking indoors).
@@ -5713,6 +5734,7 @@ export default function MobileStudio({
                 onTakeScreenshot={handleVehicleArScreenshot}
                 capturing={vehicleCaptureBusy}
                 shutterFlash={vehicleShutterFlash}
+                wakeLockActive={vehicleWakeLockActive}
                 nearbyCount={
                   (ar.visibleCameraLands?.length || 0) || (ar.nearbyLandsSorted?.length || 0)
                 }
