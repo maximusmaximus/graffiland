@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.internal/schemas/tier2-interface-rfc.schema.json",
+  "title": "Tier 2 New Interface Proposal RFC Payload",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tier",
+    "lease_id",
+    "repo",
+    "head_sha",
+    "title",
+    "summary",
+    "affected_routes",
+    "cluster_ids",
+    "query_receipt_ids",
+    "scoring",
+    "reused_primitives",
+    "proposed_new_primitives",
+    "ui_states",
+    "accessibility_notes",
+    "feature_flag_key",
+    "body_markdown"
+  ],
+  "properties": {
+    "tier": { "const": "tier2_interface_rfc" },
+    "lease_id": { "type": "string", "minLength": 8 },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+    "head_sha": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "title": { "type": "string", "minLength": 10, "maxLength": 120 },
+    "summary": { "type": "string", "minLength": 30, "maxLength": 800 },
+    "affected_routes": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "cluster_ids": { "type": "array", "items": { "type": "string" } },
+    "query_receipt_ids": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^rcpt_[A-Za-z0-9_-]{12,}$" }
+    },
+    "scoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reach", "impact", "confidence", "severity", "effort", "novelty_factor", "churn_factor", "score"],
+      "properties": {
+        "reach": { "type": "number", "minimum": 1, "maximum": 5 },
+        "impact": { "type": "number", "minimum": 0.5, "maximum": 3 },
+        "confidence": { "type": "number", "minimum": 0.3, "maximum": 1 },
+        "severity": { "type": "number", "minimum": 1, "maximum": 3 },
+        "effort": { "type": "integer", "enum": [2, 4, 8] },
+        "novelty_factor": { "type": "number", "minimum": 0.1, "maximum": 1 },
+        "churn_factor": { "type": "number", "minimum": 0.4, "maximum": 1 },
+        "score": { "type": "number", "minimum": 0 }
+      }
+    },
+    "reused_primitives": { "type": "array", "items": { "type": "string" } },
+    "proposed_new_primitives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "justification"],
+        "properties": {
+          "name": { "type": "string" },
+          "justification": { "type": "string" }
+        }
+      }
+    },
+    "ui_states": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["loading", "empty", "error", "populated", "disabled"],
+      "properties": {
+        "loading": { "type": "string", "minLength": 5 },
+        "empty": { "type": "string", "minLength": 5 },
+        "error": { "type": "string", "minLength": 5 },
+        "populated": { "type": "string", "minLength": 5 },
+        "disabled": { "type": "string", "minLength": 5 }
+      }
+    },
+    "accessibility_notes": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "feature_flag_key": { "type": "string", "pattern": "^ux_exp_[a-z0-9_]{3,40}$" },
+    "prototype_branch_url": { "type": ["string", "null"] },
+    "requires_design_approval": { "type": "boolean", "const": true },
+    "body_markdown": { "type": "string", "minLength": 150, "maxLength": 35000 }
+  }
+}

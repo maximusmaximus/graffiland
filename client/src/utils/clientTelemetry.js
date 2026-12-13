@@ -1,4 +1,5 @@
 import { resolveApiUrl } from './api.js';
+import { forwardEventToPostHog } from './externalObservability.js';
 
 export const TELEMETRY_OPT_OUT_KEY = 'sprayland_telemetry_opt_out';
 export const TELEMETRY_ANON_ID_KEY = 'sprayland_telemetry_anon_id';
@@ -307,6 +308,10 @@ export function createClientTelemetryCollector({
       event_name: name,
       ts_ms: nowFn(),
       props: sanitized
+    });
+    forwardEventToPostHog(name, sanitized, {
+      distinctId: getOrCreateTelemetryAnonId(),
+      appVersion: TELEMETRY_APP_VERSION
     });
 
     if (queue.length >= flushBatchSize) {
