@@ -53,6 +53,7 @@ import { openShareHub, recordSharedItem } from '../../utils/shareHistory.js';
 import { EmojiInput } from '../EmojiField.jsx';
 import ShareIcon from '../ShareIcon.jsx';
 import LandCardBackground from '../LandCardBackground.jsx';
+import LandViewLoadingStage from '../LandViewLoadingStage.jsx';
 import MapView from '../MapView.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import SculptureThumbnail from '../SculptureThumbnail.jsx';
@@ -2084,7 +2085,15 @@ export default function MobileMapSheet({
             </div>
           )
         ) : mapLoading && displayedLands.length === 0 ? (
-          <div className="card mobile-land-empty-state">Loading nearest lands &amp; sculptures...</div>
+          <LandViewLoadingStage
+            variant="compact"
+            context="nearby-lands"
+            title="Scanning nearby lands"
+            spraySize={52}
+            testId="mobile-map-lands-loading-stage"
+            loaderTestId="mobile-map-lands-spray-loader"
+            ariaLabel="Scanning nearby lands"
+          />
         ) : displayedLands.length === 0 ? (
           <div className="card mobile-land-empty-state">
             {expiringOnly ? (

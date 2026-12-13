@@ -91,6 +91,7 @@ import ScrollEdgeFade, { useScrollEdgeFade } from './ScrollEdgeFade.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import ShareIcon from './ShareIcon.jsx';
+import LandViewLoadingStage from './LandViewLoadingStage.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import { DesktopWindowControls } from './DesktopWindowManager.jsx';
@@ -3074,29 +3075,16 @@ export default function PlotVisitView({
           className="mobile-parcel-body plot-loading-stage"
           style={{ alignItems: 'center', justifyContent: 'center', gap: 12 }}
           data-testid="plot-loading-center"
-          role="status"
-          aria-live="polite"
         >
-          <div className="land-models-loading-card">
-            <div className="land-models-loading-orbit" aria-hidden="true">
-              <span className="land-models-loading-pulse" />
-              <SprayCanPendingLoader
-                size={isDesktop ? 56 : 38}
-                testId="land-models-spray-loader"
-              />
-            </div>
-            <div className="land-models-loading-meta is-always-visible">
-              <span className="land-models-loading-text">
-                Loading land
-                <span className="land-models-loading-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-              </span>
-              <span className="land-models-loading-bar" aria-hidden="true" />
-            </div>
-          </div>
+          <LandViewLoadingStage
+            variant="hero"
+            context="land-view"
+            title="Loading land view"
+            spraySize={56}
+            testId="plot-loading-card"
+            loaderTestId="land-models-spray-loader"
+            ariaLabel="Loading land view"
+          />
         </div>
       ) : (
         <>

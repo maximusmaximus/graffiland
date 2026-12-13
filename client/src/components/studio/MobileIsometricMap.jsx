@@ -111,7 +111,7 @@ import ScrollingCalloutTitle from '../ScrollingCalloutTitle.jsx';
 import MapLabelsToggleSwitch from '../MapLabelsToggleSwitch.jsx';
 import PreviewCalloutActions from '../PreviewCalloutActions.jsx';
 import ShareIcon from '../ShareIcon.jsx';
-import SprayCanPendingLoader from '../SprayCanPendingLoader.jsx';
+import LandViewLoadingStage from '../LandViewLoadingStage.jsx';
 import XeroIcon from '../XeroIcon.jsx';
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] };
@@ -4433,20 +4433,26 @@ export default function MobileIsometricMap({
             </div>
           )}
           {webglLost ? (
-            <div
-              className="mobile-iso-loading-pill mono"
-              data-testid="mobile-iso-recovering-pill"
-              role="status"
-            >
-              <SprayCanPendingLoader size={22} testId="mobile-iso-init-spray-loader" />
-              <span>Refreshing 3D map…</span>
-            </div>
+            <LandViewLoadingStage
+              variant="overlay"
+              context="map-init"
+              title="Refreshing 3D land map"
+              spraySize={isDesktop ? 56 : 48}
+              testId="mobile-iso-recovering-pill"
+              loaderTestId="mobile-iso-init-spray-loader"
+              ariaLabel="Refreshing 3D land map"
+            />
           ) : (
             !mapReady && (
-              <div className="mobile-iso-loading-pill mono" role="status">
-                <SprayCanPendingLoader size={22} testId="mobile-iso-init-spray-loader" />
-                <span>Loading 3D map…</span>
-              </div>
+              <LandViewLoadingStage
+                variant="overlay"
+                context="map-init"
+                title="Loading 3D map"
+                spraySize={isDesktop ? 56 : 48}
+                testId="mobile-iso-init-loading"
+                loaderTestId="mobile-iso-init-spray-loader"
+                ariaLabel="Loading 3D map…"
+              />
             )
           )}
         </>
@@ -4494,38 +4500,23 @@ export default function MobileIsometricMap({
         />
       )}
 
-      {/* Centered Brand Spray-Can Animation While Models on Land Are Loading */}
+      {/* Centered Big & Fun Brand Spray-Can Waiting Stage While Models on Land Are Loading */}
       {(!webglAvailable || (mapReady && !webglLost)) &&
         (threeLoadingCount > 0 || hydratingModelsCount > 0) && (
-          <div
-            className="land-models-loading-center"
-            data-testid="land-models-loading-indicator"
-            data-loading-count={threeLoadingCount + hydratingModelsCount}
-            role="status"
-            aria-live="polite"
-            aria-label="Loading 3D models on land"
-          >
-            <div className="land-models-loading-orbit" aria-hidden="true">
-              <span className="land-models-loading-pulse" />
-              <SprayCanPendingLoader
-                size={isDesktop ? 48 : 34}
-                testId="land-models-spray-loader"
-              />
-            </div>
-            <div className="land-models-loading-meta" data-testid="land-models-loading-meta">
-              <span className="land-models-loading-text">
-                {threeLoadingCount + hydratingModelsCount > 1
-                  ? `Loading ${threeLoadingCount + hydratingModelsCount} 3D models`
-                  : 'Loading 3D art'}
-                <span className="land-models-loading-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-              </span>
-              <span className="land-models-loading-bar" aria-hidden="true" />
-            </div>
-          </div>
+          <LandViewLoadingStage
+            variant="overlay"
+            context="land-models"
+            title={
+              threeLoadingCount + hydratingModelsCount > 1
+                ? `Loading ${threeLoadingCount + hydratingModelsCount} 3D models`
+                : 'Loading 3D art'
+            }
+            spraySize={isDesktop ? 56 : 48}
+            testId="land-models-loading-indicator"
+            loaderTestId="land-models-spray-loader"
+            loadingCount={threeLoadingCount + hydratingModelsCount}
+            ariaLabel="Loading 3D models on land"
+          />
         )}
 
       {/* Optional top-left viewport label (e.g. "Land" on stacked Model/Land mobile views) */}
