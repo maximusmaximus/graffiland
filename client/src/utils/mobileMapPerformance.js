@@ -6,6 +6,7 @@ export const SHOWCASE_3D_MAP_MAX_PIXEL_RATIO = 4;
 export const MOBILE_3D_MAP_MAX_MODELS_COMPACT = 5;
 export const MOBILE_3D_MAP_MAX_MODELS_FULLSCREEN = 6;
 export const MOBILE_3D_MAP_MAX_MODELS_OVERVIEW = 10;
+export const MOBILE_3D_MAP_MAX_FOCUSED_LAND_MODELS = 24;
 export const MOBILE_3D_MAP_MAX_CONCURRENT_LOADS = 2;
 export const DESKTOP_3D_MAP_MAX_CONCURRENT_LOADS = 6;
 export const MOBILE_3D_MAP_MAX_ANISOTROPY = 4;
@@ -74,7 +75,8 @@ export function selectPrioritizedThreeLayerSculptures(
     focusedParcelId = '',
     selectedSculptureId = '',
     focusCoords = null,
-    maxMobileModels = null
+    maxMobileModels = null,
+    includeAllFocusedParcelModels = false
   } = {}
 ) {
   const visible = (Array.isArray(sculptures) ? sculptures : []).filter(
@@ -191,6 +193,39 @@ export function selectPrioritizedThreeLayerSculptures(
   }
 
   if (candidatePool.length <= cap) return candidatePool;
+
+  // When viewing a focused Land up close on mobile (e.g. Nearest Lands / Nearby Objects 3D preview),
+  // mount EVERY real 3D model on that focused Land (up to the safety ceiling) instead of capping at 5
+  // and dropping the 6th+ model off the active Land.
+  if (includeAllFocusedParcelModels && !overviewZoom && focusedPid) {
+    const focusedCap = Math.max(cap, MOBILE_3D_MAP_MAX_FOCUSED_LAND_MODELS);
+    const selectedItems = [];
+    const focusedItems = [];
+    const otherItems = [];
+    for (let idx = 0; idx < candidatePool.length; idx += 1) {
+      const sc = candidatePool[idx];
+      const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
+      const isSelected = Boolean(selId && String(sc.id) === selId);
+      const isFocusedParcel = Boolean(!pidUpper || pidUpper === focusedPid);
+      const distSq = focusCoords ? approxDistSq(sc, focusCoords) : idx;
+      const entry = { sc, distSq, idx };
+      if (isSelected) selectedItems.push(entry);
+      else if (isFocusedParcel) focusedItems.push(entry);
+      else otherItems.push(entry);
+    }
+    const byDist = (a, b) => (a.distSq !== b.distSq ? a.distSq - b.distSq : a.idx - b.idx);
+    focusedItems.sort(byDist);
+    otherItems.sort(byDist);
+
+    const picked = [...selectedItems, ...focusedItems].slice(0, focusedCap).map((r) => r.sc);
+    if (picked.length < cap) {
+      const remainingSlots = cap - picked.length;
+      for (const r of otherItems.slice(0, remainingSlots)) {
+        picked.push(r.sc);
+      }
+    }
+    if (picked.length > 0) return picked;
+  }
 
   const ranked = candidatePool.map((sc, idx) => {
     const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
