@@ -271,6 +271,37 @@ export async function runSmokeChecks({ url, api, timeoutMs = 12000 }) {
       }
     },
     {
+      name: 'Agentic Land Intelligence (GET /api/lands/analytics?limit=3)',
+      run: async () => {
+        const { res, text, elapsedMs } = await timedFetch(
+          `${api}/api/lands/analytics?limit=3&sortBy=popularity_score`,
+          {},
+          timeoutMs
+        );
+        if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+        const json = JSON.parse(text);
+        if (!Array.isArray(json?.lands)) throw new Error('Expected lands array');
+        if (json?.privacy?.piiIncluded !== false) {
+          throw new Error('Expected privacy.piiIncluded === false');
+        }
+        return `${res.status} tier=${json.tier} matched=${json.totalMatched} returned=${json.lands.length} (${elapsedMs}ms)`;
+      }
+    },
+    {
+      name: 'Smart Spot Recommendations (GET /api/lands/recommend-spots?limit=2)',
+      run: async () => {
+        const { res, text, elapsedMs } = await timedFetch(
+          `${api}/api/lands/recommend-spots?strategy=adjacent_to_popular&limit=2`,
+          {},
+          timeoutMs
+        );
+        if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+        const json = JSON.parse(text);
+        if (!Array.isArray(json?.candidates)) throw new Error('Expected candidates array');
+        return `${res.status} strategy=${json.strategy} evaluated=${json.candidatesEvaluated ?? 0} returned=${json.candidates.length} (${elapsedMs}ms)`;
+      }
+    },
+    {
       name: 'Public Gallery Snapshots (GET /api/snapshots/public?limit=4)',
       run: async () => {
         const { res, text, elapsedMs } = await timedFetch(

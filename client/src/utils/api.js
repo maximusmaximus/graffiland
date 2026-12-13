@@ -628,6 +628,12 @@ export const api = {
     const q = qs.toString();
     return request(`/api/lands/analytics${q ? `?${q}` : ''}`);
   },
+  getSingleLandAnalytics: (parcelId, { window = '30d' } = {}) => {
+    const qs = new URLSearchParams();
+    if (window) qs.set('window', String(window));
+    const q = qs.toString();
+    return request(`/api/lands/${encodeURIComponent(parcelId)}/analytics${q ? `?${q}` : ''}`);
+  },
   recommendLandSpots: (params = {}) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params || {})) {

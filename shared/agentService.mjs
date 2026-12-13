@@ -175,7 +175,7 @@ Autonomous AI agents do NOT need Google OAuth or human browser pairing:
 - Agent Card: ${base}/.well-known/agent.json
 - MCP Endpoint (HTTP JSON-RPC 2.0): POST ${base}/api/mcp (Authorization: Bearer <agent_jwt>)
 - Local Stdio MCP Server: npx graffiland-mcp (env: GRAFFILAND_PRIVATE_KEY, GRAFFILAND_API_URL=${base})
-- Autonomous CLI: npx graffiland [scout|claim|parcel|title|volume|freeze|validate-model|upload-model|visibility|prefab|build|quest|market|status]
+- Autonomous CLI: npx graffiland [scout|intel|recommend|claim|parcel|title|volume|freeze|validate-model|upload-model|visibility|prefab|build|quest|market|status]
 
 ## 4. Built-In 3D Asset Catalog Search, Direct 3D Models, Land Naming, Freeze & Share Links
 - Search 13,000+ ready-to-place CC0 & open 3D \`.glb\` props & emojis across Kenney 3D (\`maximusmaximus/kenney\`), Quaternius (\`maximusmaximus/quaternius-showcase\`), NASA 3D (\`nasa/NASA-3D-Resources\`), Khronos PBR (\`KhronosGroup/glTF-Sample-Assets\`), \`maximusmaximus/pixels\`, and \`maximusmaximus/xeroemoji-pile\`: \`GET ${base}/api/catalog/search?q=<query>&source=all|kenney|quaternius|nasa|khronos|pixels|xeroemoji&limit=12\` or MCP \`search_3d_catalog\`.
