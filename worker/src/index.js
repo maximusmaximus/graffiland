@@ -356,7 +356,15 @@ import {
   listActivities,
   getActivityById,
   recordActivityProgress,
-  listActivityTemplates
+  listActivityTemplates,
+  recordLandEngagementHeartbeat,
+  recordEntityEngagement,
+  getSingleLandAnalytics,
+  queryLandsAnalytics,
+  recommendLandSpots,
+  queryLandObjectsAnalytics,
+  queryActivityAnalytics,
+  resolveAnalyticsAuthTier
 } from '../../shared/mcpService.mjs';
 import { buildViewerDedupKey, recordLandView } from '../../shared/landViewService.mjs';
 import {
@@ -3688,6 +3696,194 @@ export default {
       }
     }
 
+    if (pathname === '/api/lands/analytics' && request.method === 'GET') {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const pairingCode = String(request.headers.get('x-graffiland-pairing-code') || '').trim();
+        const isAuthenticated = await resolveAnalyticsAuthTier(d1Adapter, {
+          callerUser: caller,
+          pairingCode
+        });
+        const includeRaw = String(url.searchParams.get('include') || '').trim();
+        const out = await queryLandsAnalytics(
+          d1Adapter,
+          {
+            lat: url.searchParams.has('lat') ? Number(url.searchParams.get('lat')) : null,
+            lng: url.searchParams.has('lng') ? Number(url.searchParams.get('lng')) : null,
+            radiusMeters: url.searchParams.has('radiusMeters')
+              ? Number(url.searchParams.get('radiusMeters'))
+              : undefined,
+            geohashPrefix: url.searchParams.get('geohashPrefix') || '',
+            nearParcelId: url.searchParams.get('nearParcelId') || '',
+            window: url.searchParams.get('window') || '30d',
+            status: url.searchParams.get('status') || 'all',
+            minIrlVisitors: url.searchParams.has('minIrlVisitors')
+              ? Number(url.searchParams.get('minIrlVisitors'))
+              : 0,
+            minTotalVisitors: url.searchParams.has('minTotalVisitors')
+              ? Number(url.searchParams.get('minTotalVisitors'))
+              : 0,
+            minAvgDwellSec: url.searchParams.has('minAvgDwellSec')
+              ? Number(url.searchParams.get('minAvgDwellSec'))
+              : 0,
+            hasActiveActivities: url.searchParams.get('hasActiveActivities') === 'true' || url.searchParams.get('hasActiveActivities') === '1',
+            hasOpenQuests: url.searchParams.get('hasOpenQuests') === 'true' || url.searchParams.get('hasOpenQuests') === '1',
+            openForPublicArt: url.searchParams.has('openForPublicArt')
+              ? url.searchParams.get('openForPublicArt') === 'true' || url.searchParams.get('openForPublicArt') === '1'
+              : undefined,
+            daoEligible: url.searchParams.get('daoEligible') === 'true' || url.searchParams.get('daoEligible') === '1',
+            excludeHighDrift: url.searchParams.get('excludeHighDrift') === 'true' || url.searchParams.get('excludeHighDrift') === '1',
+            sortBy: url.searchParams.get('sortBy') || 'popularity_score',
+            sortOrder: url.searchParams.get('sortOrder') || undefined,
+            include: includeRaw ? includeRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+            limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined,
+            offset: url.searchParams.has('offset') ? Number(url.searchParams.get('offset')) : 0
+          },
+          { isAuthenticated }
+        );
+        return jsonResponse(
+          out,
+          200,
+          request,
+          isAuthenticated ? {} : { 'Cache-Control': 'public, max-age=60' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Land analytics query failed' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (
+      pathname === '/api/lands/recommend-spots' &&
+      (request.method === 'GET' || request.method === 'POST')
+    ) {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const pairingCode = String(request.headers.get('x-graffiland-pairing-code') || '').trim();
+        const isAuthenticated = await resolveAnalyticsAuthTier(d1Adapter, {
+          callerUser: caller,
+          pairingCode
+        });
+        const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+        const params =
+          request.method === 'POST'
+            ? body
+            : {
+                lat: url.searchParams.has('lat') ? Number(url.searchParams.get('lat')) : null,
+                lng: url.searchParams.has('lng') ? Number(url.searchParams.get('lng')) : null,
+                nearParcelId: url.searchParams.get('nearParcelId') || '',
+                radiusMeters: url.searchParams.has('radiusMeters')
+                  ? Number(url.searchParams.get('radiusMeters'))
+                  : 500,
+                strategy: url.searchParams.get('strategy') || 'adjacent_to_popular',
+                desiredWidthMeters: url.searchParams.has('desiredWidthMeters')
+                  ? Number(url.searchParams.get('desiredWidthMeters'))
+                  : undefined,
+                desiredDepthMeters: url.searchParams.has('desiredDepthMeters')
+                  ? Number(url.searchParams.get('desiredDepthMeters'))
+                  : undefined,
+                desiredHeightMeters: url.searchParams.has('desiredHeightMeters')
+                  ? Number(url.searchParams.get('desiredHeightMeters'))
+                  : undefined,
+                excludeHighDrift: url.searchParams.has('excludeHighDrift')
+                  ? url.searchParams.get('excludeHighDrift') !== 'false' &&
+                    url.searchParams.get('excludeHighDrift') !== '0'
+                  : true,
+                limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined
+              };
+        const out = await recommendLandSpots(d1Adapter, params, { isAuthenticated });
+        return jsonResponse(
+          out,
+          200,
+          request,
+          !isAuthenticated && request.method === 'GET'
+            ? { 'Cache-Control': 'public, max-age=60' }
+            : {}
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Spot recommendation failed' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/objects/analytics' && request.method === 'GET') {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const pairingCode = String(request.headers.get('x-graffiland-pairing-code') || '').trim();
+        const isAuthenticated = await resolveAnalyticsAuthTier(d1Adapter, {
+          callerUser: caller,
+          pairingCode
+        });
+        const out = await queryLandObjectsAnalytics(
+          d1Adapter,
+          {
+            parcelId: url.searchParams.get('parcelId') || '',
+            lat: url.searchParams.has('lat') ? Number(url.searchParams.get('lat')) : null,
+            lng: url.searchParams.has('lng') ? Number(url.searchParams.get('lng')) : null,
+            radiusMeters: url.searchParams.has('radiusMeters')
+              ? Number(url.searchParams.get('radiusMeters'))
+              : undefined,
+            modelType: url.searchParams.get('modelType') || 'all',
+            hasTriggers: url.searchParams.get('hasTriggers') === 'true' || url.searchParams.get('hasTriggers') === '1',
+            hasLinks: url.searchParams.get('hasLinks') === 'true' || url.searchParams.get('hasLinks') === '1',
+            sortBy: url.searchParams.get('sortBy') || 'engagement_score',
+            limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined
+          },
+          { isAuthenticated }
+        );
+        return jsonResponse(
+          out,
+          200,
+          request,
+          isAuthenticated ? {} : { 'Cache-Control': 'public, max-age=60' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Object analytics query failed' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/engagement/entity' && request.method === 'POST') {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const body = await request.json().catch(() => ({}));
+        const actorKey = buildViewerDedupKey({
+          userId: caller?.id || '',
+          sessionId: String(body.sessionId || ''),
+          ip: String(request.headers.get('cf-connecting-ip') || ''),
+          userAgent: String(request.headers.get('user-agent') || '')
+        });
+        const out = await recordEntityEngagement(d1Adapter, {
+          entityType: body.entityType,
+          entityId: body.entityId,
+          parcelId: body.parcelId || '',
+          actorKey,
+          eventKind: body.eventKind || 'view',
+          dwellDeltaSec: body.dwellDeltaSec,
+          completionSec: body.completionSec,
+          loadTimeMs: body.loadTimeMs,
+          dropOffStep: body.dropOffStep ?? null,
+          targetParcelId: body.targetParcelId || ''
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not record entity engagement' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
     if (pathname === '/api/lands/check-name' && request.method === 'GET') {
       try {
         const out = await checkLandTitleAvailability(d1Adapter, {
@@ -4227,10 +4423,118 @@ export default {
     const landTelemetryMatch = pathname.match(/^\/api\/lands\/([^/]+)\/telemetry$/);
     if (landTelemetryMatch && request.method === 'GET') {
       try {
-        const out = await getLandTelemetry(d1Adapter, decodeURIComponent(landTelemetryMatch[1]));
+        const caller = await getAuthUser(request, env, cfg);
+        const pairingCode = String(request.headers.get('x-graffiland-pairing-code') || '').trim();
+        const isAuthenticated = await resolveAnalyticsAuthTier(d1Adapter, {
+          callerUser: caller,
+          pairingCode
+        });
+        const out = await getLandTelemetry(d1Adapter, decodeURIComponent(landTelemetryMatch[1]), {
+          isAuthenticated
+        });
         return jsonResponse(out, 200, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Telemetry failed' }, err?.statusCode || 404, request);
+      }
+    }
+
+    const landSingleAnalyticsMatch = pathname.match(/^\/api\/lands\/([^/]+)\/analytics$/);
+    if (landSingleAnalyticsMatch && request.method === 'GET') {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const pairingCode = String(request.headers.get('x-graffiland-pairing-code') || '').trim();
+        const isAuthenticated = await resolveAnalyticsAuthTier(d1Adapter, {
+          callerUser: caller,
+          pairingCode
+        });
+        const out = await getSingleLandAnalytics(
+          d1Adapter,
+          decodeURIComponent(landSingleAnalyticsMatch[1]),
+          {
+            isAuthenticated,
+            window: url.searchParams.get('window') || '30d'
+          }
+        );
+        return jsonResponse(
+          out,
+          200,
+          request,
+          isAuthenticated ? {} : { 'Cache-Control': 'public, max-age=60' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Land analytics failed' },
+          err?.statusCode || 404,
+          request
+        );
+      }
+    }
+
+    const landObjectsAnalyticsMatch = pathname.match(/^\/api\/lands\/([^/]+)\/objects\/analytics$/);
+    if (landObjectsAnalyticsMatch && request.method === 'GET') {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const pairingCode = String(request.headers.get('x-graffiland-pairing-code') || '').trim();
+        const isAuthenticated = await resolveAnalyticsAuthTier(d1Adapter, {
+          callerUser: caller,
+          pairingCode
+        });
+        const out = await queryLandObjectsAnalytics(
+          d1Adapter,
+          {
+            parcelId: decodeURIComponent(landObjectsAnalyticsMatch[1]),
+            modelType: url.searchParams.get('modelType') || 'all',
+            hasTriggers: url.searchParams.get('hasTriggers') === 'true' || url.searchParams.get('hasTriggers') === '1',
+            hasLinks: url.searchParams.get('hasLinks') === 'true' || url.searchParams.get('hasLinks') === '1',
+            sortBy: url.searchParams.get('sortBy') || 'engagement_score',
+            limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined
+          },
+          { isAuthenticated }
+        );
+        return jsonResponse(
+          out,
+          200,
+          request,
+          isAuthenticated ? {} : { 'Cache-Control': 'public, max-age=60' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Land object analytics failed' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    const landEngagementHeartbeatMatch = pathname.match(/^\/api\/lands\/([^/]+)\/engagement\/heartbeat$/);
+    if (landEngagementHeartbeatMatch && request.method === 'POST') {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const body = await request.json().catch(() => ({}));
+        const visitorKey = buildViewerDedupKey({
+          userId: caller?.id || '',
+          sessionId: String(body.sessionId || ''),
+          ip: String(request.headers.get('cf-connecting-ip') || ''),
+          userAgent: String(request.headers.get('user-agent') || '')
+        });
+        const out = await recordLandEngagementHeartbeat(d1Adapter, {
+          parcelId: decodeURIComponent(landEngagementHeartbeatMatch[1]),
+          sessionId: String(body.sessionId || ''),
+          visitorKey,
+          visitMode: body.visitMode || 'web_3d',
+          entrySource: body.entrySource || 'direct',
+          deltaMs: body.deltaMs,
+          interactionsDelta: body.interactionsDelta,
+          lat: body.lat,
+          lng: body.lng
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Could not record engagement heartbeat' },
+          err?.statusCode || 400,
+          request
+        );
       }
     }
 
@@ -6773,6 +7077,38 @@ export default {
     }
 
     // ─── PR3/PR4: Declarative Activity Builder & Seed Gallery Templates ───
+    if (pathname === '/api/activities/analytics' && request.method === 'GET') {
+      try {
+        const caller = await getAuthUser(request, env, cfg);
+        const pairingCode = String(request.headers.get('x-graffiland-pairing-code') || '').trim();
+        const isAuthenticated = await resolveAnalyticsAuthTier(d1Adapter, {
+          callerUser: caller,
+          pairingCode
+        });
+        const out = await queryActivityAnalytics(
+          d1Adapter,
+          {
+            parcelId: url.searchParams.get('parcelId') || '',
+            category: url.searchParams.get('category') || '',
+            limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined
+          },
+          { isAuthenticated }
+        );
+        return jsonResponse(
+          out,
+          200,
+          request,
+          isAuthenticated ? {} : { 'Cache-Control': 'public, max-age=60' }
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Activity analytics query failed' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
     if (pathname === '/api/activities/templates' && request.method === 'GET') {
       const out = listActivityTemplates({
         category: url.searchParams.get('category') || '',
@@ -6822,11 +7158,21 @@ export default {
     const activityPlayMatch = pathname.match(/^\/api\/activities\/([^/]+)\/play$/);
     if (activityPlayMatch && request.method === 'POST') {
       try {
+        const caller = await getAuthUser(request, env, cfg);
         const activityId = decodeURIComponent(activityPlayMatch[1]);
         const body = await request.json().catch(() => ({}));
+        const actorKey = buildViewerDedupKey({
+          userId: caller?.id || '',
+          sessionId: String(body.sessionId || ''),
+          ip: String(request.headers.get('cf-connecting-ip') || ''),
+          userAgent: String(request.headers.get('user-agent') || '')
+        });
         const out = await recordActivityProgress(d1Adapter, {
           activityId,
-          completed: Boolean(body?.completed)
+          completed: Boolean(body?.completed),
+          durationSec: body?.durationSec,
+          dropOffStep: body?.dropOffStep ?? null,
+          actorKey
         });
         return jsonResponse(out, 200, request);
       } catch (err) {

@@ -45,6 +45,10 @@ import {
   resolveParcelFirstSparkContext
 } from './marketplaceService.mjs';
 import { getLandSecurityPolicy, seedLandSecurityPolicy } from './landmarkService.mjs';
+import {
+  getLandEngagementSummaryMap,
+  getSingleLandAnalytics
+} from './landAnalyticsService.mjs';
 
 function parseSlotOffsets(rawJson) {
   try {
@@ -147,6 +151,9 @@ export async function scoutLands(
   const refLat = hasCoord ? Number(lat) : null;
   const refLng = hasCoord ? Number(lng) : null;
   const knownParcelIds = new Set();
+  const engagementMap = await getLandEngagementSummaryMap(db, { window: '30d' }).catch(
+    () => new Map()
+  );
 
   let parcels = (rows || []).map((r) => {
     knownParcelIds.add(r.parcel_id);
@@ -154,6 +161,7 @@ export async function scoutLands(
     const distanceMeters = hasCoord
       ? Math.round(haversineMeters(refLat, refLng, r.center_lat, r.center_lng) * 10) / 10
       : null;
+    const engagement = engagementMap.get(normalizeParcelId(r.parcel_id)) || null;
     return {
       parcelId: r.parcel_id,
       geohash: r.geohash,
@@ -177,7 +185,8 @@ export async function scoutLands(
       lastHumanInteractionType: r.last_human_interaction_type || '',
       hadHumanInteraction: Number(r.had_human_interaction || 0) === 1,
       awakenedAt: r.awakened_at || '',
-      distanceMeters
+      distanceMeters,
+      engagement
     };
   });
 
@@ -1569,7 +1578,7 @@ export async function awakenParcelByHumanVisit(
   };
 }
 
-export async function getLandTelemetry(db, parcelId) {
+export async function getLandTelemetry(db, parcelId, { isAuthenticated = true } = {}) {
   await releaseExpiredDormantLands(db);
   const cleanParcel = normalizeParcelId(parcelId);
   const steward = await db.get('SELECT * FROM land_steward_state WHERE parcel_id = ?', [cleanParcel]);
@@ -1591,10 +1600,13 @@ export async function getLandTelemetry(db, parcelId) {
     [cleanParcel]
   );
   const counts = Object.fromEntries((layerCounts || []).map((r) => [r.role, Number(r.cnt || 0)]));
-  const [contributors, securityPolicy, firstSpark] = await Promise.all([
+  const [contributors, securityPolicy, firstSpark, analyticsRes] = await Promise.all([
     getParcelQualifiedHumanContributors(db, cleanParcel),
     getLandSecurityPolicy(db, cleanParcel),
-    resolveParcelFirstSparkContext(db, cleanParcel)
+    resolveParcelFirstSparkContext(db, cleanParcel),
+    getSingleLandAnalytics(db, cleanParcel, { isAuthenticated, window: '30d' }).catch(
+      () => null
+    )
   ]);
 
   let stewardAttr = null;
@@ -1712,6 +1724,18 @@ export async function getLandTelemetry(db, parcelId) {
         sellerNetBps: TRANSACTION_FEES.sellerNetBps
       }
     },
+    engagement: analyticsRes?.land
+      ? {
+          popularityScore: analyticsRes.land.popularityScore,
+          scoreBreakdown: analyticsRes.land.scoreBreakdown,
+          visitors: analyticsRes.land.visitors,
+          dwell: analyticsRes.land.dwell,
+          social: analyticsRes.land.social,
+          interactive: analyticsRes.land.interactive,
+          spatial: analyticsRes.land.spatial,
+          arHealth: analyticsRes.land.arHealth
+        }
+      : null,
     quests: (quests || []).map((q) => serializeQuestRow(q, steward, curation, parcel))
   };
 }

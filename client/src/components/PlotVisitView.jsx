@@ -12,6 +12,7 @@ import {
   resolveLandDisplayName
 } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
+import { useLandEngagementHeartbeat } from '../hooks/useLandEngagementHeartbeat.js';
 import { buildSelectionUrlAndTitle } from '../utils/appUrlSync.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import {
@@ -2535,6 +2536,31 @@ export default function PlotVisitView({
       cancelled = true;
     };
   }, [activeParcel?.parcelId, isDesktop, isNearProperty, loading, userLocation?.lat, userLocation?.lng]);
+
+  // Privacy-safe visibility-gated dwell-time heartbeat for agentic land intelligence
+  const inferredEntrySource = useMemo(() => {
+    try {
+      if (typeof window === 'undefined') return 'direct';
+      const qs = new URLSearchParams(window.location.search || '');
+      if (qs.get('from') === 'portal') return 'portal';
+      if (qs.get('from') === 'gallery') return 'gallery';
+      if (qs.get('from') === 'nearby') return 'nearby_alert';
+      if (qs.get('from') === 'search') return 'search';
+      if (qs.get('v') || qs.get('utm_source')) return 'share_link';
+      return 'direct';
+    } catch {
+      return 'direct';
+    }
+  }, []);
+
+  useLandEngagementHeartbeat({
+    parcelId: activeParcel?.parcelId || '',
+    enabled: Boolean(activeParcel?.parcelId && !loading),
+    visitMode: !isDesktop && isNearProperty ? 'irl_ar' : mapDimensionMode === '2d' ? 'web_2d' : 'web_3d',
+    entrySource: inferredEntrySource,
+    lat: userLocation?.lat ?? null,
+    lng: userLocation?.lng ?? null
+  });
 
   const hasMatchingLiveViews = Boolean(
     liveViewCounts && activeParcel?.parcelId && liveViewCounts.parcelId === activeParcel.parcelId

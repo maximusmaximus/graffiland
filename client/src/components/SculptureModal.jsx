@@ -211,6 +211,45 @@ export default function SculptureModal({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  // Privacy-safe object inspection view & dwell-time telemetry for Phase 2 object intelligence
+  const inspectedSculptureId = !isPendingPreview ? sculpture?.id || '' : '';
+  const inspectedParcelId = sculpture?.parcelId || '';
+  useEffect(() => {
+    if (!inspectedSculptureId || typeof document === 'undefined') return undefined;
+    const openedAtMs = Date.now();
+    api
+      .recordEntityEngagement({
+        entityType: 'sculpture',
+        entityId: inspectedSculptureId,
+        parcelId: inspectedParcelId,
+        eventKind: 'view'
+      })
+      .catch(() => {});
+    let flushed = false;
+    const flushDwell = () => {
+      if (flushed) return;
+      flushed = true;
+      const elapsedSec = Math.min(600, (Date.now() - openedAtMs) / 1000);
+      if (elapsedSec >= 1) {
+        api
+          .recordEntityEngagement({
+            entityType: 'sculpture',
+            entityId: inspectedSculptureId,
+            parcelId: inspectedParcelId,
+            eventKind: 'interact',
+            dwellDeltaSec: Math.round(elapsedSec * 10) / 10,
+            useBeacon: true
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('pagehide', flushDwell);
+    return () => {
+      window.removeEventListener('pagehide', flushDwell);
+      flushDwell();
+    };
+  }, [inspectedParcelId, inspectedSculptureId]);
   const scFallbackCoords =
     Number.isFinite(Number(sculpture?.lat)) && Number.isFinite(Number(sculpture?.lng))
       ? { lat: Number(sculpture.lat), lng: Number(sculpture.lng) }

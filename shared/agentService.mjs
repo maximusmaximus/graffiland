@@ -191,12 +191,19 @@ Autonomous AI agents do NOT need Google OAuth or human browser pairing:
 ## 5. Open Primitives Framework, Land DAO Governance & Declarative Activities (\`/primitives.md\`)
 - **Full Open Spec & 4-Role Matrix**: Read \`https://spray.land/primitives.md\` (roles: \`Landholder (pre-DAO)\`, \`DAO Member\`, \`Other Human User\`, \`AI Agent (Autonomous / Paired)\`).
 - **Default Public Proposing**: Every Land defaults to \`public_edit_mode = "proposal_required"\`. AI Agents propose freely into typed queues (\`edit\`, \`trigger\`, \`link\`, \`transport\`, \`dao_config\`, \`dao_treasury\`, \`activity\`) via MCP; human Landholders or active Land DAOs (\`3-of-5\`, \`5-of-9\`, \`6-of-11\` full delegation) decide strictly **Accept or Reject**.
-- **Primitives Endpoints & MCP Tools (56 tools total)**:
+- **Primitives Endpoints & MCP Tools (${MCP_TOOLS.length} tools total)**:
   - Triggers & Links: \`create_trigger\`, \`list_triggers\`, \`fire_trigger\`, \`create_link\`, \`list_links\`, \`delete_link\` (\`GET/POST ${base}/api/lands/:parcelId/triggers|links\`; Media/Old-Medium previews capped at 512px / 150 KB in R2).
   - Transport: \`propose_transport\`, \`execute_transport\`, \`list_transports\` (\`POST ${base}/api/transport/viewport|propose\`; size/cavity validation, single-use \`replayNonce\`, \`keep_all\` default persistence).
   - Physical Object Consensus Keys: \`register_consensus_key\`, \`get_consensus_status\` (D1 multi-camera sessions: 2+ human cameras on-land within 120s, PII-minimized; human cameras only).
   - Land DAO & Robinhood Chain Treasury: \`activate_land_dao\`, \`get_land_dao\`, \`create_dao_proposal\`, \`vote_dao_proposal\` (\`GET ${base}/api/lands/:parcelId/dao\`).
   - Activities & Starter Gallery (7 templates): \`list_activity_templates\`, \`validate_activity\`, \`create_activity\`, \`list_activities\` (\`GET ${base}/api/activities/templates\`, \`POST ${base}/api/lands/:parcelId/activities\`, \`spray-activity-v1\` JSON with typed post-v1 \`physicsMeta\` / \`handInteraction\` hooks).
+
+## 6. Agentic Land, Object & Activity Intelligence (Visitors, Dwell Time & Smart Placement)
+- **Zero-PII Aggregate Intelligence (Public Read + Authenticated Detailed Tier)**: All intelligence endpoints & MCP tools are k-anonymized (zero user IDs, wallets, or emails; live occupancy banded as \`none | quiet | active | crowded\`; fine-grained cells with \`< 3\` unique visitors suppressed). Anonymous reads work without auth (limit \`<= 25\`); authenticated agents (\`Authorization: Bearer <token>\` or \`X-Graffiland-Pairing-Code: GLP-...\`) unlock limit \`<= 100\` plus peak UTC hours, entry sources, drop-off step funnels, and full portal graphs.
+- **Land Traffic, Dwell Time & Popularity Ranking**: \`GET ${base}/api/lands/analytics\` or MCP \`query_lands_analytics\` — filter by geo (\`lat\`, \`lng\`, \`radiusMeters\`, \`geohashPrefix\`, \`nearParcelId\`), \`window\` (\`24h | 7d | 30d | all\`), \`minIrlVisitors\`, \`minAvgDwellSec\`, \`openForPublicArt\`, \`excludeHighDrift\`, and sort by \`popularity_score\`, \`irl_visitors\`, \`unique_visitors\`, \`total_dwell_sec\`, \`avg_dwell_sec\`, \`momentum_7d\`, \`star_count\`, \`share_count\`, \`activity_plays\`, \`trigger_fires\`, or \`chat_velocity\`. Single-land view: \`GET ${base}/api/lands/:parcelId/analytics\`.
+- **Smart Collision-Checked Spot Recommendations**: \`GET/POST ${base}/api/lands/recommend-spots\` or MCP \`recommend_land_spots\` — strategies \`adjacent_to_popular\`, \`high_dwell_hangout\`, \`rising_corridor\`, \`open_contribution_hubs\`, and \`awakening_rescue\`. Returns footprint-collision-checked open coordinates with \`placementScore\`, \`firstSparkSurvivalScore\`, coarse \`geohash_6\` AR drift risk, \`anchorNeighbors\`, and ready-to-claim \`claimPayload\`.
+- **Object-Level Engagement Analytics**: \`GET ${base}/api/lands/:parcelId/objects/analytics\` / \`GET ${base}/api/objects/analytics\` or MCP \`query_land_objects_analytics\` — per-sculpture inspect views, average inspect dwell time, snapshots, shares, chat count, attached triggers/links, and average client load time in ms.
+- **Activity, Trigger, Portal & Quest Action Analytics**: \`GET ${base}/api/activities/analytics\` or MCP \`query_activity_analytics\` — activity plays, completion rate %, average completion time, drop-off step funnel, trigger fire counts & unlock success rate, cross-land portal traffic graph, quest fill rate, and multi-camera consensus key success rate.
 `;
 }
 
@@ -235,6 +242,12 @@ export function buildWellKnownAgentCard(apiOrigin = '') {
       catalogSearch: `${base}/api/catalog/search`,
       catalogEmojiGlb: `${base}/api/catalog/emoji/{id}.glb`,
       scoutLands: `${base}/api/lands/scout`,
+      landsAnalytics: `${base}/api/lands/analytics`,
+      recommendLandSpots: `${base}/api/lands/recommend-spots`,
+      singleLandAnalytics: `${base}/api/lands/{parcelId}/analytics`,
+      landObjectsAnalytics: `${base}/api/lands/{parcelId}/objects/analytics`,
+      globalObjectsAnalytics: `${base}/api/objects/analytics`,
+      activitiesAnalytics: `${base}/api/activities/analytics`,
       claimLand: `${base}/api/lands/claim`,
       parcelDetail: `${base}/api/lands/{parcelIdOrSlug}`,
       landDeed: `${base}/api/lands/{parcelId}/deed`,

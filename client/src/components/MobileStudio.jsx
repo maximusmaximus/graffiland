@@ -181,6 +181,7 @@ import {
   VEHICLE_AR_PASSENGER_SESSION_KEY
 } from '../utils/vehicleArMode.js';
 import { evaluateWebXrInterferencePrompt } from '../utils/webxrArSession.js';
+import { useLandEngagementHeartbeat } from '../hooks/useLandEngagementHeartbeat.js';
 import {
   cancelRetryNotification,
   scheduleRetryNotification
@@ -4617,6 +4618,21 @@ export default function MobileStudio({
     setArMapParcelsForViews,
     setArNearbyParcelsForViews
   ]);
+
+  // Privacy-safe visibility-gated IRL AR dwell-time heartbeat when physically inside a land
+  useLandEngagementHeartbeat({
+    parcelId: activeArLandForViews?.parcelId || '',
+    enabled: Boolean(
+      activeArLandForViews?.parcelId &&
+        !activeArLandForViews?.outOfArRange &&
+        Number.isFinite(Number(pol.location?.lat)) &&
+        Number.isFinite(Number(pol.location?.lng))
+    ),
+    visitMode: vehicleArMode ? 'vehicle_ar' : 'irl_ar',
+    entrySource: 'ar_walkin',
+    lat: pol.location?.lat ?? null,
+    lng: pol.location?.lng ?? null
+  });
 
   const handleMobileApprovalResolved = ({
     type = '',
