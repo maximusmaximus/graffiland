@@ -9,6 +9,11 @@ import {
   CALIBRATION_MIN_SECTORS,
   CALIBRATION_ORB_FALLBACK_WAIT_MS,
   CALIBRATION_PITCH_HALF_DEG,
+  CALIBRATION_QUICK_LOCK_HOLD_MS,
+  CALIBRATION_QUICK_LOCK_MAX_GPS_ACC_M,
+  CALIBRATION_QUICK_LOCK_MIN_CONTRAST,
+  CALIBRATION_QUICK_LOCK_MIN_FRAMES,
+  CALIBRATION_QUICK_LOCK_MIN_ORB_FEATURES,
   CALIBRATION_YAW_HALF_DEG,
   evaluateCalibrationReadiness,
   resolveRelativeOrbBucket
@@ -291,5 +296,225 @@ describe('Smooth Ergonomic AR Calibration & Zero Floating/Flickering Models Duri
     );
     assert.match(css, /\.webgl-overlay\[data-calibrating-scene="true"\] canvas\s*\{\s*opacity:\s*0;/);
     assert.match(css, /\.scene-scan-cell\.is-next-target\s*\{/);
+    assert.match(css, /\.calibration-quick-lock-cue\s*\{/);
+  });
+
+  test('4. Calibration haptics expose subtle calTile and calLock patterns and honor AR haptics settings', async () => {
+    const { HAPTIC_PATTERNS, triggerHaptic } = await loadModule('client/src/utils/haptics.js');
+    const { saveArSettings } = await loadModule('client/src/utils/arSettings.js');
+
+    assert.ok(Array.isArray(HAPTIC_PATTERNS.calTile) && HAPTIC_PATTERNS.calTile[0] <= 12);
+    assert.ok(Array.isArray(HAPTIC_PATTERNS.calLock) && HAPTIC_PATTERNS.calLock.length === 3);
+
+    const calls = [];
+    const prevVibrate = globalThis.navigator?.vibrate;
+    Object.defineProperty(globalThis.navigator, 'vibrate', {
+      configurable: true,
+      writable: true,
+      value: (pattern) => {
+        calls.push(pattern);
+        return true;
+      }
+    });
+
+    try {
+      saveArSettings({ hapticsEnabled: true });
+      assert.equal(triggerHaptic('calTile'), true);
+      assert.equal(triggerHaptic('calLock'), true);
+      assert.deepEqual(calls, [HAPTIC_PATTERNS.calTile, HAPTIC_PATTERNS.calLock]);
+
+      calls.length = 0;
+      saveArSettings({ hapticsEnabled: false });
+      assert.equal(triggerHaptic('calTile'), false);
+      assert.equal(triggerHaptic('calLock'), false);
+      assert.equal(calls.length, 0, 'Must stay completely silent when user disabled haptics');
+    } finally {
+      saveArSettings({ hapticsEnabled: true });
+      if (prevVibrate === undefined) {
+        delete globalThis.navigator.vibrate;
+      } else {
+        Object.defineProperty(globalThis.navigator, 'vibrate', {
+          configurable: true,
+          writable: true,
+          value: prevVibrate
+        });
+      }
+    }
+  });
+
+  test('5. Stationary Quick-Lock boosts steady high-detail scenes with strong landmarks + GPS without false positives', async () => {
+    const baseRichScene = {
+      cameraReady: true,
+      cameraFrames: CALIBRATION_QUICK_LOCK_MIN_FRAMES,
+      sceneContrast: CALIBRATION_QUICK_LOCK_MIN_CONTRAST + 4,
+      horizonLuminance: 130,
+      meanLuminance: 126,
+      orientationInitialized: true,
+      scannedCount: 1,
+      orbKeyframes: 1,
+      orbFeatures: CALIBRATION_QUICK_LOCK_MIN_ORB_FEATURES + 6,
+      orbWorkerSupported: true,
+      hasLocation: true,
+      gpsAccuracyM: CALIBRATION_QUICK_LOCK_MAX_GPS_ACC_M - 6,
+      magneticInterference: false
+    };
+
+    // Building phase before hold window completes: smooth progress glide + quickLockBuilding cue
+    const building = evaluateCalibrationReadiness({
+      ...baseRichScene,
+      cameraFrames: 3,
+      elapsedScanningMs: Math.round(CALIBRATION_QUICK_LOCK_HOLD_MS * 0.55)
+    });
+    assert.equal(building.sufficient, false);
+    assert.equal(building.quickLocked, false);
+    assert.equal(building.quickLockBuilding, true);
+    assert.ok(building.progressPct >= 50 && building.progressPct < 100);
+
+    // Once held steady past hold window + min live frames -> Quick-Lock unlocks cleanly!
+    const locked = evaluateCalibrationReadiness({
+      ...baseRichScene,
+      elapsedScanningMs: CALIBRATION_QUICK_LOCK_HOLD_MS + 100
+    });
+    assert.equal(locked.sufficient, true);
+    assert.equal(locked.quickLocked, true);
+    assert.equal(locked.quickLockBuilding, false);
+    assert.equal(locked.progressPct, 100);
+    assert.equal(locked.blockingStep, 'ready');
+    assert.equal(locked.checks.quickLock, true);
+
+    // Guardrails: never false-trigger on low detail, sparse ORB features, missing/weak GPS, darkness, or magnetic interference
+    const blockers = [
+      { sceneContrast: CALIBRATION_QUICK_LOCK_MIN_CONTRAST - 3 },
+      { orbFeatures: CALIBRATION_QUICK_LOCK_MIN_ORB_FEATURES - 5 },
+      { hasLocation: false },
+      { gpsAccuracyM: CALIBRATION_QUICK_LOCK_MAX_GPS_ACC_M + 12 },
+      { magneticInterference: true },
+      { meanLuminance: 12, horizonLuminance: 12 }
+    ];
+    for (const override of blockers) {
+      const blocked = evaluateCalibrationReadiness({
+        ...baseRichScene,
+        elapsedScanningMs: CALIBRATION_QUICK_LOCK_HOLD_MS + 500,
+        ...override
+      });
+      assert.equal(
+        blocked.sufficient,
+        false,
+        `Quick-Lock must NOT trigger with override ${JSON.stringify(override)}`
+      );
+      assert.equal(blocked.quickLocked, false);
+    }
+
+    // ProofOfLocationTracker.completeQuickLock fills all 12 sectors & marks optimal so unmapped veil clears
+    const { ProofOfLocationTracker } = await loadModule('client/src/components/ProofOfLocation.js');
+    const tracker = new ProofOfLocationTracker();
+    tracker.cameraFrames = 5;
+    const completed = tracker.completeQuickLock();
+    assert.equal(completed.optimal, true);
+    assert.equal(completed.coveragePct, 100);
+    assert.equal(completed.scannedCount, 12);
+    assert.equal(completed.nextTargetIndex, -1);
+  });
+
+  test('6. SceneCoverageWidget shows calm Quick-Lock cue without jargon, keeps details in "i", and celebrates Quick-Locked state', async () => {
+    const { default: SceneCoverageWidget } = await loadModule(
+      'client/src/components/studio/SceneCoverageWidget.jsx'
+    );
+    const view = RTL.render(
+      React.createElement(SceneCoverageWidget, {
+        sceneScan: {
+          coveragePct: 40,
+          scannedCount: 2,
+          targetCount: 7,
+          sectors: Array.from({ length: 12 }, (_, i) => i < 2),
+          nextTargetIndex: 2,
+          nextTargetDirection: 'right',
+          cursorX: 0.5,
+          cursorY: 0.5,
+          optimal: false,
+          precisionMeters: 1.7,
+          hint: 'Tilt slightly right →'
+        },
+        orbStatus: { engine: 'Gyro+ORB', keyframes: 1, features: 26 },
+        scanBoxCollapsed: false,
+        onToggleCollapse: () => {},
+        dockOpen: false,
+        mode: 'draw',
+        calibrationState: 'calibrating',
+        calibrationReadiness: {
+          sufficient: false,
+          quickLocked: false,
+          quickLockBuilding: true,
+          progressPct: 68,
+          sweepTarget: 7,
+          orbTarget: 2,
+          headline: 'Gentle Tilt to Set Up',
+          subHint: 'Tilt slightly right →',
+          checks: { camera: true, motion: true, sweep: false, orb: false, quickLock: false, gps: true, gpsAccuracyM: 8 }
+        },
+        cameraReady: true
+      })
+    );
+
+    const cue = view.getByTestId('calibration-quick-lock-cue');
+    assert.match(cue.textContent, /hold steady to quick-lock/i);
+    // Keep main card free of technical jargon (ORB/6-DoF/GPS ± stay tucked inside the "i" InfoTip)
+    const cardText = view.getByTestId('scene-coverage-widget').textContent || '';
+    assert.doesNotMatch(cardText, /\bORB\b|6-DoF/i);
+
+    // Minimized celebration pill distinguishes Quick-Locked vs normal Calibrated
+    view.rerender(
+      React.createElement(SceneCoverageWidget, {
+        sceneScan: {
+          coveragePct: 100,
+          scannedCount: 12,
+          targetCount: 7,
+          sectors: Array(12).fill(true),
+          nextTargetIndex: -1,
+          nextTargetDirection: '',
+          cursorX: 0.5,
+          cursorY: 0.5,
+          optimal: true,
+          precisionMeters: 0.15,
+          hint: 'All set — ready to draw!'
+        },
+        orbStatus: { engine: 'Gyro+ORB', keyframes: 1, features: 26 },
+        scanBoxCollapsed: true,
+        onToggleCollapse: () => {},
+        dockOpen: false,
+        mode: 'draw',
+        calibrationState: 'calibrated',
+        calibrationJustLocked: true,
+        calibrationReadiness: {
+          sufficient: true,
+          quickLocked: true,
+          quickLockBuilding: false,
+          progressPct: 100,
+          sweepTarget: 7,
+          orbTarget: 2,
+          headline: 'Ready to Spray!',
+          subHint: 'Strong view locked in — start drawing in 3D!',
+          checks: { camera: true, motion: true, sweep: true, orb: false, quickLock: true, gps: true, gpsAccuracyM: 8 }
+        },
+        cameraReady: true
+      })
+    );
+    assert.match(view.getByRole('status').textContent, /Quick-Locked!/);
+  });
+
+  test('7. useProofOfLocation wires foreground-only calTile/calLock haptics and completes Quick-Lock cleanly', () => {
+    const hookSrc = fs.readFileSync(
+      path.join(ROOT, 'client', 'src', 'hooks', 'useProofOfLocation.js'),
+      'utf8'
+    );
+    assert.match(hookSrc, /import \{ triggerHaptic \} from '\.\.\/utils\/haptics\.js';/);
+    assert.match(hookSrc, /orbFeatures:\s*orbStatus\?\.features \|\| 0/);
+    assert.match(hookSrc, /triggerHaptic\('calTile'\)/);
+    assert.match(hookSrc, /triggerHaptic\('calLock'\)/);
+    assert.match(hookSrc, /polRef\.current\.completeQuickLock\(\)/);
+    assert.match(
+      hookSrc,
+      /isForegroundCalibrationVisible[\s\S]*?!overlayCalBridgeRef\.current\?\.current/
+    );
   });
 });

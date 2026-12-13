@@ -51,6 +51,7 @@ import {
 } from '../utils/clientTelemetry.js';
 import { ProofOfLocationTracker } from '../components/ProofOfLocation.js';
 import { computeSolarLightVector } from '../components/VoxelEngine3D.js';
+import { triggerHaptic } from '../utils/haptics.js';
 import { VEHICLE_AR_REFRESH_COOLDOWN_MS } from '../utils/vehicleArMode.js';
 
 /**
@@ -2701,6 +2702,7 @@ export function useProofOfLocation({
         webxrActive,
         scannedCount: sceneScan?.scannedCount || 0,
         orbKeyframes: orbStatus?.keyframes || 0,
+        orbFeatures: orbStatus?.features || 0,
         orbWorkerSupported,
         elapsedScanningMs: Math.max(0, Date.now() - calibrationStartedAt),
         gpsAccuracyM: location?.accuracy ?? null,
@@ -2721,6 +2723,7 @@ export function useProofOfLocation({
       sceneScan?.optimal,
       sceneScan?.hint,
       orbStatus?.keyframes,
+      orbStatus?.features,
       orbWorkerSupported,
       calibrationStartedAt,
       calibrationElapsedTick,
@@ -2729,6 +2732,43 @@ export function useProofOfLocation({
     ]
   );
   calibrationReadinessRef.current = calibrationReadiness;
+
+  const isForegroundCalibrationVisible = useCallback(
+    () =>
+      !calibrationPausedBridgeRef.current?.current &&
+      !mappingPausedBridgeRef.current?.current &&
+      !overlayCalBridgeRef.current?.current &&
+      !calibrationDismissedReasonRef.current &&
+      (typeof document === 'undefined' || document.visibilityState !== 'hidden'),
+    []
+  );
+
+  // Fire a subtle micro-tick haptic as each new logo tile lights up during active foreground calibration.
+  const prevScannedForHapticRef = useRef(0);
+  useEffect(() => {
+    const curScanned = Number(sceneScan?.scannedCount || 0);
+    if (calibrationState !== 'calibrating' || mappingRestartPrompt) {
+      prevScannedForHapticRef.current = curScanned;
+      return;
+    }
+    const prevScanned = prevScannedForHapticRef.current;
+    prevScannedForHapticRef.current = curScanned;
+    if (
+      curScanned > prevScanned &&
+      cameraReady &&
+      !calibrationReadiness.sufficient &&
+      isForegroundCalibrationVisible()
+    ) {
+      triggerHaptic('calTile');
+    }
+  }, [
+    calibrationState,
+    sceneScan?.scannedCount,
+    mappingRestartPrompt,
+    cameraReady,
+    calibrationReadiness.sufficient,
+    isForegroundCalibrationVisible
+  ]);
 
   const dismissCalibrationFallback = useCallback((reason = 'too_dark') => {
     const clean = String(reason || 'too_dark');
@@ -2762,6 +2802,23 @@ export function useProofOfLocation({
       calibrationProgressMonitorRef.current = createCalibrationProgressMonitorState();
       calibrationHealthRef.current = createCalibrationHealthState();
       calibratedAnchorLocRef.current = locationRef.current ? { ...locationRef.current } : null;
+      if (calibrationReadiness.quickLocked && !polRef.current.getSceneCoverage().optimal) {
+        const lockedCov = polRef.current.completeQuickLock();
+        lastScanUiRef.current = {
+          coveragePct: lockedCov.coveragePct,
+          scannedCount: lockedCov.scannedCount,
+          optimal: lockedCov.optimal,
+          cursorX: lockedCov.cursorX,
+          cursorY: lockedCov.cursorY,
+          hint: lockedCov.hint
+        };
+        setSceneScan(lockedCov);
+        lastUnmappedMaskRef.current = '0'.repeat(48);
+        setUnmappedGrid(Array(48).fill(false));
+      }
+      if (isForegroundCalibrationVisible()) {
+        triggerHaptic('calLock');
+      }
       setScanBoxCollapsed(true);
       setCalibrationJustLocked(true);
       if (justLockedTimerRef.current) clearTimeout(justLockedTimerRef.current);
@@ -2782,7 +2839,13 @@ export function useProofOfLocation({
       setScanBoxCollapsed(false);
       prevCalibrationReadyRef.current = false;
     }
-  }, [calibrationReadiness.sufficient, mappingRestartPrompt, sceneScan?.optimal]);
+  }, [
+    calibrationReadiness.sufficient,
+    calibrationReadiness.quickLocked,
+    mappingRestartPrompt,
+    sceneScan?.optimal,
+    isForegroundCalibrationVisible
+  ]);
 
   useEffect(() => {
     if (mappingRestartPrompt) {
@@ -2793,6 +2856,7 @@ export function useProofOfLocation({
   const markCalibrationLost = useCallback((code = 'manual', meta = {}) => {
     const loss = buildCalibrationLossDetails(code, meta);
     calibrationStateRef.current = 'lost';
+    prevScannedForHapticRef.current = 0;
     setCalibrationState('lost');
     setCalibrationLoss(loss);
     mappingRestartPromptRef.current = loss;
@@ -2807,6 +2871,7 @@ export function useProofOfLocation({
       leaveCheckpointRef.current = null;
       pendingReturnCheckRef.current = false;
       mappingRestartPromptRef.current = null;
+      prevScannedForHapticRef.current = 0;
       setMappingRestartPrompt(null);
       setCalibrationLoss(null);
       setCalibrationJustLocked(false);

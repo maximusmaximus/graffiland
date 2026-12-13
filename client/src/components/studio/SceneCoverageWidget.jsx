@@ -62,9 +62,11 @@ export default function SceneCoverageWidget({
     isWebXrFullscreenUpgrade || resolvedState === 'calibrating' || resolvedState === 'lost';
   const effectiveCameraReady = Boolean(cameraReady || webxrActive);
 
-  const progressPct = Number.isFinite(calibrationReadiness?.progressPct)
-    ? calibrationReadiness.progressPct
-    : Number(sceneScan?.coveragePct || 0);
+  const progressPct = isCalibrated
+    ? 100
+    : Number.isFinite(calibrationReadiness?.progressPct)
+      ? calibrationReadiness.progressPct
+      : Number(sceneScan?.coveragePct || 0);
   const sweepTarget = calibrationReadiness?.sweepTarget || sceneScan?.targetCount || 7;
   const orbTarget = calibrationReadiness?.orbTarget || 2;
   const orbKeyframes = Number(orbStatus?.keyframes || 0);
@@ -127,16 +129,27 @@ export default function SceneCoverageWidget({
               </p>
             </>
           ) : (
-            <p className="calibration-tech-info-copy">
-              Moving your phone captures multi-angle <strong>ORB visual landmarks</strong> and fuses
-              camera frames with <strong>gyroscope/compass</strong> and <strong>GPS</strong> so your
-              3D art stays anchored in real space.
-            </p>
+            <>
+              <p className="calibration-tech-info-copy">
+                Moving your phone captures multi-angle <strong>ORB visual landmarks</strong> and
+                fuses camera frames with <strong>gyroscope/compass</strong> and <strong>GPS</strong>{' '}
+                so your 3D art stays anchored in real space.
+              </p>
+              <p className="calibration-tech-info-copy">
+                Holding steady on a well-lit, detailed view with strong ORB landmarks and GPS
+                triggers <strong>Quick-Lock</strong> automatically.
+              </p>
+            </>
           )}
           <div className="calibration-signal-chips">
             {webxrActive && (
               <span className="cal-chip ok" data-testid="cal-chip-webxr">
                 ✓ 6-DoF
+              </span>
+            )}
+            {checks?.quickLock && (
+              <span className="cal-chip ok" data-testid="cal-chip-quicklock">
+                ✓ Quick-Lock
               </span>
             )}
             <span
@@ -194,7 +207,7 @@ export default function SceneCoverageWidget({
       >
         {calibrationJustLocked && (
           <span className="calibration-just-locked-pill" role="status">
-            Calibrated!
+            {calibrationReadiness?.quickLocked ? 'Quick-Locked!' : 'Calibrated!'}
           </span>
         )}
         <button
@@ -580,6 +593,16 @@ export default function SceneCoverageWidget({
           </div>
 
           <div className="scene-scan-hint">{activeHint}</div>
+
+          {isCenteredOverlay && !needsRestart && calibrationReadiness?.quickLockBuilding && (
+            <div
+              className="calibration-quick-lock-cue"
+              data-testid="calibration-quick-lock-cue"
+              role="status"
+            >
+              <XeroIcon emoji="✨" size={12} /> Strong view — hold steady to quick-lock
+            </div>
+          )}
 
           {isCenteredOverlay &&
             (pendingChatLabel ? (
