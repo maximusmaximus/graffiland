@@ -1170,6 +1170,37 @@ export default function MobileMapSheet({
               </div>
             </div>
             <div className="mobile-map-header-actions">
+              {(typeof onEnterVehicleAr === 'function' || vehicleArMode) && (
+                <button
+                  type="button"
+                  className={`btn btn-sm mobile-map-vehicle-ar-btn ${
+                    vehicleArMode ? 'is-active' : ''
+                  }`.trim()}
+                  data-testid="mobile-map-header-vehicle-ar-btn"
+                  aria-label={
+                    vehicleArMode
+                      ? 'Return to Live Vehicle AR HD viewer'
+                      : 'Enter Live Vehicle AR HD viewer'
+                  }
+                  title={
+                    vehicleArMode
+                      ? 'Live Vehicle AR active — tap to return to HD viewer'
+                      : 'Switch to Live Vehicle AR HD passenger viewer'
+                  }
+                  onClick={() => {
+                    if (vehicleArMode) {
+                      onClose?.();
+                    } else {
+                      onEnterVehicleAr?.();
+                    }
+                  }}
+                >
+                  <XeroIcon emoji="🚗" size={14} />
+                  <span className="mobile-map-vehicle-ar-label">
+                    {vehicleArMode ? 'HD AR' : 'Vehicle'}
+                  </span>
+                </button>
+              )}
               <button
                 ref={mobileSearchTriggerRef}
                 type="button"

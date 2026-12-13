@@ -45,6 +45,7 @@ import {
 import { ArSpatialDrawTracker } from '../utils/arSpatialDrawTracker.js';
 import { isWebXrArSupported } from '../utils/webxrArSession.js';
 import {
+  encodeCoarseGeohash6,
   registerCalibrationAbandonmentProvider,
   trackTelemetryEvent
 } from '../utils/clientTelemetry.js';
@@ -1834,6 +1835,10 @@ export function useProofOfLocation({
       if (nowMs - lastDriftTelemetryAtRef.current >= 15000 && (isNewSignal || nowMs - lastDriftTelemetryAtRef.current >= 30000)) {
         lastDriftTelemetryAtRef.current = nowMs;
         lastDriftTelemetryKeyRef.current = eventKey;
+        const coarseGeohash6 = encodeCoarseGeohash6(
+          locationRef.current?.lat,
+          locationRef.current?.lng
+        );
         trackTelemetryEvent('tracking_drift_event', {
           kind: trackingInterference.kind,
           reason: trackingInterference.reason,
@@ -1844,7 +1849,8 @@ export function useProofOfLocation({
           filtered_gps_accuracy_m: base.gpsAccuracyM,
           recoil_rejected_count: gpsDiag.recoilRejectedCount,
           last_innovation_m: gpsDiag.lastInnovationMeters,
-          webxr_active: Boolean(webxrActiveRef.current)
+          webxr_active: Boolean(webxrActiveRef.current),
+          ...(coarseGeohash6 ? { geohash_6: coarseGeohash6 } : {})
         });
       }
     } else {

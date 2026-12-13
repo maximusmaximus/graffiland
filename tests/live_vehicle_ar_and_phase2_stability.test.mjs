@@ -31,7 +31,11 @@ import {
   evaluateWebXrInterferencePrompt,
   WEBXR_INTERFERENCE_DISMISS_COOLDOWN_MS
 } from '../client/src/utils/webxrArSession.js';
-import { summarizeTelemetryRows } from '../shared/telemetryService.mjs';
+import {
+  normalizeTelemetryBatch,
+  summarizeTelemetryRows
+} from '../shared/telemetryService.mjs';
+import { encodeCoarseGeohash6 } from '../client/src/utils/clientTelemetry.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -325,6 +329,33 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
     assert.equal(summary.drift.avgRawGpsAccuracyM, 22);
     assert.equal(summary.drift.hotspots[0].geohash6, '9q8yyk');
     assert.equal(summary.drift.hotspots[0].events, 2);
+
+    // Client-side privacy-safe coarse 6-char geohash encoder (never transmits exact lat/lng)
+    const sfHash = encodeCoarseGeohash6(37.7749, -122.4194);
+    assert.equal(sfHash, '9q8yyk');
+    assert.equal(sfHash.length, 6);
+    assert.equal(encodeCoarseGeohash6(0, 0), '');
+    assert.equal(encodeCoarseGeohash6(NaN, -122), '');
+    assert.equal(encodeCoarseGeohash6(95, 10), '');
+
+    const batch = normalizeTelemetryBatch({
+      session_id: 'sess-geo-1',
+      events: [
+        {
+          event_name: 'tracking_drift_event',
+          props: {
+            kind: 'compass',
+            reason: 'gradual_magnetic_drift',
+            geohash_6: sfHash,
+            lat: 37.7749, // must be stripped by privacy guardrail even if accidentally passed
+            lng: -122.4194
+          }
+        }
+      ]
+    });
+    assert.equal(batch.events.length, 1);
+    assert.equal(batch.events[0].geohash6, '9q8yyk');
+    assert.equal(batch.events[0].propsJson.includes('37.7749'), false);
   });
 
   describe('6. React UI Verification (VehicleArOverlay, ARLandGuidanceOverlay WebXR/HD, AdminPanel Drift Card & Source Wiring)', () => {
@@ -608,6 +639,10 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
         path.join(ROOT, 'client/src/components/studio/MobileMapSheet.jsx'),
         'utf8'
       );
+      const polSrc = fs.readFileSync(
+        path.join(ROOT, 'client/src/hooks/useProofOfLocation.js'),
+        'utf8'
+      );
       const cssSrc = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
 
       assert.match(mobileSrc, /<VehicleArOverlay/);
@@ -619,7 +654,11 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
       assert.match(notifSrc, /notif-speed-guard-vehicle-ar-btn/);
       assert.match(mapSrc, /mobile-map-enter-vehicle-ar-btn/);
       assert.match(mapSrc, /mobile-map-exit-vehicle-ar-btn/);
+      assert.match(mapSrc, /mobile-map-header-vehicle-ar-btn/);
+      assert.match(polSrc, /encodeCoarseGeohash6\(/);
+      assert.match(polSrc, /geohash_6: coarseGeohash6/);
       assert.match(cssSrc, /\.vehicle-ar-bottom-dock\s*\{/);
+      assert.match(cssSrc, /\.mobile-map-vehicle-ar-btn\s*\{/);
       assert.match(cssSrc, /\.ar-interference-webxr-btn\s*\{/);
     });
   });

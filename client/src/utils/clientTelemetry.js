@@ -344,6 +344,60 @@ export function trackTelemetryEvent(eventName, props = {}) {
   return defaultCollector.track(eventName, props);
 }
 
+const GEOHASH_BASE32 = '0123456789bcdefghjkmnpqrstuvwxyz';
+
+/**
+ * Encodes a latitude/longitude pair into a privacy-safe 6-character coarse geohash
+ * (~600m x 1.2km bucket) for aggregate interference hotspot analytics without ever
+ * sending exact GPS coordinates. Returns '' for invalid or (0, 0) coordinates.
+ */
+export function encodeCoarseGeohash6(lat, lng) {
+  const la = Number(lat);
+  const ln = Number(lng);
+  if (!Number.isFinite(la) || !Number.isFinite(ln)) return '';
+  if (Math.abs(la) > 90 || Math.abs(ln) > 180) return '';
+  if (la === 0 && ln === 0) return '';
+
+  let minLat = -90;
+  let maxLat = 90;
+  let minLng = -180;
+  let maxLng = 180;
+  let isEvenBit = true;
+  let bit = 0;
+  let ch = 0;
+  let hash = '';
+
+  while (hash.length < 6) {
+    if (isEvenBit) {
+      const mid = (minLng + maxLng) / 2;
+      if (ln >= mid) {
+        ch = (ch << 1) | 1;
+        minLng = mid;
+      } else {
+        ch = ch << 1;
+        maxLng = mid;
+      }
+    } else {
+      const mid = (minLat + maxLat) / 2;
+      if (la >= mid) {
+        ch = (ch << 1) | 1;
+        minLat = mid;
+      } else {
+        ch = ch << 1;
+        maxLat = mid;
+      }
+    }
+    isEvenBit = !isEvenBit;
+    bit += 1;
+    if (bit === 5) {
+      hash += GEOHASH_BASE32[ch];
+      bit = 0;
+      ch = 0;
+    }
+  }
+  return hash;
+}
+
 export function flushTelemetry({ useBeacon = false } = {}) {
   return defaultCollector.flush({ useBeacon });
 }
