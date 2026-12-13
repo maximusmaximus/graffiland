@@ -276,3 +276,140 @@ export function selectClosestVehicleArTarget({
 
   return candidates[0];
 }
+
+/**
+ * Spec-compliant Screen Wake Lock API controller for Live Vehicle AR Mode.
+ * Keeps a passenger's mobile display awake while viewing HD AR landmarks without
+ * touching the screen, automatically re-acquiring on `visibilitychange` when
+ * returning to the foreground and releasing cleanly on exit or unmount.
+ */
+export function createScreenWakeLockController({
+  nav = typeof navigator !== 'undefined' ? navigator : null,
+  doc = typeof document !== 'undefined' ? document : null,
+  onStateChange = null
+} = {}) {
+  const supported = Boolean(nav?.wakeLock && typeof nav.wakeLock.request === 'function');
+  let wanted = false;
+  let disposed = false;
+  let sentinel = null;
+  let pendingAcquire = null;
+  let visibilityBound = false;
+
+  const emitState = () => {
+    try {
+      onStateChange?.({
+        supported,
+        wanted,
+        active: Boolean(sentinel && !sentinel.released)
+      });
+    } catch {
+      // ignore observer errors
+    }
+  };
+
+  const handleSentinelRelease = () => {
+    sentinel = null;
+    emitState();
+  };
+
+  const detachSentinelListeners = (target) => {
+    if (target && typeof target.removeEventListener === 'function') {
+      try {
+        target.removeEventListener('release', handleSentinelRelease);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const requestLock = async () => {
+    if (!supported || disposed || !wanted) return false;
+    if (sentinel && !sentinel.released) return true;
+    if (doc && doc.visibilityState === 'hidden') return false;
+    if (pendingAcquire) return pendingAcquire;
+
+    pendingAcquire = (async () => {
+      try {
+        const nextSentinel = await nav.wakeLock.request('screen');
+        if (!nextSentinel) return false;
+        if (disposed || !wanted) {
+          try {
+            await nextSentinel.release?.();
+          } catch {
+            // ignore already-released sentinel
+          }
+          return false;
+        }
+        sentinel = nextSentinel;
+        if (typeof nextSentinel.addEventListener === 'function') {
+          nextSentinel.addEventListener('release', handleSentinelRelease);
+        }
+        emitState();
+        return true;
+      } catch {
+        emitState();
+        return false;
+      } finally {
+        pendingAcquire = null;
+      }
+    })();
+
+    return pendingAcquire;
+  };
+
+  const handleVisibilityChange = () => {
+    if (!disposed && wanted && doc?.visibilityState === 'visible') {
+      void requestLock();
+    }
+  };
+
+  const bindVisibility = () => {
+    if (visibilityBound || !doc || typeof doc.addEventListener !== 'function') return;
+    doc.addEventListener('visibilitychange', handleVisibilityChange);
+    visibilityBound = true;
+  };
+
+  const unbindVisibility = () => {
+    if (!visibilityBound || !doc || typeof doc.removeEventListener !== 'function') return;
+    doc.removeEventListener('visibilitychange', handleVisibilityChange);
+    visibilityBound = false;
+  };
+
+  return {
+    supported,
+    getState() {
+      return {
+        supported,
+        wanted,
+        active: Boolean(sentinel && !sentinel.released)
+      };
+    },
+    async acquire() {
+      if (!supported || disposed) return false;
+      wanted = true;
+      bindVisibility();
+      return requestLock();
+    },
+    async release() {
+      wanted = false;
+      unbindVisibility();
+      const current = sentinel;
+      sentinel = null;
+      if (current) {
+        detachSentinelListeners(current);
+        try {
+          if (!current.released && typeof current.release === 'function') {
+            await current.release();
+          }
+        } catch {
+          // ignore release errors on already-inactive sentinels
+        }
+      }
+      emitState();
+    },
+    async dispose() {
+      disposed = true;
+      await this.release();
+    }
+  };
+}

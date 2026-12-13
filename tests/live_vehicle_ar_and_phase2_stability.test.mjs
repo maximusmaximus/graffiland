@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom';
 import {
   activateVehicleArStopTracker,
   buildVehicleArExitMessage,
+  createScreenWakeLockController,
   createVehicleArStopTracker,
   evaluateVehicleArStopTimer,
   selectClosestVehicleArTarget,
@@ -35,7 +36,10 @@ import {
   normalizeTelemetryBatch,
   summarizeTelemetryRows
 } from '../shared/telemetryService.mjs';
-import { encodeCoarseGeohash6 } from '../client/src/utils/clientTelemetry.js';
+import {
+  decodeCoarseGeohash6,
+  encodeCoarseGeohash6
+} from '../client/src/utils/clientTelemetry.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -580,12 +584,16 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
       globalThis.fetch = mockFetch;
       dom.window.fetch = mockFetch;
 
+      let jumpedTarget = null;
       try {
         await act(async () => {
           root.render(
             React.createElement(AdminPanel, {
               user: { id: 'admin-1', isAdmin: true, username: 'admin' },
-              config: { chain: { network: { name: 'Robinhood Testnet', chainId: 46630 } } }
+              config: { chain: { network: { name: 'Robinhood Testnet', chainId: 46630 } } },
+              onJumpToLocation: (lat, lng, label, meta) => {
+                jumpedTarget = { lat, lng, label, meta };
+              }
             })
           );
         });
@@ -601,6 +609,20 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
         assert.match(txt, /GPS: 3/);
         assert.match(txt, /Recoil Blocked: 6/);
         assert.match(txt, /#9q8yyk \(4\)/);
+
+        const hotspotBtn = container.querySelector('[data-testid="admin-drift-hotspot-9q8yyk"]');
+        assert.ok(hotspotBtn, 'Expected clickable drift hotspot button for #9q8yyk');
+        await act(async () => {
+          hotspotBtn.click();
+        });
+        assert.ok(jumpedTarget, 'Clicking drift hotspot should invoke onJumpToLocation');
+        assert.equal(jumpedTarget.label, 'Drift Hotspot #9q8yyk');
+        assert.equal(jumpedTarget.meta?.geohash6, '9q8yyk');
+        assert.ok(
+          Math.abs(jumpedTarget.lat - 37.7749) < 0.01 &&
+            Math.abs(jumpedTarget.lng - -122.4194) < 0.02,
+          `Expected decoded San Francisco coordinates, got ${JSON.stringify(jumpedTarget)}`
+        );
       } finally {
         globalThis.fetch = prevFetch;
         dom.window.fetch = prevWinFetch;
@@ -610,7 +632,121 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
       }
     });
 
-    test('Speed-guard notification store & full MobileStudio / ARViewportCanvas / NotificationCenter / MobileMapSheet wiring', () => {
+    test('createScreenWakeLockController acquires, re-acquires on visibility return, prevents in-flight leaks, and releases cleanly', async () => {
+      // Unsupported browser degrades cleanly without throwing
+      const unsupported = createScreenWakeLockController({ nav: {}, doc: null });
+      assert.equal(unsupported.supported, false);
+      assert.equal(await unsupported.acquire(), false);
+      await unsupported.dispose();
+
+      // Supported browser lifecycle with visibilitychange re-acquire
+      let visibilityState = 'visible';
+      const docListeners = new Map();
+      const fakeDoc = {
+        get visibilityState() {
+          return visibilityState;
+        },
+        addEventListener(type, fn) {
+          docListeners.set(type, fn);
+        },
+        removeEventListener(type, fn) {
+          if (docListeners.get(type) === fn) docListeners.delete(type);
+        }
+      };
+
+      const sentinels = [];
+      let requestCalls = 0;
+      const fakeNav = {
+        wakeLock: {
+          async request(kind) {
+            assert.equal(kind, 'screen');
+            requestCalls += 1;
+            const releaseListeners = new Set();
+            const s = {
+              released: false,
+              releaseCount: 0,
+              addEventListener(ev, fn) {
+                if (ev === 'release') releaseListeners.add(fn);
+              },
+              removeEventListener(ev, fn) {
+                if (ev === 'release') releaseListeners.delete(fn);
+              },
+              async release() {
+                if (this.released) return;
+                this.released = true;
+                this.releaseCount += 1;
+                for (const fn of [...releaseListeners]) fn();
+              }
+            };
+            sentinels.push(s);
+            return s;
+          }
+        }
+      };
+
+      const states = [];
+      const ctrl = createScreenWakeLockController({
+        nav: fakeNav,
+        doc: fakeDoc,
+        onStateChange: (st) => states.push(st)
+      });
+      assert.equal(ctrl.supported, true);
+      assert.equal(await ctrl.acquire(), true);
+      assert.equal(requestCalls, 1);
+      assert.equal(ctrl.getState().active, true);
+      assert.equal(docListeners.has('visibilitychange'), true);
+
+      // Simulate OS releasing wake lock when tab backgrounds, then returning to foreground
+      visibilityState = 'hidden';
+      await sentinels[0].release();
+      assert.equal(ctrl.getState().active, false);
+      visibilityState = 'visible';
+      docListeners.get('visibilitychange')?.();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(requestCalls, 2);
+      assert.equal(ctrl.getState().active, true);
+
+      // Clean dispose releases active sentinel and unbinds visibilitychange
+      await ctrl.dispose();
+      assert.equal(sentinels[1].released, true);
+      assert.equal(docListeners.has('visibilitychange'), false);
+      assert.equal(ctrl.getState().active, false);
+      assert.ok(states.some((s) => s.active === true));
+
+      // In-flight race: calling release() before request('screen') resolves must release immediately
+      let resolvePending;
+      const raceSentinel = { released: false, async release() { this.released = true; } };
+      const raceCtrl = createScreenWakeLockController({
+        nav: {
+          wakeLock: {
+            request: () => new Promise((resolve) => { resolvePending = resolve; })
+          }
+        },
+        doc: fakeDoc
+      });
+      const pendingPromise = raceCtrl.acquire();
+      await raceCtrl.release();
+      resolvePending(raceSentinel);
+      assert.equal(await pendingPromise, false);
+      assert.equal(raceSentinel.released, true, 'In-flight sentinel must be released immediately if released mid-request');
+    });
+
+    test('decodeCoarseGeohash6 round-trips valid coarse cells and rejects malformed inputs', () => {
+      const encoded = encodeCoarseGeohash6(37.7749, -122.4194);
+      assert.equal(encoded, '9q8yyk');
+      const decoded = decodeCoarseGeohash6(encoded);
+      assert.ok(decoded);
+      assert.equal(decoded.geohash, '9q8yyk');
+      assert.ok(decoded.bounds.minLat < decoded.lat && decoded.lat < decoded.bounds.maxLat);
+      assert.ok(decoded.bounds.minLng < decoded.lng && decoded.lng < decoded.bounds.maxLng);
+      assert.equal(encodeCoarseGeohash6(decoded.lat, decoded.lng), '9q8yyk');
+      assert.equal(decodeCoarseGeohash6(''), null);
+      assert.equal(decodeCoarseGeohash6('abc'), null);
+      assert.equal(decodeCoarseGeohash6('9q8yy!'), null);
+      assert.equal(decodeCoarseGeohash6(null), null);
+    });
+
+    test('Speed-guard notification store & full MobileStudio / ARViewportCanvas / NotificationCenter / MobileMapSheet / Admin / App wiring', () => {
       clearAllSpeedGuardNotifications();
       upsertSpeedGuardNotification({
         speedMps: 15,
@@ -643,10 +779,21 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
         path.join(ROOT, 'client/src/hooks/useProofOfLocation.js'),
         'utf8'
       );
+      const desktopSrc = fs.readFileSync(
+        path.join(ROOT, 'client/src/components/DesktopHub.jsx'),
+        'utf8'
+      );
+      const adminPortalSrc = fs.readFileSync(
+        path.join(ROOT, 'client/src/admin/AdminPortalApp.jsx'),
+        'utf8'
+      );
+      const appSrc = fs.readFileSync(path.join(ROOT, 'client/src/App.jsx'), 'utf8');
       const cssSrc = fs.readFileSync(path.join(ROOT, 'client/src/styles.css'), 'utf8');
 
       assert.match(mobileSrc, /<VehicleArOverlay/);
       assert.match(mobileSrc, /<VehicleArPassengerModal/);
+      assert.match(mobileSrc, /createScreenWakeLockController/);
+      assert.match(mobileSrc, /wakeLockActive=\{vehicleWakeLockActive\}/);
       assert.match(mobileSrc, /orbScaleLockRef=\{ar\.orbScaleLockRef\}/);
       assert.match(mobileSrc, /evaluateVehicleArStopTimer/);
       assert.match(canvasSrc, /VEHICLE_AR_LOOKAHEAD_METERS/);
@@ -657,8 +804,12 @@ describe('Live Vehicle AR Mode & Phase 2 AR Stability + Admin Drift Telemetry', 
       assert.match(mapSrc, /mobile-map-header-vehicle-ar-btn/);
       assert.match(polSrc, /encodeCoarseGeohash6\(/);
       assert.match(polSrc, /geohash_6: coarseGeohash6/);
+      assert.match(desktopSrc, /Drift Hotspot #/);
+      assert.match(adminPortalSrc, /admin-portal-drift-hotspot-/);
+      assert.match(appSrc, /Promise\.all\(\[cfgPromise, mePromise\]\)/);
       assert.match(cssSrc, /\.vehicle-ar-bottom-dock\s*\{/);
       assert.match(cssSrc, /\.mobile-map-vehicle-ar-btn\s*\{/);
+      assert.match(cssSrc, /\.admin-drift-hotspot-btn\s*\{/);
       assert.match(cssSrc, /\.ar-interference-webxr-btn\s*\{/);
     });
   });

@@ -318,29 +318,37 @@ export default function App() {
   useEffect(() => {
     if (isStandaloneGuide) return undefined;
     let active = true;
+    // Prefetch the active lazy shell chunk concurrently with /api/config + /api/auth/me so
+    // deep links (?archive=1, ?sculpture=, ?parcel=, ?u=) hydrate in a single round-trip.
+    const preloadShell = isMobileDevice()
+      ? import('./components/MobileStudio.jsx')
+      : import('./components/DesktopHub.jsx');
+    preloadShell.catch(() => {});
+
     async function boot() {
       try {
-        const cfg = await api.getConfig();
+        const hasToken = Boolean(getStoredToken());
+        const cfgPromise = api.getConfig();
+        const mePromise = hasToken
+          ? api.me().catch((err) => {
+              // Only discard the stored JWT on a genuine HTTP 401; transient 503/network glitches
+              // during deploys or brief D1 overload must not log the user out silently.
+              if (Number(err?.status) === 401) {
+                setStoredToken('');
+              }
+              return null;
+            })
+          : Promise.resolve(null);
+
+        const [cfg, me] = await Promise.all([cfgPromise, mePromise]);
         if (!active) return;
         if (cfg?.visitorCountry) {
           setDetectedRegionCountry(cfg.visitorCountry);
         }
         setConfig(cfg);
-
-        if (getStoredToken()) {
-          try {
-            const me = await api.me();
-            if (active) {
-              setUser(me.user);
-              if (me.user) setDirectIntroOpen(false);
-            }
-          } catch (err) {
-            // Only discard the stored JWT on a genuine HTTP 401; transient 503/network glitches
-            // during deploys or brief D1 overload must not log the user out silently.
-            if (Number(err?.status) === 401) {
-              setStoredToken('');
-            }
-          }
+        if (me?.user) {
+          setUser(me.user);
+          setDirectIntroOpen(false);
         }
       } finally {
         if (active) setLoading(false);

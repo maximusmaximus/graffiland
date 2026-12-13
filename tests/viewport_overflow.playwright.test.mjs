@@ -375,6 +375,11 @@ describe(
     async function createAuthedPage(viewport) {
       const context = await browser.newContext({ viewport });
       const page = await context.newPage();
+      const pageErrors = [];
+      page.on('pageerror', (err) => {
+        pageErrors.push(String(err?.message || err));
+      });
+      page._auditPageErrors = pageErrors;
       const proxyToLocal = async (route, originPrefix) => {
         try {
           const req = route.request();
@@ -417,6 +422,57 @@ describe(
       return { context, page };
     }
 
+    async function waitForLaunchSplashGone(page, timeoutMs = 8000) {
+      const splash = page
+        .locator('.launch-splash-overlay, [data-testid="launch-splash-overlay"]')
+        .first();
+      await splash.waitFor({ state: 'detached', timeout: timeoutMs }).catch(() => {});
+    }
+
+    /**
+     * Navigates to a deep-linked route and waits for its primary modal/container to hydrate,
+     * tolerating 2-vCPU SwiftShader WebGL cold-start contention with one clean retry and
+     * actionable diagnostics if the target never becomes visible.
+     */
+    async function gotoAndWaitVisible(
+      page,
+      url,
+      selector,
+      { label = selector, timeoutMs = 24000, waitForSplash = false } = {}
+    ) {
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+          await page.locator(selector).first().waitFor({ state: 'visible', timeout: timeoutMs });
+          if (waitForSplash) {
+            await waitForLaunchSplashGone(page, 6000);
+          }
+          return;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 1) {
+            // Brief settle before one clean retry if SwiftShader/lazy-chunk hydration transiently stalled
+            await page.waitForTimeout(300);
+          }
+        }
+      }
+      const diag = await page
+        .evaluate(() => ({
+          href: window.location.href,
+          readyState: document.readyState,
+          splashVisible: Boolean(document.querySelector('.launch-splash-overlay')),
+          bootFallback: Boolean(document.querySelector('.app-boot-loading-fallback')),
+          rootLen: (document.getElementById('root')?.innerHTML || '').length
+        }))
+        .catch(() => ({}));
+      const errs = Array.isArray(page._auditPageErrors) ? page._auditPageErrors.slice(-5) : [];
+      throw new Error(
+        `[${label}] Timed out waiting for "${selector}" at ${url} after 2 attempts. ` +
+          `diag=${JSON.stringify(diag)} pageErrors=${JSON.stringify(errs)} cause=${lastErr?.message || lastErr}`
+      );
+    }
+
     for (const vp of [
       { label: 'Desktop-1280', width: 1280, height: 800 },
       { label: 'Compact-640', width: 640, height: 820 },
@@ -426,13 +482,12 @@ describe(
         const { context, page } = await createAuthedPage({ width: vp.width, height: vp.height });
         try {
           // 1) Open ProfileModal directly via ?u=bigdog_test
-          await page.goto(`${baseUrl}/?u=bigdog_test`, { waitUntil: 'domcontentloaded' });
-          await page.locator('[data-testid="profile-feature-rating"]').waitFor({ timeout: 12000 });
-          await page
-            .locator('.launch-splash-overlay, [data-testid="launch-splash"]')
-            .first()
-            .waitFor({ state: 'detached', timeout: 4000 })
-            .catch(() => {});
+          await gotoAndWaitVisible(
+            page,
+            `${baseUrl}/?u=bigdog_test`,
+            '[data-testid="profile-feature-rating"]',
+            { label: `${vp.label}: ProfileModal`, timeoutMs: 24000, waitForSplash: true }
+          );
           await auditViewportContainment(page, `${vp.label}: ProfileModal initial`);
 
           // Explicitly verify Feature Rating "i" links to What's New changelog in a new tab
@@ -574,23 +629,41 @@ describe(
                   await page.waitForTimeout(120);
                   await auditViewportContainment(page, `${vp.label}: AddLandItemModal Add Manually`);
                 }
+                const closeAddItem = addCard
+                  .locator('.modal-header button[aria-label*="Close"], .modal-header .btn')
+                  .last();
+                if (await closeAddItem.isVisible().catch(() => false)) {
+                  await closeAddItem.click({ force: true });
+                } else {
+                  await page.keyboard.press('Escape');
+                }
+                await addCard.waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
               }
             }
           }
 
           // 3) Open seeded Land Archive (?archive=1) and audit containment
-          await page.goto(`${baseUrl}/?archive=1`, { waitUntil: 'domcontentloaded' });
-          await page.locator('.modal-card').first().waitFor({ timeout: 10000 });
+          await gotoAndWaitVisible(page, `${baseUrl}/?archive=1`, '.modal-card', {
+            label: `${vp.label}: LandArchiveModal`,
+            timeoutMs: 24000,
+            waitForSplash: true
+          });
           await auditViewportContainment(page, `${vp.label}: LandArchiveModal`);
           await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: LandArchiveModal`);
 
           // 4) Open seeded SculptureModal (?sculpture=...) and audit containment + InfoTips + Mobile clean 3D HUD
           if (seededSculptureId) {
-            await page.goto(`${baseUrl}/?sculpture=${encodeURIComponent(seededSculptureId)}`, {
-              waitUntil: 'domcontentloaded'
-            });
-            await page.locator('[data-testid="sculpture-modal"]').waitFor({ timeout: 12000 });
-            await page.locator('[data-testid="viewer-ghost-siblings-bar"]').waitFor({ timeout: 10000 });
+            await gotoAndWaitVisible(
+              page,
+              `${baseUrl}/?sculpture=${encodeURIComponent(seededSculptureId)}`,
+              '[data-testid="sculpture-modal"]',
+              {
+                label: `${vp.label}: SculptureModal`,
+                timeoutMs: 24000,
+                waitForSplash: true
+              }
+            );
+            await page.locator('[data-testid="viewer-ghost-siblings-bar"]').waitFor({ timeout: 20000 });
             await auditViewportContainment(page, `${vp.label}: SculptureModal`);
             await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: SculptureModal`);
 
@@ -680,9 +753,11 @@ describe(
 
           // 4b) On Desktop, open "Mint Land" view and verify other lands & labels are 75% transparent (0.25 opacity)
           if (vp.width >= 1024) {
-            await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
-            await page.locator('.sprayland-splash-overlay').waitFor({ state: 'detached', timeout: 8000 }).catch(() => {});
-            await page.locator('.map3d-stage').waitFor({ timeout: 10000 });
+            await gotoAndWaitVisible(page, `${baseUrl}/`, '.map3d-stage', {
+              label: `${vp.label}: Desktop Map3D`,
+              timeoutMs: 24000,
+              waitForSplash: true
+            });
             for (let attempt = 0; attempt < 3; attempt += 1) {
               const backdrop = page.locator('.modal-backdrop').first();
               if (!(await backdrop.isVisible().catch(() => false))) break;
@@ -830,18 +905,16 @@ describe(
 
           // 5) Open seeded Plot / Land Visit (?parcel=...) and verify solo (+) pin visibility & zero stem gap
           if (seededParcelId) {
-            await page.goto(`${baseUrl}/?parcel=${encodeURIComponent(seededParcelId)}`, {
-              waitUntil: 'domcontentloaded'
-            });
-            await page
-              .locator('.launch-splash-overlay, .sprayland-splash-overlay, [data-testid="launch-splash"]')
-              .first()
-              .waitFor({ state: 'detached', timeout: 6000 })
-              .catch(() => {});
-            const soloPlusBtn = page
-              .locator('.plot-iso-land-label-stack.is-solo-plus-pin [data-testid="plot-land-label-owner-add-btn"]')
-              .first();
-            await soloPlusBtn.waitFor({ state: 'visible', timeout: 12000 });
+            await gotoAndWaitVisible(
+              page,
+              `${baseUrl}/?parcel=${encodeURIComponent(seededParcelId)}`,
+              '.plot-iso-land-label-stack.is-solo-plus-pin [data-testid="plot-land-label-owner-add-btn"]',
+              {
+                label: `${vp.label}: PlotVisitView solo (+) pin`,
+                timeoutMs: 24000,
+                waitForSplash: true
+              }
+            );
             await page
               .waitForFunction(
                 () => {

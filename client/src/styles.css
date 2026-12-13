@@ -39664,3 +39664,20 @@ body.is-whats-new-page {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.admin-drift-hotspot-btn {
+  cursor: pointer;
+  text-decoration: none;
+  color: #e2fffb;
+  background: rgba(0, 245, 212, 0.1);
+  border: 1px solid rgba(0, 245, 212, 0.34);
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.admin-drift-hotspot-btn:hover,
+.admin-drift-hotspot-btn:focus-visible {
+  background: rgba(0, 245, 212, 0.22);
+  border-color: rgba(0, 245, 212, 0.72);
+  transform: translateY(-1px);
+  outline: none;
+}

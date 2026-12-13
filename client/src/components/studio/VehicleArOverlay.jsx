@@ -17,7 +17,8 @@ export default function VehicleArOverlay({
   onTakeScreenshot = null,
   capturing = false,
   shutterFlash = false,
-  nearbyCount = 0
+  nearbyCount = 0,
+  wakeLockActive = false
 }) {
   return (
     <>
@@ -31,6 +32,7 @@ export default function VehicleArOverlay({
       <div
         className="vehicle-ar-bottom-dock hud-interactive"
         data-testid="vehicle-ar-bottom-dock"
+        data-wake-lock={wakeLockActive ? 'active' : 'off'}
         role="toolbar"
         aria-label="Live Vehicle AR controls"
       >

@@ -398,6 +398,55 @@ export function encodeCoarseGeohash6(lat, lng) {
   return hash;
 }
 
+/**
+ * Decodes a Base32 geohash (4-12 chars, e.g. coarse 6-char drift hotspot cell) back into its
+ * bounding box and center coordinates so Admin tools can jump directly to the hotspot area on
+ * the 2D/3D Map. Returns null for malformed or empty geohashes.
+ */
+export function decodeCoarseGeohash6(rawHash) {
+  const clean = String(rawHash || '')
+    .trim()
+    .toLowerCase();
+  if (clean.length < 4 || clean.length > 12) return null;
+
+  let minLat = -90;
+  let maxLat = 90;
+  let minLng = -180;
+  let maxLng = 180;
+  let isEvenBit = true;
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const idx = GEOHASH_BASE32.indexOf(clean[i]);
+    if (idx < 0) return null;
+    for (let mask = 16; mask >= 1; mask >>= 1) {
+      if (isEvenBit) {
+        const mid = (minLng + maxLng) / 2;
+        if (idx & mask) minLng = mid;
+        else maxLng = mid;
+      } else {
+        const mid = (minLat + maxLat) / 2;
+        if (idx & mask) minLat = mid;
+        else maxLat = mid;
+      }
+      isEvenBit = !isEvenBit;
+    }
+  }
+
+  const lat = Number(((minLat + maxLat) / 2).toFixed(6));
+  const lng = Number(((minLng + maxLng) / 2).toFixed(6));
+  return {
+    geohash: clean,
+    lat,
+    lng,
+    bounds: {
+      minLat: Number(minLat.toFixed(6)),
+      maxLat: Number(maxLat.toFixed(6)),
+      minLng: Number(minLng.toFixed(6)),
+      maxLng: Number(maxLng.toFixed(6))
+    }
+  };
+}
+
 export function flushTelemetry({ useBeacon = false } = {}) {
   return defaultCollector.flush({ useBeacon });
 }

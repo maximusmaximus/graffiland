@@ -1398,6 +1398,23 @@ export default function DesktopHub({
         .catch(() => {})
         .finally(() => setDeepSculptureLoading(false));
     }
+    if (!deepParcel && !deepSlug && !deepId && isRealGeoCoord(deepLat, deepLng)) {
+      const rawDeepZoom = urlParams.get('zoom');
+      const parsedZoom = rawDeepZoom !== null && rawDeepZoom !== '' ? Number(rawDeepZoom) : 16.5;
+      const focusZoom = Number.isFinite(parsedZoom) ? Math.min(20, Math.max(3, parsedZoom)) : 16.5;
+      const deepHotspot = String(urlParams.get('hotspot') || '')
+        .trim()
+        .toLowerCase()
+        .slice(0, 12);
+      setMapFocusTarget({
+        lat: deepLat,
+        lng: deepLng,
+        zoom: focusZoom,
+        label: deepHotspot ? `Drift Hotspot #${deepHotspot}` : 'Map Focus',
+        nonce: Date.now()
+      });
+      setMapViewport((prev) => ({ ...(prev || {}), lat: deepLat, lng: deepLng, zoom: focusZoom }));
+    }
   }, [refreshData, refreshMyLands, updateSelectedLandParcelId]);
 
   const activeVisitedParcelId = visitedParcel?.parcel?.parcelId || '';
@@ -5917,6 +5934,30 @@ export default function DesktopHub({
               onSelectSculpture={(sc) => {
                 setAdminOpen(false);
                 openSculpture(sc);
+              }}
+              onJumpToLocation={(lat, lng, label, meta = {}) => {
+                const cLat = Number(lat);
+                const cLng = Number(lng);
+                if (!isRealGeoCoord(cLat, cLng)) return;
+                const parsedZoom = Number(meta?.zoom);
+                const focusZoom = Number.isFinite(parsedZoom)
+                  ? Math.min(20, Math.max(3, parsedZoom))
+                  : 16.5;
+                setAdminOpen(false);
+                setVisitedParcel(null);
+                setMapFocusTarget({
+                  lat: cLat,
+                  lng: cLng,
+                  zoom: focusZoom,
+                  label: label || 'Drift Hotspot',
+                  nonce: Date.now()
+                });
+                setMapViewport((prev) => ({
+                  ...(prev || {}),
+                  lat: cLat,
+                  lng: cLng,
+                  zoom: focusZoom
+                }));
               }}
             />
           </div>
