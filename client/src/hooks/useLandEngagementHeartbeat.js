@@ -16,7 +16,7 @@ function createVisitSessionId() {
 }
 
 /**
- * Visibility-gated dwell-time & visit heartbeat hook for Virtual Lands.
+ * Visibility-gated dwell-time & visit heartbeat hook for Lands.
  * Sends an initial visit session start, ticks every 15s while the tab is visible
  * (pausing when backgrounded, capped at 30 min per session), and flushes final
  * dwell time via sendBeacon on tab hide / pagehide / unmount.

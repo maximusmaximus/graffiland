@@ -260,7 +260,7 @@ export function buildWebMcpTools({ apiClient = api } = {}) {
     {
       name: 'sprayland_query_lands_analytics',
       description:
-        'Query privacy-safe (k-anonymized) Virtual Land analytics: IRL/Web visitors, total/avg/median dwell time, popularity score, stars, shares, chat velocity, and coarse AR drift health.',
+        'Query privacy-safe (k-anonymized) Land analytics: IRL/Web visitors, total/avg/median dwell time, popularity score, stars, shares, chat velocity, and coarse AR drift health.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -278,7 +278,7 @@ export function buildWebMcpTools({ apiClient = api } = {}) {
     {
       name: 'sprayland_recommend_land_spots',
       description:
-        'Get collision-checked open claimable land spot recommendations near popular or high-dwell Virtual Lands with First-Spark survival odds and AR drift avoidance.',
+        'Get collision-checked open claimable land spot recommendations near popular or high-dwell Lands with First-Spark survival odds and AR drift avoidance.',
       inputSchema: {
         type: 'object',
         properties: {
