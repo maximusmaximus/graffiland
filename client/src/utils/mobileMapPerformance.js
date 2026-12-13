@@ -1,4 +1,9 @@
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
+import {
+  extractSculptureBaseDimensions,
+  extractSculptureScale,
+  parcelLocalOffsetToWorldLatLng
+} from '../../../shared/sculpturePlacement.mjs';
 
 export const MOBILE_3D_MAP_MAX_PIXEL_RATIO = 1.5;
 export const DESKTOP_3D_MAP_MAX_PIXEL_RATIO = 2;
@@ -37,8 +42,8 @@ export function resolveMapLibrePixelRatio({
 }
 
 function approxDistSq(a, b) {
-  const latA = Number(a?.lat);
-  const lngA = Number(a?.lng);
+  let latA = Number(a?.lat);
+  let lngA = Number(a?.lng);
   const latB = Number(b?.lat);
   const lngB = Number(b?.lng);
   if (
@@ -49,9 +54,71 @@ function approxDistSq(a, b) {
   ) {
     return Number.POSITIVE_INFINITY;
   }
+  const dx = Number(a?.anchorOffset?.dx || 0);
+  const dz = Number(a?.anchorOffset?.dz || 0);
+  if ((dx !== 0 || dz !== 0) && Number.isFinite(dx) && Number.isFinite(dz)) {
+    const world = parcelLocalOffsetToWorldLatLng(latA, lngA, dx, dz, 0);
+    if (Number.isFinite(world?.lat) && Number.isFinite(world?.lng)) {
+      latA = world.lat;
+      lngA = world.lng;
+    }
+  }
   const dLat = latA - latB;
   const dLng = (lngA - lngB) * Math.cos((latB * Math.PI) / 180);
   return dLat * dLat + dLng * dLng;
+}
+
+/**
+ * Scores how visually prominent a sculpture is as a Land's hero landmark during city/district
+ * overview zoom:
+ * 1) Explicitly featured sculpture on the parcel (`featuredSculptureId` or `isFeatured`) always wins.
+ * 2) Otherwise ranks by physical rendered landmark height/span (base dimensions × user scale),
+ *    so towering centerpieces (e.g., 77m Christmas Tree or colossal statues) always show first
+ *    ahead of small ground accents at city zoom.
+ */
+export function scoreSculptureHeroProminence(sc, { featuredSculptureId = '' } = {}) {
+  if (!sc || !sc.id) return { isFeatured: false, heroSpanMeters: 0, isCustom3d: false };
+  const featId = String(featuredSculptureId || '').trim();
+  const isFeatured = Boolean(sc.isFeatured || (featId && String(sc.id).trim() === featId));
+  const scale = extractSculptureScale(sc);
+  const live = sc.renderedSize || sc.liveTransform?.renderedSize || null;
+  let w = Number(live?.x || 0);
+  let h = Number(live?.y || 0);
+  let d = Number(live?.z || 0);
+  if (!(w > 0 || h > 0 || d > 0)) {
+    const base = extractSculptureBaseDimensions(sc);
+    w = Math.max(0, Number(base?.width || 0)) * scale;
+    h = Math.max(0, Number(base?.height || 0)) * scale;
+    d = Math.max(0, Number(base?.depth || 0)) * scale;
+  }
+  const heroSpanMeters = Number(Math.max(h, Math.hypot(w, d) * 0.75).toFixed(4));
+  const isCustom3d = sc.modelType === 'custom-3d';
+  return { isFeatured, heroSpanMeters, isCustom3d };
+}
+
+function normalizeFeaturedSculptureMap(featuredSculptureByParcel, parcels) {
+  const out = new Map();
+  if (featuredSculptureByParcel instanceof Map) {
+    for (const [k, v] of featuredSculptureByParcel.entries()) {
+      const pid = String(k || '').trim().toUpperCase();
+      const sid = String(v || '').trim();
+      if (pid && sid) out.set(pid, sid);
+    }
+  } else if (featuredSculptureByParcel && typeof featuredSculptureByParcel === 'object') {
+    for (const [k, v] of Object.entries(featuredSculptureByParcel)) {
+      const pid = String(k || '').trim().toUpperCase();
+      const sid = String(v || '').trim();
+      if (pid && sid) out.set(pid, sid);
+    }
+  }
+  if (Array.isArray(parcels)) {
+    for (const p of parcels) {
+      const pid = String(p?.parcelId || p?.parcel?.parcelId || '').trim().toUpperCase();
+      const sid = String(p?.featuredSculptureId || p?.parcel?.featuredSculptureId || '').trim();
+      if (pid && sid && !out.has(pid)) out.set(pid, sid);
+    }
+  }
+  return out;
 }
 
 /**
@@ -76,7 +143,9 @@ export function selectPrioritizedThreeLayerSculptures(
     selectedSculptureId = '',
     focusCoords = null,
     maxMobileModels = null,
-    includeAllFocusedParcelModels = false
+    includeAllFocusedParcelModels = false,
+    featuredSculptureByParcel = null,
+    parcels = null
   } = {}
 ) {
   const visible = (Array.isArray(sculptures) ? sculptures : []).filter(
@@ -141,8 +210,10 @@ export function selectPrioritizedThreeLayerSculptures(
           : MOBILE_3D_MAP_MAX_MODELS_COMPACT;
 
   // At city/district overview zoom on mobile, distribute GPU model slots round-robin across
-  // all visible lands in view so every visible city land renders real 3D models without OOM.
+  // all visible lands in view — picking each Land's featured or largest hero landmark FIRST —
+  // so every visible city land renders its centerpiece 3D model without OOM.
   if (overviewZoom && hasVisibleFilter) {
+    const featuredMap = normalizeFeaturedSculptureMap(featuredSculptureByParcel, parcels);
     const inViewByParcel = new Map();
     let selectedInView = null;
     for (let idx = 0; idx < candidatePool.length; idx += 1) {
@@ -164,13 +235,27 @@ export function selectPrioritizedThreeLayerSculptures(
       }
       const bucket = inViewByParcel.get(pidUpper);
       if (distSq < bucket.minDistSq) bucket.minDistSq = distSq;
-      bucket.items.push(sc);
+      const prominence = scoreSculptureHeroProminence(sc, {
+        featuredSculptureId: featuredMap.get(pidUpper) || ''
+      });
+      bucket.items.push({ sc, idx, distSq, ...prominence });
     }
 
     const orderedBuckets = Array.from(inViewByParcel.values()).sort((a, b) => {
       if (a.isFocused !== b.isFocused) return a.isFocused ? -1 : 1;
       return a.minDistSq - b.minDistSq;
     });
+    for (const bucket of orderedBuckets) {
+      bucket.items.sort((a, b) => {
+        if (a.isFeatured !== b.isFeatured) return a.isFeatured ? -1 : 1;
+        if (Math.abs(b.heroSpanMeters - a.heroSpanMeters) > 0.05) {
+          return b.heroSpanMeters - a.heroSpanMeters;
+        }
+        if (a.isCustom3d !== b.isCustom3d) return a.isCustom3d ? -1 : 1;
+        if (a.distSq !== b.distSq) return a.distSq - b.distSq;
+        return a.idx - b.idx;
+      });
+    }
 
     if (selectedInView || orderedBuckets.length > 0) {
       const picked = [];
@@ -181,7 +266,7 @@ export function selectPrioritizedThreeLayerSculptures(
         for (const bucket of orderedBuckets) {
           if (picked.length >= cap) break;
           if (round < bucket.items.length) {
-            picked.push(bucket.items[round]);
+            picked.push(bucket.items[round].sc);
             addedAny = true;
           }
         }
