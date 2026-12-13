@@ -5,6 +5,8 @@ export const HAPTIC_PATTERNS = Object.freeze({
   redo: [14, 28, 14],
   brushStart: [6],
   reticleLock: [8],
+  calTile: [7],
+  calLock: [14, 26, 24],
   sidePeek: [10],
   tap: [10],
   success: [16, 30, 22]
@@ -18,7 +20,7 @@ export function isHapticsEnabled() {
  * Fires a tactile vibration pulse when haptics are enabled in Settings and supported
  * by the device browser (`navigator.vibrate`). Returns true when vibration was triggered.
  *
- * @param {'undo' | 'redo' | 'brushStart' | 'reticleLock' | 'sidePeek' | 'tap' | 'success' | number | number[]} [pattern='tap']
+ * @param {'undo' | 'redo' | 'brushStart' | 'reticleLock' | 'calTile' | 'calLock' | 'sidePeek' | 'tap' | 'success' | number | number[]} [pattern='tap']
  * @param {{ force?: boolean }} [options]
  * @returns {boolean}
  */

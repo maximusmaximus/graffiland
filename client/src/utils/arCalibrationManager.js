@@ -8,6 +8,12 @@ export const CALIBRATION_YAW_HALF_DEG = 32;
 export const CALIBRATION_PITCH_HALF_DEG = 14;
 export const CALIBRATION_MIN_ORB_KEYFRAMES = 2;
 export const CALIBRATION_MIN_CAMERA_FRAMES = 4;
+export const CALIBRATION_QUICK_LOCK_MIN_SECTORS = 1;
+export const CALIBRATION_QUICK_LOCK_MIN_FRAMES = 5;
+export const CALIBRATION_QUICK_LOCK_MIN_ORB_FEATURES = 18;
+export const CALIBRATION_QUICK_LOCK_MIN_CONTRAST = 10;
+export const CALIBRATION_QUICK_LOCK_MAX_GPS_ACC_M = 20;
+export const CALIBRATION_QUICK_LOCK_HOLD_MS = 2000;
 export const CALIBRATION_RELOCK_GRACE_MS = 2400;
 export const CALIBRATION_RELOCATE_MIN_METERS = 15;
 export const CALIBRATION_RELOCATE_MAX_METERS = 35;
@@ -218,6 +224,7 @@ export function evaluateCalibrationReadiness({
   webxrActive = false,
   scannedCount = 0,
   orbKeyframes = 0,
+  orbFeatures = 0,
   orbWorkerSupported = true,
   elapsedScanningMs = 0,
   gpsAccuracyM = null,
@@ -226,9 +233,12 @@ export function evaluateCalibrationReadiness({
   sweepHint = 'Pan phone slowly around your space'
 } = {}) {
   const frames = Math.max(0, finiteNum(cameraFrames) ?? 0);
+  const contrast = Math.max(0, finiteNum(sceneContrast) ?? 0);
   const sectors = Math.max(0, finiteNum(scannedCount) ?? 0);
   const orbCount = Math.max(0, finiteNum(orbKeyframes) ?? 0);
+  const orbFeatCount = Math.max(0, finiteNum(orbFeatures) ?? 0);
   const elapsedMs = Math.max(0, finiteNum(elapsedScanningMs) ?? 0);
+  const gpsAcc = finiteNum(gpsAccuracyM);
 
   const effectiveCameraReady = Boolean(cameraReady || webxrActive);
   const lightCheck = isCameraSceneTooDark({
@@ -276,7 +286,35 @@ export function evaluateCalibrationReadiness({
   );
   const sweepOk = sectors >= sweepTarget;
 
-  const sufficient = Boolean(cameraOk && motionOk && sweepOk && orbOk);
+  // Stationary Quick-Lock boost: when the user holds steady on a well-lit, textured scene
+  // with strong visual landmarks + reliable GPS and clean compass/motion, unlock smoothly
+  // without forcing them to tilt through 7 full sectors.
+  const quickLockSignalsStrong = Boolean(
+    !webxrActive &&
+      cameraReady &&
+      !lensOccluded &&
+      !cameraTooDark &&
+      motionOk &&
+      !magneticInterference &&
+      hasLocation &&
+      gpsAcc !== null &&
+      gpsAcc <= CALIBRATION_QUICK_LOCK_MAX_GPS_ACC_M &&
+      contrast >= CALIBRATION_QUICK_LOCK_MIN_CONTRAST &&
+      orbCount >= 1 &&
+      orbFeatCount >= CALIBRATION_QUICK_LOCK_MIN_ORB_FEATURES &&
+      sectors >= CALIBRATION_QUICK_LOCK_MIN_SECTORS
+  );
+  const quickLockEligible = Boolean(
+    quickLockSignalsStrong &&
+      cameraOk &&
+      frames >= CALIBRATION_QUICK_LOCK_MIN_FRAMES &&
+      elapsedMs >= CALIBRATION_QUICK_LOCK_HOLD_MS
+  );
+
+  const standardSufficient = Boolean(cameraOk && motionOk && sweepOk && orbOk);
+  const sufficient = Boolean(standardSufficient || quickLockEligible);
+  const quickLocked = Boolean(quickLockEligible && !standardSufficient);
+  const quickLockBuilding = Boolean(!sufficient && quickLockSignalsStrong && frames >= 2);
 
   // Weighted progress bar (0..100%) so the user always sees smooth forward feedback
   const camWeight = effectiveCameraReady ? (lensOccluded || cameraTooDark ? 0.05 : 0.15) : 0;
@@ -286,11 +324,20 @@ export function evaluateCalibrationReadiness({
   const rawPct = Math.round(
     (camWeight + motionWeight + sweepFrac * 0.52 + orbFrac * 0.18) * 100
   );
-  const progressPct = sufficient ? 100 : Math.max(0, Math.min(99, rawPct));
+  let progressPct = sufficient ? 100 : Math.max(0, Math.min(99, rawPct));
+  if (quickLockBuilding) {
+    const timeFrac = Math.min(1, elapsedMs / Math.max(1, CALIBRATION_QUICK_LOCK_HOLD_MS));
+    const frameFrac = Math.min(1, frames / Math.max(1, CALIBRATION_QUICK_LOCK_MIN_FRAMES));
+    const holdFrac = Math.min(timeFrac, frameFrac);
+    const quickPct = Math.round(35 + holdFrac * 61);
+    progressPct = Math.max(progressPct, Math.min(96, quickPct));
+  }
 
   let blockingStep = 'ready';
   let headline = 'Ready to Spray!';
-  let subHint = 'Your space is lined up — start drawing in 3D!';
+  let subHint = quickLocked
+    ? 'Strong view locked in — start drawing in 3D!'
+    : 'Your space is lined up — start drawing in 3D!';
 
   if (!effectiveCameraReady) {
     blockingStep = 'camera';
@@ -319,7 +366,7 @@ export function evaluateCalibrationReadiness({
     blockingStep = 'motion';
     headline = 'Waking Up Tracking…';
     subHint = 'Hold your phone upright and gently tilt it side to side.';
-  } else if (!sweepOk) {
+  } else if (!sufficient && !sweepOk) {
     blockingStep = 'sweep';
     headline = 'Gentle Tilt to Set Up';
     const cleanSweepHint =
@@ -327,7 +374,7 @@ export function evaluateCalibrationReadiness({
         ? sweepHint
         : 'Gently tilt your phone in a small circle to fill the logo.';
     subHint = cleanSweepHint;
-  } else if (!orbOk) {
+  } else if (!sufficient && !orbOk) {
     blockingStep = 'orb';
     headline = 'Almost Ready';
     subHint = 'Hold steady and aim at something with detail (like a wall, sign, or floor).';
@@ -335,6 +382,8 @@ export function evaluateCalibrationReadiness({
 
   return {
     sufficient,
+    quickLocked,
+    quickLockBuilding,
     progressPct,
     blockingStep,
     headline,
@@ -349,8 +398,9 @@ export function evaluateCalibrationReadiness({
       motion: motionOk,
       sweep: sweepOk,
       orb: orbOk,
+      quickLock: quickLockEligible,
       gps: Boolean(hasLocation),
-      gpsAccuracyM: finiteNum(gpsAccuracyM),
+      gpsAccuracyM: gpsAcc,
       magneticInterference: Boolean(magneticInterference)
     }
   };

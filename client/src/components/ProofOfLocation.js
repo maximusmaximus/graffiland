@@ -233,6 +233,20 @@ export class ProofOfLocationTracker {
   }
 
   /**
+   * Completes scene coverage cleanly when stationary Quick-Lock unlocks AR on a
+   * detailed, landmark-rich scene with reliable GPS so all 12 logo tiles illuminate
+   * and the unmapped overlay clears immediately.
+   */
+  completeQuickLock() {
+    this.scanSectors.fill(true);
+    this.fineMapped.fill(1);
+    if (this.cameraFrames < 4) {
+      this.cameraFrames = 4;
+    }
+    return this.getSceneCoverage();
+  }
+
+  /**
    * Captures a lightweight checkpoint of device location, orientation, and scene visual hash
    * right when the user leaves mapping mode.
    */
