@@ -4447,11 +4447,11 @@ export default function MobileIsometricMap({
               <LandViewLoadingStage
                 variant="overlay"
                 context="map-init"
-                title="Launching 3D land view"
+                title="Loading 3D map"
                 spraySize={isDesktop ? 56 : 48}
                 testId="mobile-iso-init-loading"
                 loaderTestId="mobile-iso-init-spray-loader"
-                ariaLabel="Launching 3D land view"
+                ariaLabel="Loading 3D map…"
               />
             )
           )}

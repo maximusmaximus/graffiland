@@ -2498,11 +2498,11 @@ export default function LandIsometricPreview({
               <LandViewLoadingStage
                 variant="overlay"
                 context="map-init"
-                title="Launching 3D land view"
+                title="Loading 3D map"
                 spraySize={48}
                 testId="land-preview-init-loading"
                 loaderTestId="land-preview-init-spray-loader"
-                ariaLabel="Launching 3D land view"
+                ariaLabel="Loading 3D map…"
               />
             )}
           </>
