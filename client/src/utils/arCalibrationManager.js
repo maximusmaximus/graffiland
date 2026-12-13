@@ -4,6 +4,8 @@ import { formatDistance, resolveUnitSystem } from './measurementUnits.js';
 export const CALIBRATION_MIN_SECTORS = 7;
 export const CALIBRATION_WEBXR_MIN_SECTORS = 4;
 export const CALIBRATION_FALLBACK_SECTORS = 9;
+export const CALIBRATION_YAW_HALF_DEG = 32;
+export const CALIBRATION_PITCH_HALF_DEG = 14;
 export const CALIBRATION_MIN_ORB_KEYFRAMES = 2;
 export const CALIBRATION_MIN_CAMERA_FRAMES = 4;
 export const CALIBRATION_RELOCK_GRACE_MS = 2400;
@@ -15,7 +17,7 @@ export const CALIBRATION_CAMERA_LOST_MS = 2500;
 export const CALIBRATION_OCCLUDED_LOST_MS = 2800;
 export const CALIBRATION_SENSOR_STALL_MS = 3200;
 export const CALIBRATION_MAG_INTERFERENCE_MS = 4500;
-export const CALIBRATION_ORB_FALLBACK_WAIT_MS = 8500;
+export const CALIBRATION_ORB_FALLBACK_WAIT_MS = 4500;
 export const CALIBRATION_ORB_RELOCK_MIN_INLIERS = 6;
 export const CALIBRATION_ORB_RELOCK_MAX_REPROJ_PX = 12;
 export const CALIBRATION_DARK_LUMA_HARD = 18;
@@ -41,8 +43,8 @@ function finiteNum(val) {
  */
 export function resolveRelativeOrbBucket(relYawDeg = 0) {
   const rel = finiteNum(relYawDeg) ?? 0;
-  if (rel <= -14) return 'left';
-  if (rel >= 14) return 'right';
+  if (rel <= -9) return 'left';
+  if (rel >= 9) return 'right';
   return 'center';
 }
 
@@ -319,11 +321,11 @@ export function evaluateCalibrationReadiness({
     subHint = 'Hold your phone upright and gently tilt it side to side.';
   } else if (!sweepOk) {
     blockingStep = 'sweep';
-    headline = 'Look Around to Set Up';
+    headline = 'Gentle Tilt to Set Up';
     const cleanSweepHint =
       sweepHint && !/allow camera access/i.test(String(sweepHint))
         ? sweepHint
-        : 'Move your phone slowly left, right, and up/down to reveal the logo.';
+        : 'Gently tilt your phone in a small circle to fill the logo.';
     subHint = cleanSweepHint;
   } else if (!orbOk) {
     blockingStep = 'orb';

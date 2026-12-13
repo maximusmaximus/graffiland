@@ -1,6 +1,8 @@
 import {
   CALIBRATION_MIN_SECTORS,
+  CALIBRATION_PITCH_HALF_DEG,
   CALIBRATION_WEBXR_MIN_SECTORS,
+  CALIBRATION_YAW_HALF_DEG,
   computeRelocationThresholdMeters
 } from '../utils/arCalibrationManager.js';
 
@@ -166,6 +168,7 @@ export class ProofOfLocationTracker {
     this.fineRows = 12;
     this.fineMapped = new Uint8Array(this.fineCols * this.fineRows);
     this.anchorYawDeg = null;
+    this.anchorPitchDeg = null;
     this.anchorYawSource = null;
     this.latestPose = null;
     this.sceneContrast = 0;
@@ -219,6 +222,7 @@ export class ProofOfLocationTracker {
     this.scanSectors = new Array(this.scanCols * this.scanRows).fill(false);
     this.fineMapped = new Uint8Array(this.fineCols * this.fineRows);
     this.anchorYawDeg = null;
+    this.anchorPitchDeg = null;
     this.anchorYawSource = null;
     this.latestPose = null;
     this.sceneContrast = 0;
@@ -301,20 +305,22 @@ export class ProofOfLocationTracker {
     return evaluateSubstantialDeviceMovement({ checkpoint, current, nowMs });
   }
 
-  _markFinePatch(relYawDeg, pitchDeg) {
-    const yawSpan = 128; // -64..+64
-    const pitchSpan = 64; // -32..+32
-    const patchHalfYaw = 15; // crisp ~30 deg horizontal live core mapped per view
-    const patchHalfPitch = 11; // crisp ~22 deg vertical live core mapped per view
-    const minYaw = Math.max(-64, relYawDeg - patchHalfYaw);
-    const maxYaw = Math.min(63.9, relYawDeg + patchHalfYaw);
-    const minPitch = Math.max(-32, pitchDeg - patchHalfPitch);
-    const maxPitch = Math.min(31.9, pitchDeg + patchHalfPitch);
+  _markFinePatch(relYawDeg, relPitchDeg) {
+    const halfYaw = CALIBRATION_YAW_HALF_DEG;
+    const halfPitch = CALIBRATION_PITCH_HALF_DEG;
+    const yawSpan = halfYaw * 2;
+    const pitchSpan = halfPitch * 2;
+    const patchHalfYaw = Math.max(12, halfYaw * 0.45);
+    const patchHalfPitch = Math.max(8, halfPitch * 0.55);
+    const minYaw = Math.max(-halfYaw, relYawDeg - patchHalfYaw);
+    const maxYaw = Math.min(halfYaw - 0.1, relYawDeg + patchHalfYaw);
+    const minPitch = Math.max(-halfPitch, relPitchDeg - patchHalfPitch);
+    const maxPitch = Math.min(halfPitch - 0.1, relPitchDeg + patchHalfPitch);
 
-    const cStart = Math.max(0, Math.floor(((minYaw + 64) / yawSpan) * this.fineCols));
-    const cEnd = Math.min(this.fineCols - 1, Math.floor(((maxYaw + 64) / yawSpan) * this.fineCols));
-    const rStart = Math.max(0, Math.floor((1 - (maxPitch + 32) / pitchSpan) * this.fineRows));
-    const rEnd = Math.min(this.fineRows - 1, Math.floor((1 - (minPitch + 32) / pitchSpan) * this.fineRows));
+    const cStart = Math.max(0, Math.floor(((minYaw + halfYaw) / yawSpan) * this.fineCols));
+    const cEnd = Math.min(this.fineCols - 1, Math.floor(((maxYaw + halfYaw) / yawSpan) * this.fineCols));
+    const rStart = Math.max(0, Math.floor((1 - (maxPitch + halfPitch) / pitchSpan) * this.fineRows));
+    const rEnd = Math.min(this.fineRows - 1, Math.floor((1 - (minPitch + halfPitch) / pitchSpan) * this.fineRows));
 
     for (let r = rStart; r <= rEnd; r++) {
       for (let c = cStart; c <= cEnd; c++) {
@@ -323,28 +329,42 @@ export class ProofOfLocationTracker {
     }
   }
 
-  getViewportUnmappedGrid(gridCols = 8, gridRows = 6, fovH = 62, fovV = 46) {
+  getViewportUnmappedGrid(gridCols = 8, gridRows = 6, fovH = 44, fovV = 24) {
     const cov = this.getSceneCoverage();
     const total = gridCols * gridRows;
     if (cov.optimal || this.cameraFrames < 1) {
       return new Array(total).fill(false);
     }
+    const halfYaw = CALIBRATION_YAW_HALF_DEG;
+    const halfPitch = CALIBRATION_PITCH_HALF_DEG;
     const curRelYaw = this.latestPose?.relYaw ?? 0;
-    const curPitch = this.latestPose?.pitchDeg ?? 0;
+    const curRelPitch = this.latestPose?.relPitch ?? this.latestPose?.pitchDeg ?? 0;
     const out = new Array(total);
     for (let r = 0; r < gridRows; r++) {
       const v = (r + 0.5) / gridRows;
-      const worldPitch = Math.max(-32, Math.min(31.9, curPitch + (0.5 - v) * fovV));
+      const worldPitch = Math.max(
+        -halfPitch,
+        Math.min(halfPitch - 0.1, curRelPitch + (0.5 - v) * fovV)
+      );
       const fr = Math.max(
         0,
-        Math.min(this.fineRows - 1, Math.floor((1 - (worldPitch + 32) / 64) * this.fineRows))
+        Math.min(
+          this.fineRows - 1,
+          Math.floor((1 - (worldPitch + halfPitch) / (halfPitch * 2)) * this.fineRows)
+        )
       );
       for (let c = 0; c < gridCols; c++) {
         const u = (c + 0.5) / gridCols;
-        const worldYaw = Math.max(-64, Math.min(63.9, curRelYaw + (u - 0.5) * fovH));
+        const worldYaw = Math.max(
+          -halfYaw,
+          Math.min(halfYaw - 0.1, curRelYaw + (u - 0.5) * fovH)
+        );
         const fc = Math.max(
           0,
-          Math.min(this.fineCols - 1, Math.floor(((worldYaw + 64) / 128) * this.fineCols))
+          Math.min(
+            this.fineCols - 1,
+            Math.floor(((worldYaw + halfYaw) / (halfYaw * 2)) * this.fineCols)
+          )
         );
         out[r * gridCols + c] = this.fineMapped[fr * this.fineCols + fc] === 0;
       }
@@ -446,15 +466,18 @@ export class ProofOfLocationTracker {
     const currentRank = sourceRank(this.anchorYawSource);
     const scannedSoFar = this.scanSectors.filter(Boolean).length;
 
+    const clampedInitPitch = Math.max(-35, Math.min(35, pitchDeg));
     if (this.anchorYawDeg === null) {
       this.anchorYawDeg = yawDeg;
+      this.anchorPitchDeg = clampedInitPitch;
       this.anchorYawSource = poseSource;
     } else if (incomingRank > currentRank && scannedSoFar <= 2) {
       // Re-anchor cleanly when real hardware gyro/compass/WebXR initializes after a default 0° pose
-      // so users facing East/South/West are never pinned to the edge of the scan window.
+      // so users facing East/South/West or holding their phone angled naturally start dead-center.
       const jump = Math.abs(shortestAngleDeltaDeg(yawDeg, this.anchorYawDeg) || 0);
       if (jump > 25 || currentRank <= 1) {
         this.anchorYawDeg = yawDeg;
+        this.anchorPitchDeg = clampedInitPitch;
         this.anchorYawSource = poseSource;
         this.scanSectors = new Array(this.scanCols * this.scanRows).fill(false);
         this.fineMapped = new Uint8Array(this.fineCols * this.fineRows);
@@ -466,15 +489,17 @@ export class ProofOfLocationTracker {
     let relYaw = yawDeg - this.anchorYawDeg;
     while (relYaw > 180) relYaw -= 360;
     while (relYaw < -180) relYaw += 360;
+    const anchorPitch = this.anchorPitchDeg ?? 0;
+    const relPitch = pitchDeg - anchorPitch;
 
-    const maxYawHalf = 64;
+    const maxYawHalf = CALIBRATION_YAW_HALF_DEG;
     const clampedYaw = Math.max(-maxYawHalf, Math.min(maxYawHalf, relYaw));
     const normX = (clampedYaw + maxYawHalf) / (maxYawHalf * 2);
     const col = Math.max(0, Math.min(this.scanCols - 1, Math.floor(normX * this.scanCols)));
 
-    const maxPitchHalf = 32;
-    const clampedPitch = Math.max(-maxPitchHalf, Math.min(maxPitchHalf, pitchDeg));
-    // pitch > 0 is looking up (row 0), pitch < 0 is looking down (row 2)
+    const maxPitchHalf = CALIBRATION_PITCH_HALF_DEG;
+    const clampedPitch = Math.max(-maxPitchHalf, Math.min(maxPitchHalf, relPitch));
+    // relPitch > 0 is tilting slightly up (row 0), relPitch < 0 is tilting slightly down (row 2)
     const normY = 1 - (clampedPitch + maxPitchHalf) / (maxPitchHalf * 2);
     const row = Math.max(0, Math.min(this.scanRows - 1, Math.floor(normY * this.scanRows)));
 
@@ -482,6 +507,7 @@ export class ProofOfLocationTracker {
       yawDeg,
       pitchDeg,
       relYaw,
+      relPitch,
       col,
       row,
       cursorX: Math.max(0.06, Math.min(0.94, normX)),
@@ -502,7 +528,7 @@ export class ProofOfLocationTracker {
       (isWebxrPose || this.sceneContrast >= 1.0 || this.cameraFrames >= 2)
     ) {
       this.scanSectors[row * this.scanCols + col] = true;
-      this._markFinePatch(relYaw, pitchDeg);
+      this._markFinePatch(relYaw, relPitch);
     }
 
     return this.getSceneCoverage();
@@ -597,39 +623,53 @@ export class ProofOfLocationTracker {
       : scannedCount >= targetCount && this.cameraFrames >= 4;
     const coveragePct = optimal ? 100 : Math.min(99, rawPct);
 
-    // Count missing regions to guide physical phone movement
-    let leftMissing = 0;
-    let rightMissing = 0;
-    let upMissing = 0;
-    let downMissing = 0;
-    for (let r = 0; r < this.scanRows; r++) {
-      for (let c = 0; c < this.scanCols; c++) {
-        if (!this.scanSectors[r * this.scanCols + c]) {
-          if (c < 2) leftMissing++;
-          else rightMissing++;
-          if (r === 0) upMissing++;
-          if (r === 2) downMissing++;
+    // Pick the single nearest unlit tile from the user's current aim so the UI can guide
+    // small, effortless wrist nudges instead of forcing wide arm sweeps.
+    const curCol = this.latestPose?.col ?? 1;
+    const curRow = this.latestPose?.row ?? 1;
+    let nextTargetSector = null;
+    if (!optimal && hasCamera) {
+      let bestScore = Infinity;
+      for (let r = 0; r < this.scanRows; r++) {
+        for (let c = 0; c < this.scanCols; c++) {
+          const idx = r * this.scanCols + c;
+          if (this.scanSectors[idx]) continue;
+          const dc = c - curCol;
+          const dr = r - curRow;
+          // Slightly prefer center/horizontal neighbors so users finish with minimal vertical craning
+          const centerBias = Math.abs(c - 1.5) * 0.12 + Math.abs(r - 1) * 0.28;
+          const score = Math.hypot(dc, dr * 1.15) + centerBias;
+          if (score < bestScore) {
+            bestScore = score;
+            let direction = 'circle';
+            if (Math.abs(dc) >= Math.abs(dr) && dc !== 0) {
+              direction = dc < 0 ? 'left' : 'right';
+            } else if (dr !== 0) {
+              direction = dr < 0 ? 'up' : 'down';
+            }
+            nextTargetSector = { index: idx, row: r, col: c, direction };
+          }
         }
       }
     }
 
-    let hint = 'Move your phone slowly to reveal the logo';
+    let hint = 'Gently tilt your phone in a small circle';
     if (optimal) {
       hint = 'All set — ready to draw!';
     } else if (!hasCamera) {
       hint = 'Allow camera access to get started';
-    } else if (scannedCount <= 2) {
-      hint = 'Move your phone slowly around you to reveal the logo';
-    } else if (upMissing >= 2 && upMissing >= leftMissing && upMissing >= rightMissing) {
-      hint = 'Aim slightly up to uncover more';
-    } else if (downMissing >= 2 && downMissing > leftMissing && downMissing > rightMissing) {
-      hint = 'Aim slightly down to uncover more';
-    } else if (leftMissing > rightMissing) {
-      hint = 'Turn slightly left to uncover more';
-    } else if (rightMissing > leftMissing) {
-      hint = 'Turn slightly right to uncover more';
+    } else if (scannedCount <= 1) {
+      hint = 'Gently tilt your phone in a small circle';
+    } else if (nextTargetSector?.direction === 'left') {
+      hint = 'Tilt slightly left ←';
+    } else if (nextTargetSector?.direction === 'right') {
+      hint = 'Tilt slightly right →';
+    } else if (nextTargetSector?.direction === 'up') {
+      hint = 'Tilt slightly up ↑';
+    } else if (nextTargetSector?.direction === 'down') {
+      hint = 'Tilt slightly down ↓';
     } else {
-      hint = 'Almost there — keep looking around';
+      hint = 'Almost there — hold steady';
     }
 
     // Visual-inertial local placement precision estimate tightens as angular sweep fills
@@ -641,9 +681,12 @@ export class ProofOfLocationTracker {
       targetCount,
       totalSectors: this.scanSectors.length,
       sectors: [...this.scanSectors],
+      nextTargetIndex: nextTargetSector ? nextTargetSector.index : -1,
+      nextTargetDirection: nextTargetSector ? nextTargetSector.direction : '',
       cursorX: this.latestPose?.cursorX ?? 0.5,
       cursorY: this.latestPose?.cursorY ?? 0.5,
       relYaw: this.latestPose?.relYaw ?? 0,
+      relPitch: this.latestPose?.relPitch ?? 0,
       optimal,
       precisionMeters,
       hint
@@ -762,7 +805,10 @@ export class ProofOfLocationTracker {
       this.meanLuminance < 18 || (this.meanLuminance < 28 && this.sceneContrast < 4.2);
     if (!isTooDarkFrame && this.latestPose && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
       this.scanSectors[this.latestPose.row * this.scanCols + this.latestPose.col] = true;
-      this._markFinePatch(this.latestPose.relYaw, this.latestPose.pitchDeg);
+      this._markFinePatch(
+        this.latestPose.relYaw,
+        this.latestPose.relPitch ?? this.latestPose.pitchDeg
+      );
     } else if (!isTooDarkFrame && !this.latestPose && (this.sceneContrast >= 1.0 || this.cameraFrames >= 2)) {
       // Seed center sector cleanly on initial stationary startup frames
       this.scanSectors[this.scanCols + 1] = true;

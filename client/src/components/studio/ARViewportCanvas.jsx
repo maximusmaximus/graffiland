@@ -1050,6 +1050,7 @@ function ARViewportCanvasInner({
         // approached land grows smoothly in lockstep with live camera landmarks.
         const orbScaleLock = orbScaleLockRef?.current;
         const targetOrbPullM =
+          calibrationReadyRef.current &&
           !shouldLockDrawFrame &&
           !vehicleArModeRef?.current &&
           orbScaleLock?.locked &&
@@ -1119,18 +1120,32 @@ function ARViewportCanvasInner({
           localIsolatePublishRef.current
       );
       const isCalibratedForDraw = Boolean(calibrationReadyRef.current);
+      const isCalibratingDrawOverlay = Boolean(
+        !isPublishIsolatedFrame &&
+          !arViewOnly &&
+          modeRef.current !== 'transform' &&
+          !vehicleArModeRef?.current &&
+          !isCalibratedForDraw
+      );
       const showCursor =
         !isPublishIsolatedFrame &&
         !arViewOnly &&
         modeRef.current === 'draw' &&
         !interactingLand &&
         isCalibratedForDraw;
-      nearbyGroup.visible = !isPublishIsolatedFrame;
+      nearbyGroup.visible = !isPublishIsolatedFrame && !isCalibratingDrawOverlay;
       ghost.visible = showCursor;
       grid.visible = !arViewOnly && !isPublishIsolatedFrame;
       shadowCatcher.visible = !arViewOnly && !isPublishIsolatedFrame;
       dirLight.castShadow = !arViewOnly && !isPublishIsolatedFrame;
       draftGroup.visible = isPublishIsolatedFrame ? true : !interactingLand;
+      if (isCalibratingDrawOverlay) {
+        // Keep unanchored 3D land prisms, models, floor grid & prior drafts cleanly hidden
+        // while the user tilts to calibrate so nothing floats or flickers across the camera.
+        grid.visible = false;
+        shadowCatcher.visible = false;
+        draftGroup.visible = false;
+      }
       if (arViewOnly || isPublishIsolatedFrame) {
         transformBox.visible = false;
       }
@@ -1654,6 +1669,7 @@ function ARViewportCanvasInner({
           cov.scannedCount !== prev.scannedCount ||
           cov.optimal !== prev.optimal ||
           cov.hint !== prev.hint ||
+          cov.nextTargetIndex !== prev.nextTargetIndex ||
           Math.abs(cov.cursorX - prev.cursorX) >= 0.035 ||
           Math.abs(cov.cursorY - prev.cursorY) >= 0.035
         ) {
@@ -1663,7 +1679,8 @@ function ARViewportCanvasInner({
             optimal: cov.optimal,
             cursorX: cov.cursorX,
             cursorY: cov.cursorY,
-            hint: cov.hint
+            hint: cov.hint,
+            nextTargetIndex: cov.nextTargetIndex
           };
           setSceneScan(cov);
         }
@@ -1683,7 +1700,7 @@ function ARViewportCanvasInner({
           }
         }
 
-        const orbIntervalMs = calibrationReadyRef.current ? 1100 : 520;
+        const orbIntervalMs = calibrationReadyRef.current ? 1100 : 300;
         const hasVideoPixelsForOrb = Boolean(
           !activeXrSession &&
             videoRef.current &&
@@ -2893,6 +2910,15 @@ function ARViewportCanvasInner({
         data-publish-isolated={isPublishIsolated ? 'true' : 'false'}
         data-scene-locked={sceneScanOptimal && calibrationReady ? 'true' : 'false'}
         data-calibration-ready={calibrationReady ? 'true' : 'false'}
+        data-calibrating-scene={
+          !calibrationReady &&
+          !isArViewOnly &&
+          !isTransformMode &&
+          !isPublishIsolated &&
+          !vehicleArModeRef?.current
+            ? 'true'
+            : 'false'
+        }
         data-mapping-restart-required={mappingRestartRequired ? 'true' : 'false'}
         onPointerDown={onCanvasPointerDown}
         onPointerMove={onCanvasPointerMove}
