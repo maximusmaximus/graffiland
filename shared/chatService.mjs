@@ -345,9 +345,10 @@ async function resolveLandChatContext(db, requestedId, { allowHiddenTarget = fal
   }
 
   const board = boardRows[0] || null;
-  const boardId = board ? board.sculpture_id : target.id;
+  const isLandScopedRequest = /^GLAND-/i.test(cleanId);
+  const boardId = board ? board.sculpture_id : isLandScopedRequest ? parcelId : target.id;
   const relatedBoardIds = Array.from(
-    new Set([boardId, ...boardRows.map((row) => row?.sculpture_id)].filter(Boolean))
+    new Set([boardId, parcelId, ...boardRows.map((row) => row?.sculpture_id)].filter(Boolean))
   );
 
   return {
@@ -830,6 +831,11 @@ export async function enterChatBoard(
         meta: formatPinBatchMeta(null, sculpture.parcel_id)
       }));
 
+  const hasKeyBackupRow = await db
+    .get('SELECT 1 AS ok FROM user_chat_key_backups WHERE user_id = ? LIMIT 1', [user.id])
+    .catch(() => null);
+  const hasKeyBackup = Boolean(hasKeyBackupRow?.ok);
+
   if (!board) {
     return {
       initialized: false,
@@ -847,8 +853,11 @@ export async function enterChatBoard(
       board: null,
       myGrant: null,
       myGrants: [],
+      hasKeyBackup,
       pendingRequestsCount: 0,
       totalMessageCount: 0,
+      hasMoreOlder: false,
+      oldestCursor: null,
       messages: []
     };
   }
@@ -929,8 +938,28 @@ export async function enterChatBoard(
     pendingRequestsCount = Number(countRow?.c || 0);
   }
 
-  // Fetch the latest 200 messages across ALL boards & epochs on this Land, returned chronologically
-  // (oldest -> newest) so neither prior epochs nor sibling boards nor messages past #200 vanish.
+  // Fetch up to `pageLimit` (default 200) messages across ALL boards & epochs on this Land,
+  // supporting cursor pagination (`beforeCreatedAt`, `beforeId`) so busy Lands with 200+ posts
+  // can seamlessly load older history while always showing the newest posts first.
+  const rawLimit = Number(body?.limit);
+  const pageLimit =
+    Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(200, Math.floor(rawLimit)) : 200;
+  const fetchLimit = pageLimit + 1;
+  const beforeCreatedAt = String(body?.beforeCreatedAt || '').trim();
+  const beforeId = String(body?.beforeId || '').trim();
+
+  let cursorWhere = '';
+  const cursorParams = [];
+  if (beforeCreatedAt) {
+    if (beforeId) {
+      cursorWhere = 'AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?))';
+      cursorParams.push(beforeCreatedAt, beforeCreatedAt, beforeId);
+    } else {
+      cursorWhere = 'AND m.created_at < ?';
+      cursorParams.push(beforeCreatedAt);
+    }
+  }
+
   const latestMsgRows = await db
     .all(
       `SELECT m.*,
@@ -939,9 +968,10 @@ export async function enterChatBoard(
        FROM sculpture_chat_messages m
        LEFT JOIN users u ON u.id = m.sender_sub
        WHERE m.sculpture_id IN (${boardPlaceholders})
-       ORDER BY m.created_at DESC, m.rowid DESC
-       LIMIT 200`,
-      boardIds
+         ${cursorWhere}
+       ORDER BY m.created_at DESC, m.id DESC
+       LIMIT ?`,
+      [...boardIds, ...cursorParams, fetchLimit]
     )
     .catch(() =>
       db.all(
@@ -951,12 +981,23 @@ export async function enterChatBoard(
          FROM sculpture_chat_messages m
          LEFT JOIN users u ON u.id = m.sender_sub
          WHERE m.sculpture_id IN (${boardPlaceholders})
+           ${cursorWhere}
          ORDER BY m.created_at DESC
-         LIMIT 200`,
-        boardIds
+         LIMIT ?`,
+        [...boardIds, ...cursorParams, fetchLimit]
       )
     );
-  const orderedMessages = (latestMsgRows || []).slice().reverse().map(formatMessageRow);
+
+  const hasMoreOlder = (latestMsgRows || []).length > pageLimit;
+  const pageRows = hasMoreOlder ? latestMsgRows.slice(0, pageLimit) : latestMsgRows || [];
+  const orderedMessages = pageRows.slice().reverse().map(formatMessageRow);
+  const oldestCursor =
+    orderedMessages.length > 0
+      ? {
+          createdAt: orderedMessages[0].createdAt,
+          id: orderedMessages[0].id
+        }
+      : null;
 
   const totalCountRow = await db
     .get(
@@ -985,9 +1026,12 @@ export async function enterChatBoard(
     board: sanitizeBoardRow(board),
     myGrant: formatGrantRow(myGrantRow),
     myGrants: (myGrantRows || []).map(formatGrantRow).filter(Boolean),
+    hasKeyBackup,
     otherDeviceHasGrant,
     pendingRequestsCount,
     totalMessageCount,
+    hasMoreOlder,
+    oldestCursor,
     messages: orderedMessages
   };
 }
@@ -1468,4 +1512,172 @@ export async function postEncryptedChatMessage(
     }).catch(() => {});
   }
   return { boardId, message: formatMessageRow(saved) };
+}
+
+const CHAT_KEY_BACKUP_MAX_CIPHERTEXT_LEN = 256000;
+const CHAT_KEY_BACKUP_FORBIDDEN_FIELDS = [
+  'pin',
+  'passphrase',
+  'recoveryPin',
+  'password',
+  'ecdhPrivateJwk',
+  'signPrivateJwk',
+  'roomKey',
+  'roomKeys',
+  'plaintext',
+  'identity',
+  'identities',
+  'vaultPayload'
+];
+
+function formatChatKeyBackupRow(row) {
+  if (!row) return null;
+  return {
+    version: Number(row.version || 1),
+    wrapMethod: row.wrap_method === 'passkey-prf' ? 'passkey-prf' : 'pin-pbkdf2',
+    saltB64: row.salt_b64,
+    iterations: Number(row.iterations || 210000),
+    prfCredentialId: row.prf_credential_id || '',
+    ivB64: row.iv_b64,
+    ciphertextB64: row.ciphertext_b64,
+    aadJson: row.aad_json,
+    pubFingerprint: row.pub_fingerprint || '',
+    keyCount: Number(row.key_count || 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+export async function getUserChatKeyBackup(db, { user }) {
+  if (!user?.id) {
+    throw new ChatHttpError(401, 'Sign in to access your encrypted Land Chat key backup.');
+  }
+  const [row, passkeyRows] = await Promise.all([
+    db
+      .get('SELECT * FROM user_chat_key_backups WHERE user_id = ?', [user.id])
+      .catch(() => null),
+    db
+      .all('SELECT credential_id FROM user_passkeys WHERE user_id = ? ORDER BY created_at DESC', [
+        user.id
+      ])
+      .catch(() => [])
+  ]);
+  const backup = formatChatKeyBackupRow(row);
+  return {
+    hasBackup: Boolean(backup),
+    backup,
+    passkeyCredentialIds: (passkeyRows || []).map((r) => r.credential_id).filter(Boolean)
+  };
+}
+
+export async function saveUserChatKeyBackup(db, { user, body }) {
+  if (!user?.id) {
+    throw new ChatHttpError(401, 'Sign in to save your encrypted Land Chat key backup.');
+  }
+  for (const forbidden of CHAT_KEY_BACKUP_FORBIDDEN_FIELDS) {
+    if (body && body[forbidden] !== undefined) {
+      throw new ChatHttpError(
+        400,
+        'Server refuses plaintext PINs, passphrases, or private keys. Encrypt your chat key backup client-side before uploading.'
+      );
+    }
+  }
+
+  const version = Number(body?.version || 1);
+  if (version !== 1) {
+    throw new ChatHttpError(400, 'Unsupported chat key backup version.');
+  }
+  const wrapMethod = String(body?.wrapMethod || '').trim();
+  if (wrapMethod !== 'pin-pbkdf2' && wrapMethod !== 'passkey-prf') {
+    throw new ChatHttpError(400, 'wrapMethod must be "pin-pbkdf2" or "passkey-prf".');
+  }
+
+  const saltB64 = String(body?.saltB64 || '').trim();
+  const ivB64 = String(body?.ivB64 || '').trim();
+  const ciphertextB64 = String(body?.ciphertextB64 || '').trim();
+  const aadJson = String(body?.aadJson || '').trim();
+  if (!saltB64 || !ivB64 || !ciphertextB64 || !aadJson) {
+    throw new ChatHttpError(400, 'saltB64, ivB64, ciphertextB64, and aadJson are required.');
+  }
+  if (ciphertextB64.length > CHAT_KEY_BACKUP_MAX_CIPHERTEXT_LEN) {
+    throw new ChatHttpError(400, 'Encrypted chat key backup exceeds maximum size limit.');
+  }
+  if (saltB64.length > 128 || ivB64.length > 64) {
+    throw new ChatHttpError(400, 'Invalid saltB64 or ivB64 length.');
+  }
+
+  const iterations =
+    wrapMethod === 'pin-pbkdf2' ? Math.floor(Number(body?.iterations || 0)) : 0;
+  if (wrapMethod === 'pin-pbkdf2' && (iterations < 100000 || iterations > 2000000)) {
+    throw new ChatHttpError(400, 'PBKDF2 iterations must be between 100,000 and 2,000,000.');
+  }
+
+  let parsedAad;
+  try {
+    parsedAad = JSON.parse(aadJson);
+  } catch {
+    throw new ChatHttpError(400, 'aadJson must be valid JSON.');
+  }
+  if (
+    parsedAad?.userId !== user.id ||
+    Number(parsedAad?.version) !== 1 ||
+    parsedAad?.wrapMethod !== wrapMethod
+  ) {
+    throw new ChatHttpError(400, 'Backup AAD account binding mismatch.');
+  }
+
+  const pubFingerprint = body?.pubFingerprint ? sanitizeFingerprint(body.pubFingerprint) : '';
+  const prfCredentialId =
+    wrapMethod === 'passkey-prf' ? String(body?.prfCredentialId || '').trim().slice(0, 512) : '';
+  const keyCount = Math.max(0, Math.min(5000, Math.floor(Number(body?.keyCount || 0))));
+  const now = new Date().toISOString();
+
+  await db.run(
+    `INSERT INTO user_chat_key_backups (
+      user_id, version, wrap_method, salt_b64, iterations, prf_credential_id,
+      iv_b64, ciphertext_b64, aad_json, pub_fingerprint, key_count, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      version = excluded.version,
+      wrap_method = excluded.wrap_method,
+      salt_b64 = excluded.salt_b64,
+      iterations = excluded.iterations,
+      prf_credential_id = excluded.prf_credential_id,
+      iv_b64 = excluded.iv_b64,
+      ciphertext_b64 = excluded.ciphertext_b64,
+      aad_json = excluded.aad_json,
+      pub_fingerprint = excluded.pub_fingerprint,
+      key_count = excluded.key_count,
+      updated_at = excluded.updated_at`,
+    [
+      user.id,
+      version,
+      wrapMethod,
+      saltB64,
+      iterations,
+      prfCredentialId,
+      ivB64,
+      ciphertextB64,
+      aadJson,
+      pubFingerprint,
+      keyCount,
+      now,
+      now
+    ]
+  );
+
+  const saved = await db.get('SELECT * FROM user_chat_key_backups WHERE user_id = ?', [user.id]);
+  return {
+    ok: true,
+    hasBackup: Boolean(saved),
+    backup: formatChatKeyBackupRow(saved)
+  };
+}
+
+export async function deleteUserChatKeyBackup(db, { user }) {
+  if (!user?.id) {
+    throw new ChatHttpError(401, 'Sign in to remove your Land Chat key backup.');
+  }
+  await db.run('DELETE FROM user_chat_key_backups WHERE user_id = ?', [user.id]);
+  return { ok: true, hasBackup: false, backup: null };
 }

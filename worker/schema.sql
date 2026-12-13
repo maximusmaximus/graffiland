@@ -142,6 +142,22 @@ CREATE TABLE IF NOT EXISTS sculpture_chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_msgs_sculpture_time ON sculpture_chat_messages(sculpture_id, key_epoch, created_at);
 
+CREATE TABLE IF NOT EXISTS user_chat_key_backups (
+  user_id TEXT PRIMARY KEY,
+  version INTEGER NOT NULL DEFAULT 1,
+  wrap_method TEXT NOT NULL DEFAULT 'pin-pbkdf2',
+  salt_b64 TEXT NOT NULL,
+  iterations INTEGER NOT NULL DEFAULT 210000,
+  prf_credential_id TEXT DEFAULT '',
+  iv_b64 TEXT NOT NULL,
+  ciphertext_b64 TEXT NOT NULL,
+  aad_json TEXT NOT NULL,
+  pub_fingerprint TEXT DEFAULT '',
+  key_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sculpture_transfers (
   id TEXT PRIMARY KEY,
   sculpture_id TEXT NOT NULL,

@@ -4216,16 +4216,15 @@ export default function MobileStudio({
       // overwrite a chat board or save an unused object room key.
       if (user?.id && res?.sculpture?.id && !res?.addedToExistingLand) {
         try {
+          // Anchor every new Land's chat board directly to the Land (parcelId), never to a sculpture
+          const landChatId =
+            String(res?.sculpture?.parcelId || res?.parcelId || '').trim() || res.sculpture.id;
           const idObj = await getOrCreateDeviceIdentity(user.id);
           const roomKeyB64 = generateRoomKeyB64();
-          const { roomKeyCommit } = await computeRoomPossessionProof(
-            roomKeyB64,
-            res.sculpture.id,
-            1
-          );
+          const { roomKeyCommit } = await computeRoomPossessionProof(roomKeyB64, landChatId, 1);
           const { wrappedKeyJson, grantSig } = await wrapRoomKeyForRecipient({
             roomKeyB64,
-            sculptureId: res.sculpture.id,
+            sculptureId: landChatId,
             keyEpoch: 1,
             recipientEcdhPubJwk: idObj.ecdhPublicJwk,
             recipientPubFp: idObj.pubFingerprint,
@@ -4238,12 +4237,12 @@ export default function MobileStudio({
           if (allowSecretClue) {
             clueWrappedJson = await wrapRoomKeyWithClue({
               roomKeyB64,
-              sculptureId: res.sculpture.id,
+              sculptureId: landChatId,
               keyEpoch: 1,
               clueAnswer
             });
           }
-          const initRes = await api.initSculptureChat(res.sculpture.id, {
+          const initRes = await api.initLandChat(landChatId, {
             ownerEcdhPubJwk: idObj.ecdhPublicJwk,
             ownerSignPubJwk: idObj.signPublicJwk,
             ownerPubFp: idObj.pubFingerprint,
@@ -4254,7 +4253,7 @@ export default function MobileStudio({
             clueWrappedJson,
             deviceProfile: { isMobile: true }
           });
-          const confirmedBoardId = initRes?.boardId || initRes?.board?.sculptureId || res.sculpture.id;
+          const confirmedBoardId = initRes?.boardId || initRes?.board?.sculptureId || landChatId;
           const confirmedEpoch = Number(initRes?.board?.keyEpoch || 1);
           const serverCommit = String(initRes?.board?.roomKeyCommit || '').toLowerCase();
           if (!serverCommit || serverCommit === roomKeyCommit.toLowerCase()) {

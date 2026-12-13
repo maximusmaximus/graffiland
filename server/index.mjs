@@ -229,11 +229,14 @@ import {
 } from '../shared/chainRpc.mjs';
 import {
   claimClueUnlockedGrant,
+  deleteUserChatKeyBackup,
   enterChatBoard,
+  getUserChatKeyBackup,
   initChatBoard,
   listPendingGrantsForGrantor,
   postEncryptedChatMessage,
   requestChatGrant,
+  saveUserChatKeyBackup,
   submitPeerGrant,
   updateBoardClue
 } from '../shared/chatService.mjs';
@@ -1646,129 +1649,153 @@ export function createAppServer(serverOptions = {}) {
     };
   }
 
-  app.post(
-    '/api/sculptures/:id/chat/init',
+  app.get(
+    '/api/chat/key-backup',
     requireAuth,
-    handleChatRoute(
-      (req) =>
-        initChatBoard(chatDb, {
+    handleChatRoute((req) => getUserChatKeyBackup(chatDb, { user: req.user }))
+  );
+
+  const saveBackupHandler = handleChatRoute(
+    (req) => saveUserChatKeyBackup(chatDb, { user: req.user, body: req.body }),
+    { abuseScope: 'chat_admin', resourceKey: (req) => `key-backup:${req.user?.id || ''}` }
+  );
+  app.put('/api/chat/key-backup', requireAuth, saveBackupHandler);
+  app.post('/api/chat/key-backup', requireAuth, saveBackupHandler);
+
+  app.delete(
+    '/api/chat/key-backup',
+    requireAuth,
+    handleChatRoute((req) => deleteUserChatKeyBackup(chatDb, { user: req.user }), {
+      abuseScope: 'chat_admin',
+      resourceKey: (req) => `key-backup:${req.user?.id || ''}`
+    })
+  );
+
+  for (const chatBase of ['/api/lands/:id/chat', '/api/sculptures/:id/chat']) {
+    app.post(
+      `${chatBase}/init`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          initChatBoard(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
+
+    app.post(
+      `${chatBase}/clue`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          updateBoardClue(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
+
+    app.post(
+      `${chatBase}/enter`,
+      requireAuth,
+      handleChatRoute((req) =>
+        enterChatBoard(chatDb, {
           sculptureId: req.params.id,
           user: req.user,
           body: req.body,
           userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
+        })
+      )
+    );
 
-  app.post(
-    '/api/sculptures/:id/chat/clue',
-    requireAuth,
-    handleChatRoute(
-      (req) =>
-        updateBoardClue(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
+    app.post(
+      `${chatBase}/request-grant`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          requestChatGrant(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
 
-  app.post(
-    '/api/sculptures/:id/chat/enter',
-    requireAuth,
-    handleChatRoute((req) =>
-      enterChatBoard(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || ''
-      })
-    )
-  );
+    app.post(
+      `${chatBase}/claim-grant`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          claimClueUnlockedGrant(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
 
-  app.post(
-    '/api/sculptures/:id/chat/request-grant',
-    requireAuth,
-    handleChatRoute(
-      (req) =>
-        requestChatGrant(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
+    app.get(
+      `${chatBase}/pending-grants`,
+      requireAuth,
+      handleChatRoute((req) =>
+        listPendingGrantsForGrantor(chatDb, { user: req.user, sculptureId: req.params.id })
+      )
+    );
 
-  app.post(
-    '/api/sculptures/:id/chat/claim-grant',
-    requireAuth,
-    handleChatRoute(
-      (req) =>
-        claimClueUnlockedGrant(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
+    app.post(
+      `${chatBase}/grants`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          submitPeerGrant(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
+
+    app.post(
+      `${chatBase}/messages`,
+      requireAuth,
+      handleChatRoute(
+        async (req) => {
+          const out = await postEncryptedChatMessage(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          });
+          return out;
+        },
+        {
+          abuseScope: 'chat_message',
+          resourceKey: (req) => req.params.id,
+          duplicatePayload: (req) => [
+            req.params.id,
+            String(req.body?.ciphertextB64 || '').slice(0, 128)
+          ]
+        }
+      )
+    );
+  }
 
   app.get(
     '/api/chat/pending-grants',
     requireAuth,
     handleChatRoute((req) => listPendingGrantsForGrantor(chatDb, { user: req.user }))
-  );
-
-  app.get(
-    '/api/sculptures/:id/chat/pending-grants',
-    requireAuth,
-    handleChatRoute((req) =>
-      listPendingGrantsForGrantor(chatDb, { user: req.user, sculptureId: req.params.id })
-    )
-  );
-
-  app.post(
-    '/api/sculptures/:id/chat/grants',
-    requireAuth,
-    handleChatRoute(
-      (req) =>
-        submitPeerGrant(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
-
-  app.post(
-    '/api/sculptures/:id/chat/messages',
-    requireAuth,
-    handleChatRoute(
-      async (req) => {
-        const out = await postEncryptedChatMessage(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        });
-        return out;
-      },
-      {
-        abuseScope: 'chat_message',
-        resourceKey: (req) => req.params.id,
-        duplicatePayload: (req) => [
-          req.params.id,
-          String(req.body?.ciphertextB64 || '').slice(0, 128)
-        ]
-      }
-    )
   );
 
   async function readIpfsJsonDoc(cid) {

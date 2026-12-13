@@ -256,11 +256,14 @@ import {
 } from '../../shared/cameraSnapshotService.mjs';
 import {
   claimClueUnlockedGrant,
+  deleteUserChatKeyBackup,
   enterChatBoard,
+  getUserChatKeyBackup,
   initChatBoard,
   listPendingGrantsForGrantor,
   postEncryptedChatMessage,
   requestChatGrant,
+  saveUserChatKeyBackup,
   submitPeerGrant,
   updateBoardClue
 } from '../../shared/chatService.mjs';
@@ -9526,6 +9529,34 @@ export default {
       run: (sql, params = []) => env.DB.prepare(sql).bind(...params).run()
     };
 
+    if (pathname === '/api/chat/key-backup') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        if (request.method === 'GET') {
+          const out = await getUserChatKeyBackup(chatDb, { user });
+          return jsonResponse(out, 200, request);
+        }
+        if (request.method === 'PUT' || request.method === 'POST') {
+          await guardWorkerWrite('chat_admin', { user, resourceKey: `key-backup:${user.id}` });
+          const body = await request.json().catch(() => ({}));
+          const out = await saveUserChatKeyBackup(chatDb, { user, body });
+          return jsonResponse(out, 200, request);
+        }
+        if (request.method === 'DELETE') {
+          await guardWorkerWrite('chat_admin', { user, resourceKey: `key-backup:${user.id}` });
+          const out = await deleteUserChatKeyBackup(chatDb, { user });
+          return jsonResponse(out, 200, request);
+        }
+        return jsonResponse({ error: 'Method not allowed' }, 405, request);
+      } catch (err) {
+        return workerWriteError(err, 'Chat key backup request failed', {
+          user,
+          scope: 'chat_admin'
+        });
+      }
+    }
+
     if (pathname === '/api/chat/pending-grants' && request.method === 'GET') {
       const user = await getAuthUser(request, env, cfg);
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
@@ -9537,8 +9568,9 @@ export default {
       }
     }
 
+    // Land-first chat endpoints (/api/lands/:parcelId/chat/*) + legacy /api/sculptures/:id/chat/* aliases
     const chatMatch = pathname.match(
-      /^\/api\/sculptures\/([^/]+)\/chat\/(init|clue|enter|request-grant|claim-grant|pending-grants|grants|messages)$/
+      /^\/api\/(?:lands|sculptures)\/([^/]+)\/chat\/(init|clue|enter|request-grant|claim-grant|pending-grants|grants|messages)$/
     );
     if (chatMatch) {
       const user = await getAuthUser(request, env, cfg);
