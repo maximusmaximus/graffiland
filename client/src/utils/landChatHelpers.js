@@ -89,6 +89,7 @@ export function resolveLandChatTarget(land, displayName = '') {
       firstSculptureTitle: sculptures[0]?.title || rawSculptures[0]?.title || ''
     });
   const landChatName = String(land.chatName || land.settings?.chatName || '').trim();
+  const landDescription = String(land.curationNote || land.description || '').trim();
   const landLat = land.centerLat ?? land.volume?.centerLat ?? null;
   const landLng = land.centerLng ?? land.volume?.centerLng ?? null;
 
@@ -102,6 +103,7 @@ export function resolveLandChatTarget(land, displayName = '') {
       parcelId: chosen.parcelId || land.parcelId,
       parcelName: chosen.parcelName || land.customName || label,
       parcelChatName: chosen.parcelChatName || landChatName,
+      landDescription,
       customName: chosen.customName || land.customName || '',
       landDisplayName: label,
       lat: Number.isFinite(Number(resolvedLat)) ? Number(resolvedLat) : chosen.lat,
@@ -120,6 +122,7 @@ export function resolveLandChatTarget(land, displayName = '') {
     parcelId: land.parcelId,
     parcelName: label,
     parcelChatName: landChatName,
+    landDescription,
     customName: land.customName || '',
     landDisplayName: label,
     title: label,
@@ -135,6 +138,90 @@ export function resolveLandChatTarget(land, displayName = '') {
     landStewardAvatar: land.stewardAvatar || '',
     isParcelChat: true,
     isLandChatTarget: true
+  };
+}
+
+/**
+ * Builds an immediately openable Land object for Land Chat right after a user
+ * creates or publishes onto a Land — even before `listSculptures` / `nearbyParcels`
+ * has finished re-hydrating the newly minted parcel from the server.
+ */
+export function buildMintedLandChatTarget({
+  parcelId = '',
+  mintReceipt = null,
+  landDisplayName = '',
+  sculpture = null,
+  location = null,
+  user = null,
+  existingParcels = []
+} = {}) {
+  const sc = sculpture || mintReceipt?.sculpture || null;
+  const pid = String(parcelId || sc?.parcelId || mintReceipt?.parcelId || '').trim();
+  if (!pid) return null;
+
+  const pidUpper = pid.toUpperCase();
+  const matched =
+    (Array.isArray(existingParcels) ? existingParcels : []).find(
+      (p) => p?.parcelId && String(p.parcelId).trim().toUpperCase() === pidUpper
+    ) || null;
+
+  const customName = String(
+    landDisplayName ||
+      mintReceipt?.landDisplayName ||
+      sc?.parcelName ||
+      matched?.customName ||
+      ''
+  ).trim();
+  const displayName = resolveLandDisplayName(
+    {
+      customName,
+      displayName: matched?.displayName || '',
+      firstSculptureTitle: sc?.title || matched?.sculptures?.[0]?.title || ''
+    },
+    { defaultName: 'Your Land' }
+  );
+
+  const rawLat = matched?.centerLat ?? matched?.volume?.centerLat ?? sc?.lat ?? location?.lat;
+  const rawLng = matched?.centerLng ?? matched?.volume?.centerLng ?? sc?.lng ?? location?.lng;
+  const centerLat = Number.isFinite(Number(rawLat)) ? Number(rawLat) : null;
+  const centerLng = Number.isFinite(Number(rawLng)) ? Number(rawLng) : null;
+
+  const existingSculptures = Array.isArray(matched?.sculptures) ? matched.sculptures : [];
+  const mergedSculptures =
+    sc?.id && !existingSculptures.some((item) => item?.id === sc.id)
+      ? [
+          {
+            ...sc,
+            parcelId: sc.parcelId || pid,
+            parcelName: sc.parcelName || customName || displayName,
+            lat: Number.isFinite(Number(sc.lat)) ? Number(sc.lat) : centerLat,
+            lng: Number.isFinite(Number(sc.lng)) ? Number(sc.lng) : centerLng
+          },
+          ...existingSculptures
+        ]
+      : existingSculptures;
+
+  const uid = String(user?.id || '').trim();
+  return {
+    ...(matched || {}),
+    parcelId: matched?.parcelId || pid,
+    customName: customName || matched?.customName || '',
+    displayName,
+    centerLat,
+    centerLng,
+    lat: centerLat,
+    lng: centerLng,
+    isInside: true,
+    distanceMeters: 0,
+    edgeDistanceMeters: 0,
+    edgeDistanceMetersExact: 0,
+    isOwned: Boolean(matched?.isOwned || !mintReceipt?.addedToExistingLand || mintReceipt?.mintedNewLand),
+    ownerSub: matched?.ownerSub || uid || sc?.creatorSub || '',
+    stewardSub: matched?.stewardSub || uid || sc?.creatorSub || '',
+    stewardUsername: matched?.stewardUsername || user?.username || sc?.creatorUsername || '',
+    stewardName: matched?.stewardName || user?.name || sc?.creatorName || '',
+    stewardAvatar: matched?.stewardAvatar || user?.avatarImage || sc?.creatorAvatar || '',
+    sculptures: mergedSculptures
   };
 }
 

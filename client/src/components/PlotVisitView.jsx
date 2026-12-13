@@ -12,6 +12,7 @@ import {
   resolveLandDisplayName
 } from '../../../shared/landVolume.mjs';
 import { api } from '../utils/api.js';
+import { useLandEngagementHeartbeat } from '../hooks/useLandEngagementHeartbeat.js';
 import { buildSelectionUrlAndTitle } from '../utils/appUrlSync.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import {
@@ -51,8 +52,12 @@ import {
 } from '../utils/landPreviewHelpers.js';
 import {
   buildProjectedLandBox,
+  computeCenteredHorizontalScrollLeft,
   computeSideArtworkCallouts,
-  formatLeaderPolylinePoints
+  formatLeaderPolylinePoints,
+  resolveAdjacentArtworkSelection,
+  selectVisibleCanvasCalloutSculptures,
+  shouldDeclutterArtworkCallouts
 } from '../utils/map3dLabelOverlay.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import {
@@ -81,6 +86,7 @@ import BarcodeIcon from './BarcodeIcon.jsx';
 import { EmojiInput, EmojiTextarea } from './EmojiField.jsx';
 import DeleteArtworkConfirmModal from './DeleteArtworkConfirmModal.jsx';
 import InfoTip from './InfoTip.jsx';
+import LandInsightsCard from './LandInsightsCard.jsx';
 import LandOgPreviewCard from './LandOgPreviewCard.jsx';
 import LandQrCodePopover from './LandQrCodePopover.jsx';
 import MapLabelsToggleSwitch from './MapLabelsToggleSwitch.jsx';
@@ -91,6 +97,7 @@ import ScrollEdgeFade, { useScrollEdgeFade } from './ScrollEdgeFade.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import SculptureThumbnail from './SculptureThumbnail.jsx';
 import ShareIcon from './ShareIcon.jsx';
+import LandViewLoadingStage from './LandViewLoadingStage.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import UserHandleBadge from './UserHandleBadge.jsx';
 import { DesktopWindowControls } from './DesktopWindowManager.jsx';
@@ -1597,9 +1604,10 @@ export default function PlotVisitView({
         return;
       }
       // If an on-screen artwork label is already selected, clicking it again opens the full 3D art view.
-      // Clicking an off-screen edge tag ALWAYS centers that object isometrically in the stage first.
+      // Clicking an off-screen edge tag or bottom stepper arrow ALWAYS centers that object in the stage.
       if (
         !opts?.fromEdgeTag &&
+        !opts?.fromStepper &&
         selectedTarget === 'artwork' &&
         selectedSculptureId === sc.id &&
         typeof onSelectSculpture === 'function'
@@ -1665,6 +1673,29 @@ export default function PlotVisitView({
 
   const selectorPillsRef = useRef(null);
   const [selectorScrollEdge, setSelectorScrollEdge] = useState({ left: false, right: false });
+  const stepperSculptures = useMemo(
+    () => activeSculptures.filter((sc) => sc && !sc.hidden && !sc.isPendingPreview && sc.id),
+    [activeSculptures]
+  );
+  const isManyObjectsBar = useMemo(
+    () => shouldDeclutterArtworkCallouts(stepperSculptures),
+    [stepperSculptures]
+  );
+  const activeStepperIndex = useMemo(() => {
+    if (selectedTarget !== 'artwork' || !selectedSculptureId) return -1;
+    return stepperSculptures.findIndex((sc) => String(sc.id) === String(selectedSculptureId));
+  }, [selectedTarget, selectedSculptureId, stepperSculptures]);
+
+  const handleStepArtwork = useCallback(
+    (direction) => {
+      const currentId = selectedTarget === 'artwork' ? selectedSculptureId : '';
+      const next = resolveAdjacentArtworkSelection(stepperSculptures, currentId, direction);
+      if (next?.sculpture) {
+        handleSelectArtworkTarget(next.sculpture, { fromStepper: true });
+      }
+    },
+    [handleSelectArtworkTarget, selectedSculptureId, selectedTarget, stepperSculptures]
+  );
   const syncSelectorScrollEdge = useCallback(() => {
     const el = selectorPillsRef.current;
     if (!el) return;
@@ -1708,6 +1739,81 @@ export default function PlotVisitView({
     activeSculptures.length,
     pendingPreviewSculptures.length,
     selectedTarget,
+    selectedSculptureId,
+    syncSelectorScrollEdge
+  ]);
+
+  // Whenever the user selects a model (on canvas, label, or object menu), smoothly scroll the
+  // bottom side-scrolling object menu so the selected item centers cleanly in view.
+  useEffect(() => {
+    if (isMapFull) return undefined;
+    const container = selectorPillsRef.current;
+    if (!container) return undefined;
+    const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+    if (maxScroll <= 0) {
+      syncSelectorScrollEdge();
+      return undefined;
+    }
+    const targetPill =
+      selectedTarget === 'artwork' && selectedSculptureId
+        ? Array.from(container.children).find(
+            (node) => node?.getAttribute?.('data-sculpture-id') === String(selectedSculptureId)
+          )
+        : container.querySelector?.('[data-testid="plot-tab-land"]');
+    if (!targetPill) return undefined;
+
+    const itemOffsetLeft =
+      Number.isFinite(targetPill.offsetLeft) &&
+      (targetPill.offsetLeft > 0 || targetPill === container.firstElementChild)
+        ? targetPill.offsetLeft
+        : typeof targetPill.getBoundingClientRect === 'function' &&
+            typeof container.getBoundingClientRect === 'function'
+          ? targetPill.getBoundingClientRect().left -
+            container.getBoundingClientRect().left +
+            container.scrollLeft
+          : 0;
+    const itemWidth =
+      targetPill.offsetWidth ||
+      (typeof targetPill.getBoundingClientRect === 'function'
+        ? targetPill.getBoundingClientRect().width
+        : 0);
+    const targetLeft = computeCenteredHorizontalScrollLeft({
+      containerWidth: container.clientWidth,
+      scrollWidth: container.scrollWidth,
+      itemOffsetLeft,
+      itemWidth
+    });
+
+    if (Math.abs((container.scrollLeft || 0) - targetLeft) > 1) {
+      if (typeof container.scrollTo === 'function') {
+        try {
+          container.scrollTo({ left: targetLeft, behavior: 'smooth' });
+        } catch {
+          container.scrollLeft = targetLeft;
+        }
+      } else {
+        container.scrollLeft = targetLeft;
+      }
+    }
+    syncSelectorScrollEdge();
+    const rafId =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(syncSelectorScrollEdge)
+        : 0;
+    const settleTimer =
+      typeof setTimeout === 'function' ? setTimeout(syncSelectorScrollEdge, 320) : 0;
+    return () => {
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (settleTimer) clearTimeout(settleTimer);
+    };
+  }, [
+    selectedTarget,
+    selectedSculptureId,
+    isMapFull,
+    activeSculptures.length,
+    pendingPreviewSculptures.length,
     syncSelectorScrollEdge
   ]);
 
@@ -1715,6 +1821,7 @@ export default function PlotVisitView({
   const stageParcelsRef = useRef(stageParcels);
   const visibleSculpturesRef = useRef(mapDisplaySculptures);
   const selectedSculptureIdRef = useRef(selectedSculptureId);
+  selectedSculptureIdRef.current = selectedSculptureId;
   const highlightedSculptureIdRef = useRef(highlightedSculptureId);
   const isPreviewModeRef = useRef(isPreviewMode);
   const landDisplayNameRef = useRef(landDisplayName);
@@ -1808,8 +1915,12 @@ export default function PlotVisitView({
     const land2dAvoidRects = landTag
       ? [{ x: landTag.centerX - landTag.w / 2, y: landTag.y, w: landTag.w, h: landTag.h }]
       : [];
+    const calloutSculptures2d = selectVisibleCanvasCalloutSculptures(
+      visibleSculpturesRef.current || [],
+      { selectedSculptureId: selectedSculptureIdRef.current || '' }
+    );
     const allCallouts = computeSideArtworkCallouts({
-      sculptures: visibleSculpturesRef.current || [],
+      sculptures: calloutSculptures2d,
       volume: curParcel?.volume || null,
       viewportWidth: w,
       viewportHeight: h,
@@ -2535,6 +2646,31 @@ export default function PlotVisitView({
     };
   }, [activeParcel?.parcelId, isDesktop, isNearProperty, loading, userLocation?.lat, userLocation?.lng]);
 
+  // Privacy-safe visibility-gated dwell-time heartbeat for agentic land intelligence
+  const inferredEntrySource = useMemo(() => {
+    try {
+      if (typeof window === 'undefined') return 'direct';
+      const qs = new URLSearchParams(window.location.search || '');
+      if (qs.get('from') === 'portal') return 'portal';
+      if (qs.get('from') === 'gallery') return 'gallery';
+      if (qs.get('from') === 'nearby') return 'nearby_alert';
+      if (qs.get('from') === 'search') return 'search';
+      if (qs.get('v') || qs.get('utm_source')) return 'share_link';
+      return 'direct';
+    } catch {
+      return 'direct';
+    }
+  }, []);
+
+  useLandEngagementHeartbeat({
+    parcelId: activeParcel?.parcelId || '',
+    enabled: Boolean(activeParcel?.parcelId && !loading),
+    visitMode: !isDesktop && isNearProperty ? 'irl_ar' : mapDimensionMode === '2d' ? 'web_2d' : 'web_3d',
+    entrySource: inferredEntrySource,
+    lat: userLocation?.lat ?? null,
+    lng: userLocation?.lng ?? null
+  });
+
   const hasMatchingLiveViews = Boolean(
     liveViewCounts && activeParcel?.parcelId && liveViewCounts.parcelId === activeParcel.parcelId
   );
@@ -3074,29 +3210,16 @@ export default function PlotVisitView({
           className="mobile-parcel-body plot-loading-stage"
           style={{ alignItems: 'center', justifyContent: 'center', gap: 12 }}
           data-testid="plot-loading-center"
-          role="status"
-          aria-live="polite"
         >
-          <div className="land-models-loading-card">
-            <div className="land-models-loading-orbit" aria-hidden="true">
-              <span className="land-models-loading-pulse" />
-              <SprayCanPendingLoader
-                size={isDesktop ? 56 : 38}
-                testId="land-models-spray-loader"
-              />
-            </div>
-            <div className="land-models-loading-meta is-always-visible">
-              <span className="land-models-loading-text">
-                Loading land
-                <span className="land-models-loading-dots" aria-hidden="true">
-                  <span />
-                  <span />
-                  <span />
-                </span>
-              </span>
-              <span className="land-models-loading-bar" aria-hidden="true" />
-            </div>
-          </div>
+          <LandViewLoadingStage
+            variant="hero"
+            context="land-view"
+            title="Loading land view"
+            spraySize={56}
+            testId="plot-loading-card"
+            loaderTestId="land-models-spray-loader"
+            ariaLabel="Loading land view"
+          />
         </div>
       ) : (
         <>
@@ -3894,13 +4017,20 @@ export default function PlotVisitView({
               data-testid="plot-details-drawer"
               style={desktopDrawerStyle}
             >
-              {/* Selector Pill Bar (Land Label + Each Artwork + Expand/Collapse) */}
-              <div className="plot-visit-selector-bar">
+              {/* Selector Pill Bar (Land Label + Side-Scrolling Object List + Expand/Collapse) */}
+              <div
+                className={`plot-visit-selector-bar ${isManyObjectsBar ? 'is-many-objects' : ''}`.trim()}
+                data-many-objects={isManyObjectsBar ? 'true' : 'false'}
+                data-object-count={String(activeSculptures.length)}
+              >
                 <div
                   className={`plot-visit-selector-pills-wrap ${
-                    selectorScrollEdge.left ? 'has-scroll-left' : ''
-                  } ${selectorScrollEdge.right ? 'has-scroll-right' : ''}`.trim()}
+                    isManyObjectsBar ? 'is-many-objects' : ''
+                  } ${selectorScrollEdge.left ? 'has-scroll-left' : ''} ${
+                    selectorScrollEdge.right ? 'has-scroll-right' : ''
+                  }`.trim()}
                   data-testid="plot-selector-scroll-wrap"
+                  data-many-objects={isManyObjectsBar ? 'true' : 'false'}
                   data-can-scroll-left={selectorScrollEdge.left ? 'true' : 'false'}
                   data-can-scroll-right={selectorScrollEdge.right ? 'true' : 'false'}
                 >
@@ -3908,7 +4038,7 @@ export default function PlotVisitView({
                     ref={selectorPillsRef}
                     className="plot-visit-selector-pills"
                     role="tablist"
-                    aria-label="Plot items"
+                    aria-label={isManyObjectsBar ? 'Scrollable objects on this land' : 'Plot items'}
                     onScroll={syncSelectorScrollEdge}
                   >
                   <button
@@ -4017,6 +4147,44 @@ export default function PlotVisitView({
                   })}
                   </div>
                 </div>
+                {isManyObjectsBar && (
+                  <div
+                    className={`plot-object-stepper ${activeStepperIndex >= 0 ? 'has-selection' : ''}`.trim()}
+                    data-testid="plot-object-stepper"
+                    data-current-index={String(activeStepperIndex >= 0 ? activeStepperIndex + 1 : 0)}
+                    data-total-count={String(stepperSculptures.length)}
+                    role="group"
+                    aria-label={`Browse ${stepperSculptures.length} models on this land`}
+                  >
+                    <button
+                      type="button"
+                      className="plot-object-stepper-btn"
+                      data-testid="plot-object-prev-btn"
+                      aria-label="Previous model"
+                      title="Previous model"
+                      onClick={() => handleStepArtwork(-1)}
+                    >
+                      ‹
+                    </button>
+                    <span
+                      className="plot-object-stepper-count"
+                      data-testid="plot-object-counter"
+                      aria-live="polite"
+                    >
+                      {activeStepperIndex >= 0 ? activeStepperIndex + 1 : '–'} / {stepperSculptures.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="plot-object-stepper-btn"
+                      data-testid="plot-object-next-btn"
+                      aria-label="Next model"
+                      title="Next model"
+                      onClick={() => handleStepArtwork(1)}
+                    >
+                      ›
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   className="btn btn-xs plot-details-toggle-btn"
@@ -5218,6 +5386,16 @@ export default function PlotVisitView({
                           )}
                         </div>
                       )}
+
+                      {/* Compact Privacy-Safe Land Insights Card (popularity, visitors, dwell time & AR health) */}
+                      <LandInsightsCard
+                        parcelId={activeParcel.parcelId}
+                        compact
+                        fallbackViews={{
+                          pageViews: pageViewsCount,
+                          inPersonViews: inPersonViewsCount
+                        }}
+                      />
 
                       {/* Logged-In Land Management Controls (promoted above collapsible Share Preview for cleaner hierarchy) */}
                       {isLandOwner && (

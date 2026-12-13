@@ -7,6 +7,99 @@ import { placeFloatingLabelRect, rectsOverlap } from './canvasLabelLayout.js';
 import { buildSculptureOgShareUrl, buildSculptureShareUrl } from './clipboard.js';
 
 export const ARTWORK_CALLOUT_LARGE_MAX_EXCLUSIVE = 3;
+export const ARTWORK_CALLOUT_UNCLUTTERED_MAX = 3;
+
+/**
+ * Returns true when a land has more than `maxUnclutteredLabels` (default 3) regular artworks,
+ * so floating canvas labels should declutter into the bottom side-scrolling object menu.
+ */
+export function shouldDeclutterArtworkCallouts(
+  sculptures = [],
+  { maxUnclutteredLabels = ARTWORK_CALLOUT_UNCLUTTERED_MAX } = {}
+) {
+  const maxAllowed = Math.max(1, Number(maxUnclutteredLabels) || ARTWORK_CALLOUT_UNCLUTTERED_MAX);
+  let regularCount = 0;
+  for (const sc of sculptures || []) {
+    if (!sc || sc.hidden || !sc.id || sc.isPendingPreview) continue;
+    regularCount += 1;
+    if (regularCount > maxAllowed) return true;
+  }
+  return false;
+}
+
+/**
+ * Filters canvas floating artwork callouts to keep the 3D/2D stage clean:
+ * - Up to 3 regular models: render all floating labels + leader lines.
+ * - More than 3 regular models: suppress the cluttered multi-label cloud and render ONLY
+ *   the currently selected model's label + leader line (plus any pending-approval previews),
+ *   while all models remain navigable in the bottom side-scrolling object menu.
+ */
+export function selectVisibleCanvasCalloutSculptures(
+  sculptures = [],
+  { selectedSculptureId = '', maxUnclutteredLabels = ARTWORK_CALLOUT_UNCLUTTERED_MAX } = {}
+) {
+  const visible = (sculptures || []).filter((sc) => sc && !sc.hidden && sc.id);
+  if (visible.length === 0) return [];
+  if (!shouldDeclutterArtworkCallouts(visible, { maxUnclutteredLabels })) {
+    return visible;
+  }
+  const selId = String(selectedSculptureId || '').trim();
+  return visible.filter(
+    (sc) => Boolean(sc.isPendingPreview) || (selId && String(sc.id) === selId)
+  );
+}
+
+/**
+ * Computes the clamped `scrollLeft` target that smoothly centers a selected tab/pill inside a
+ * horizontal side-scrolling list.
+ */
+export function computeCenteredHorizontalScrollLeft({
+  containerWidth = 0,
+  scrollWidth = 0,
+  itemOffsetLeft = 0,
+  itemWidth = 0
+} = {}) {
+  const cw = Math.max(0, Number(containerWidth) || 0);
+  const sw = Math.max(0, Number(scrollWidth) || 0);
+  const maxScroll = Math.max(0, sw - cw);
+  if (cw <= 0 || maxScroll <= 0) return 0;
+  const left = Number(itemOffsetLeft) || 0;
+  const width = Math.max(0, Number(itemWidth) || 0);
+  const desired = left - (cw - width) * 0.5;
+  return Math.round(Math.max(0, Math.min(maxScroll, desired)));
+}
+
+/**
+ * Resolves the next or previous selectable regular artwork in circular order for the crowded
+ * (>3 models) bottom object bar stepper.
+ */
+export function resolveAdjacentArtworkSelection(
+  sculptures = [],
+  currentSelectedId = '',
+  direction = 1
+) {
+  const list = (sculptures || []).filter(
+    (sc) => sc && !sc.hidden && !sc.isPendingPreview && sc.id
+  );
+  const total = list.length;
+  if (total === 0) {
+    return { sculpture: null, index: -1, total: 0 };
+  }
+  const curId = String(currentSelectedId || '').trim();
+  const curIndex = curId ? list.findIndex((sc) => String(sc.id) === curId) : -1;
+  const step = Number(direction) < 0 ? -1 : 1;
+  let nextIndex;
+  if (curIndex < 0) {
+    nextIndex = step > 0 ? 0 : total - 1;
+  } else {
+    nextIndex = (curIndex + step + total) % total;
+  }
+  return {
+    sculpture: list[nextIndex] || null,
+    index: nextIndex,
+    total
+  };
+}
 
 const CALLOUT_FONT_FAMILY = '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif';
 

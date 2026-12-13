@@ -229,11 +229,14 @@ import {
 } from '../shared/chainRpc.mjs';
 import {
   claimClueUnlockedGrant,
+  deleteUserChatKeyBackup,
   enterChatBoard,
+  getUserChatKeyBackup,
   initChatBoard,
   listPendingGrantsForGrantor,
   postEncryptedChatMessage,
   requestChatGrant,
+  saveUserChatKeyBackup,
   submitPeerGrant,
   updateBoardClue
 } from '../shared/chatService.mjs';
@@ -328,7 +331,15 @@ import {
   listActivities,
   getActivityById,
   recordActivityProgress,
-  listActivityTemplates
+  listActivityTemplates,
+  recordLandEngagementHeartbeat,
+  recordEntityEngagement,
+  getSingleLandAnalytics,
+  queryLandsAnalytics,
+  recommendLandSpots,
+  queryLandObjectsAnalytics,
+  queryActivityAnalytics,
+  resolveAnalyticsAuthTier
 } from '../shared/mcpService.mjs';
 import {
   b64ToModelBytes,
@@ -1638,129 +1649,153 @@ export function createAppServer(serverOptions = {}) {
     };
   }
 
-  app.post(
-    '/api/sculptures/:id/chat/init',
+  app.get(
+    '/api/chat/key-backup',
     requireAuth,
-    handleChatRoute(
-      (req) =>
-        initChatBoard(chatDb, {
+    handleChatRoute((req) => getUserChatKeyBackup(chatDb, { user: req.user }))
+  );
+
+  const saveBackupHandler = handleChatRoute(
+    (req) => saveUserChatKeyBackup(chatDb, { user: req.user, body: req.body }),
+    { abuseScope: 'chat_admin', resourceKey: (req) => `key-backup:${req.user?.id || ''}` }
+  );
+  app.put('/api/chat/key-backup', requireAuth, saveBackupHandler);
+  app.post('/api/chat/key-backup', requireAuth, saveBackupHandler);
+
+  app.delete(
+    '/api/chat/key-backup',
+    requireAuth,
+    handleChatRoute((req) => deleteUserChatKeyBackup(chatDb, { user: req.user }), {
+      abuseScope: 'chat_admin',
+      resourceKey: (req) => `key-backup:${req.user?.id || ''}`
+    })
+  );
+
+  for (const chatBase of ['/api/lands/:id/chat', '/api/sculptures/:id/chat']) {
+    app.post(
+      `${chatBase}/init`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          initChatBoard(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
+
+    app.post(
+      `${chatBase}/clue`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          updateBoardClue(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
+
+    app.post(
+      `${chatBase}/enter`,
+      requireAuth,
+      handleChatRoute((req) =>
+        enterChatBoard(chatDb, {
           sculptureId: req.params.id,
           user: req.user,
           body: req.body,
           userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
+        })
+      )
+    );
 
-  app.post(
-    '/api/sculptures/:id/chat/clue',
-    requireAuth,
-    handleChatRoute(
-      (req) =>
-        updateBoardClue(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
+    app.post(
+      `${chatBase}/request-grant`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          requestChatGrant(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
 
-  app.post(
-    '/api/sculptures/:id/chat/enter',
-    requireAuth,
-    handleChatRoute((req) =>
-      enterChatBoard(chatDb, {
-        sculptureId: req.params.id,
-        user: req.user,
-        body: req.body,
-        userAgent: req.headers['user-agent'] || ''
-      })
-    )
-  );
+    app.post(
+      `${chatBase}/claim-grant`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          claimClueUnlockedGrant(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
 
-  app.post(
-    '/api/sculptures/:id/chat/request-grant',
-    requireAuth,
-    handleChatRoute(
-      (req) =>
-        requestChatGrant(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
+    app.get(
+      `${chatBase}/pending-grants`,
+      requireAuth,
+      handleChatRoute((req) =>
+        listPendingGrantsForGrantor(chatDb, { user: req.user, sculptureId: req.params.id })
+      )
+    );
 
-  app.post(
-    '/api/sculptures/:id/chat/claim-grant',
-    requireAuth,
-    handleChatRoute(
-      (req) =>
-        claimClueUnlockedGrant(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
+    app.post(
+      `${chatBase}/grants`,
+      requireAuth,
+      handleChatRoute(
+        (req) =>
+          submitPeerGrant(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body
+          }),
+        { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
+      )
+    );
+
+    app.post(
+      `${chatBase}/messages`,
+      requireAuth,
+      handleChatRoute(
+        async (req) => {
+          const out = await postEncryptedChatMessage(chatDb, {
+            sculptureId: req.params.id,
+            user: req.user,
+            body: req.body,
+            userAgent: req.headers['user-agent'] || ''
+          });
+          return out;
+        },
+        {
+          abuseScope: 'chat_message',
+          resourceKey: (req) => req.params.id,
+          duplicatePayload: (req) => [
+            req.params.id,
+            String(req.body?.ciphertextB64 || '').slice(0, 128)
+          ]
+        }
+      )
+    );
+  }
 
   app.get(
     '/api/chat/pending-grants',
     requireAuth,
     handleChatRoute((req) => listPendingGrantsForGrantor(chatDb, { user: req.user }))
-  );
-
-  app.get(
-    '/api/sculptures/:id/chat/pending-grants',
-    requireAuth,
-    handleChatRoute((req) =>
-      listPendingGrantsForGrantor(chatDb, { user: req.user, sculptureId: req.params.id })
-    )
-  );
-
-  app.post(
-    '/api/sculptures/:id/chat/grants',
-    requireAuth,
-    handleChatRoute(
-      (req) =>
-        submitPeerGrant(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body
-        }),
-      { abuseScope: 'chat_admin', resourceKey: (req) => req.params.id }
-    )
-  );
-
-  app.post(
-    '/api/sculptures/:id/chat/messages',
-    requireAuth,
-    handleChatRoute(
-      async (req) => {
-        const out = await postEncryptedChatMessage(chatDb, {
-          sculptureId: req.params.id,
-          user: req.user,
-          body: req.body,
-          userAgent: req.headers['user-agent'] || ''
-        });
-        return out;
-      },
-      {
-        abuseScope: 'chat_message',
-        resourceKey: (req) => req.params.id,
-        duplicatePayload: (req) => [
-          req.params.id,
-          String(req.body?.ciphertextB64 || '').slice(0, 128)
-        ]
-      }
-    )
   );
 
   async function readIpfsJsonDoc(cid) {
@@ -1965,6 +2000,158 @@ export function createAppServer(serverOptions = {}) {
         statusFilter: String(req.query?.status || 'all')
       })
     )
+  );
+
+  app.get('/api/lands/analytics', async (req, res) => {
+    try {
+      const caller = getAuthUserFromRequest(req);
+      const pairingCode = String(req.headers['x-graffiland-pairing-code'] || '').trim();
+      const isAuthenticated = await resolveAnalyticsAuthTier(chatDb, {
+        callerUser: caller,
+        pairingCode
+      });
+      const includeRaw = String(req.query?.include || '').trim();
+      const out = await queryLandsAnalytics(
+        chatDb,
+        {
+          lat: req.query?.lat !== undefined ? Number(req.query.lat) : null,
+          lng: req.query?.lng !== undefined ? Number(req.query.lng) : null,
+          radiusMeters: req.query?.radiusMeters !== undefined ? Number(req.query.radiusMeters) : undefined,
+          geohashPrefix: String(req.query?.geohashPrefix || ''),
+          nearParcelId: String(req.query?.nearParcelId || ''),
+          window: String(req.query?.window || '30d'),
+          status: String(req.query?.status || 'all'),
+          minIrlVisitors: req.query?.minIrlVisitors !== undefined ? Number(req.query.minIrlVisitors) : 0,
+          minTotalVisitors: req.query?.minTotalVisitors !== undefined ? Number(req.query.minTotalVisitors) : 0,
+          minAvgDwellSec: req.query?.minAvgDwellSec !== undefined ? Number(req.query.minAvgDwellSec) : 0,
+          hasActiveActivities: req.query?.hasActiveActivities === 'true' || req.query?.hasActiveActivities === '1',
+          hasOpenQuests: req.query?.hasOpenQuests === 'true' || req.query?.hasOpenQuests === '1',
+          openForPublicArt: req.query?.openForPublicArt !== undefined
+            ? req.query.openForPublicArt === 'true' || req.query.openForPublicArt === '1'
+            : undefined,
+          daoEligible: req.query?.daoEligible === 'true' || req.query?.daoEligible === '1',
+          excludeHighDrift: req.query?.excludeHighDrift === 'true' || req.query?.excludeHighDrift === '1',
+          sortBy: String(req.query?.sortBy || 'popularity_score'),
+          sortOrder: req.query?.sortOrder ? String(req.query.sortOrder) : undefined,
+          include: includeRaw ? includeRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+          limit: req.query?.limit !== undefined ? Number(req.query.limit) : undefined,
+          offset: req.query?.offset !== undefined ? Number(req.query.offset) : 0
+        },
+        { isAuthenticated }
+      );
+      if (!isAuthenticated) {
+        res.setHeader('Cache-Control', 'public, max-age=60');
+      }
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Land analytics query failed' });
+    }
+  });
+
+  const handleRecommendSpots = async (req, res) => {
+    try {
+      const caller = getAuthUserFromRequest(req);
+      const pairingCode = String(req.headers['x-graffiland-pairing-code'] || '').trim();
+      const isAuthenticated = await resolveAnalyticsAuthTier(chatDb, {
+        callerUser: caller,
+        pairingCode
+      });
+      const params =
+        req.method === 'POST'
+          ? req.body || {}
+          : {
+              lat: req.query?.lat !== undefined ? Number(req.query.lat) : null,
+              lng: req.query?.lng !== undefined ? Number(req.query.lng) : null,
+              nearParcelId: String(req.query?.nearParcelId || ''),
+              radiusMeters: req.query?.radiusMeters !== undefined ? Number(req.query.radiusMeters) : 500,
+              strategy: String(req.query?.strategy || 'adjacent_to_popular'),
+              desiredWidthMeters:
+                req.query?.desiredWidthMeters !== undefined
+                  ? Number(req.query.desiredWidthMeters)
+                  : undefined,
+              desiredDepthMeters:
+                req.query?.desiredDepthMeters !== undefined
+                  ? Number(req.query.desiredDepthMeters)
+                  : undefined,
+              desiredHeightMeters:
+                req.query?.desiredHeightMeters !== undefined
+                  ? Number(req.query.desiredHeightMeters)
+                  : undefined,
+              excludeHighDrift:
+                req.query?.excludeHighDrift !== undefined
+                  ? req.query.excludeHighDrift !== 'false' && req.query.excludeHighDrift !== '0'
+                  : true,
+              limit: req.query?.limit !== undefined ? Number(req.query.limit) : undefined
+            };
+      const out = await recommendLandSpots(chatDb, params, { isAuthenticated });
+      if (!isAuthenticated && req.method === 'GET') {
+        res.setHeader('Cache-Control', 'public, max-age=60');
+      }
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Spot recommendation failed' });
+    }
+  };
+
+  app.get('/api/lands/recommend-spots', handleRecommendSpots);
+  app.post('/api/lands/recommend-spots', handleRecommendSpots);
+
+  app.get('/api/objects/analytics', async (req, res) => {
+    try {
+      const caller = getAuthUserFromRequest(req);
+      const pairingCode = String(req.headers['x-graffiland-pairing-code'] || '').trim();
+      const isAuthenticated = await resolveAnalyticsAuthTier(chatDb, {
+        callerUser: caller,
+        pairingCode
+      });
+      const out = await queryLandObjectsAnalytics(
+        chatDb,
+        {
+          parcelId: String(req.query?.parcelId || ''),
+          lat: req.query?.lat !== undefined ? Number(req.query.lat) : null,
+          lng: req.query?.lng !== undefined ? Number(req.query.lng) : null,
+          radiusMeters: req.query?.radiusMeters !== undefined ? Number(req.query.radiusMeters) : undefined,
+          modelType: String(req.query?.modelType || 'all'),
+          hasTriggers: req.query?.hasTriggers === 'true' || req.query?.hasTriggers === '1',
+          hasLinks: req.query?.hasLinks === 'true' || req.query?.hasLinks === '1',
+          sortBy: String(req.query?.sortBy || 'engagement_score'),
+          limit: req.query?.limit !== undefined ? Number(req.query.limit) : undefined
+        },
+        { isAuthenticated }
+      );
+      if (!isAuthenticated) {
+        res.setHeader('Cache-Control', 'public, max-age=60');
+      }
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Object analytics query failed' });
+    }
+  });
+
+  app.post(
+    '/api/engagement/entity',
+    handleChatRoute(async (req) => {
+      const caller = getAuthUserFromRequest(req);
+      const body = req.body || {};
+      const actorKey = buildViewerDedupKey({
+        userId: caller?.id || '',
+        sessionId: String(body.sessionId || ''),
+        ip: String(req.headers['x-forwarded-for'] || req.ip || ''),
+        userAgent: String(req.headers['user-agent'] || '')
+      });
+      return recordEntityEngagement(chatDb, {
+        entityType: body.entityType,
+        entityId: body.entityId,
+        parcelId: body.parcelId || '',
+        actorKey,
+        eventKind: body.eventKind || 'view',
+        dwellDeltaSec: body.dwellDeltaSec,
+        completionSec: body.completionSec,
+        loadTimeMs: body.loadTimeMs,
+        dropOffStep: body.dropOffStep ?? null,
+        targetParcelId: body.targetParcelId || ''
+      });
+    })
   );
 
   app.get('/api/lands/check-name', async (req, res) => {
@@ -2247,7 +2434,90 @@ export function createAppServer(serverOptions = {}) {
 
   app.get(
     '/api/lands/:parcelId/telemetry',
-    handleChatRoute((req) => getLandTelemetry(chatDb, req.params.parcelId))
+    handleChatRoute(async (req) => {
+      const caller = getAuthUserFromRequest(req);
+      const pairingCode = String(req.headers['x-graffiland-pairing-code'] || '').trim();
+      const isAuthenticated = await resolveAnalyticsAuthTier(chatDb, {
+        callerUser: caller,
+        pairingCode
+      });
+      return getLandTelemetry(chatDb, req.params.parcelId, { isAuthenticated });
+    })
+  );
+
+  app.get('/api/lands/:parcelId/analytics', async (req, res) => {
+    try {
+      const caller = getAuthUserFromRequest(req);
+      const pairingCode = String(req.headers['x-graffiland-pairing-code'] || '').trim();
+      const isAuthenticated = await resolveAnalyticsAuthTier(chatDb, {
+        callerUser: caller,
+        pairingCode
+      });
+      const out = await getSingleLandAnalytics(chatDb, req.params.parcelId, {
+        isAuthenticated,
+        window: String(req.query?.window || '30d')
+      });
+      if (!isAuthenticated) {
+        res.setHeader('Cache-Control', 'public, max-age=60');
+      }
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 404).json({ error: err.message || 'Land analytics failed' });
+    }
+  });
+
+  app.get('/api/lands/:parcelId/objects/analytics', async (req, res) => {
+    try {
+      const caller = getAuthUserFromRequest(req);
+      const pairingCode = String(req.headers['x-graffiland-pairing-code'] || '').trim();
+      const isAuthenticated = await resolveAnalyticsAuthTier(chatDb, {
+        callerUser: caller,
+        pairingCode
+      });
+      const out = await queryLandObjectsAnalytics(
+        chatDb,
+        {
+          parcelId: req.params.parcelId,
+          modelType: String(req.query?.modelType || 'all'),
+          hasTriggers: req.query?.hasTriggers === 'true' || req.query?.hasTriggers === '1',
+          hasLinks: req.query?.hasLinks === 'true' || req.query?.hasLinks === '1',
+          sortBy: String(req.query?.sortBy || 'engagement_score'),
+          limit: req.query?.limit !== undefined ? Number(req.query.limit) : undefined
+        },
+        { isAuthenticated }
+      );
+      if (!isAuthenticated) {
+        res.setHeader('Cache-Control', 'public, max-age=60');
+      }
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Land object analytics failed' });
+    }
+  });
+
+  app.post(
+    '/api/lands/:parcelId/engagement/heartbeat',
+    handleChatRoute(async (req) => {
+      const caller = getAuthUserFromRequest(req);
+      const body = req.body || {};
+      const visitorKey = buildViewerDedupKey({
+        userId: caller?.id || '',
+        sessionId: String(body.sessionId || ''),
+        ip: String(req.headers['x-forwarded-for'] || req.ip || ''),
+        userAgent: String(req.headers['user-agent'] || '')
+      });
+      return recordLandEngagementHeartbeat(chatDb, {
+        parcelId: req.params.parcelId,
+        sessionId: String(body.sessionId || ''),
+        visitorKey,
+        visitMode: body.visitMode || 'web_3d',
+        entrySource: body.entrySource || 'direct',
+        deltaMs: body.deltaMs,
+        interactionsDelta: body.interactionsDelta,
+        lat: body.lat,
+        lng: body.lng
+      });
+    })
   );
 
   app.post('/api/lands/:parcelId/checkin', requireAuth, async (req, res) => {
@@ -4108,6 +4378,32 @@ export function createAppServer(serverOptions = {}) {
   );
 
   // ─── PR3/PR4: Declarative Activity Builder & Seed Gallery Templates ───
+  app.get('/api/activities/analytics', async (req, res) => {
+    try {
+      const caller = getAuthUserFromRequest(req);
+      const pairingCode = String(req.headers['x-graffiland-pairing-code'] || '').trim();
+      const isAuthenticated = await resolveAnalyticsAuthTier(chatDb, {
+        callerUser: caller,
+        pairingCode
+      });
+      const out = await queryActivityAnalytics(
+        chatDb,
+        {
+          parcelId: String(req.query?.parcelId || ''),
+          category: String(req.query?.category || ''),
+          limit: req.query?.limit !== undefined ? Number(req.query.limit) : undefined
+        },
+        { isAuthenticated }
+      );
+      if (!isAuthenticated) {
+        res.setHeader('Cache-Control', 'public, max-age=60');
+      }
+      res.json(out);
+    } catch (err) {
+      res.status(err?.statusCode || 400).json({ error: err.message || 'Activity analytics query failed' });
+    }
+  });
+
   app.get('/api/activities/templates', (req, res) => {
     const out = listActivityTemplates({
       category: String(req.query?.category || ''),
@@ -4163,12 +4459,23 @@ export function createAppServer(serverOptions = {}) {
 
   app.post(
     '/api/activities/:id/play',
-    handleChatRoute((req) =>
-      recordActivityProgress(chatDb, {
+    handleChatRoute((req) => {
+      const caller = getAuthUserFromRequest(req);
+      const body = req.body || {};
+      const actorKey = buildViewerDedupKey({
+        userId: caller?.id || '',
+        sessionId: String(body.sessionId || ''),
+        ip: String(req.headers['x-forwarded-for'] || req.ip || ''),
+        userAgent: String(req.headers['user-agent'] || '')
+      });
+      return recordActivityProgress(chatDb, {
         activityId: req.params.id,
-        completed: Boolean(req.body?.completed)
-      })
-    )
+        completed: Boolean(body.completed),
+        durationSec: body.durationSec,
+        dropOffStep: body.dropOffStep ?? null,
+        actorKey
+      });
+    })
   );
 
   app.delete(

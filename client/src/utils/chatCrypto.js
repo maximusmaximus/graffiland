@@ -5,9 +5,166 @@ import {
 
 const ID_PREFIX = 'graffiland_e2ee_id_v1_';
 const ROOM_PREFIX = 'graffiland_e2ee_room_v1_';
+const IDB_NAME = 'graffiland_e2ee_vault_v1';
+const IDB_STORE = 'kv';
 
 const textEnc = new TextEncoder();
 const textDec = new TextDecoder();
+
+let idbOpenPromise = null;
+let persistRequested = false;
+
+function requestDurableBrowserStorage() {
+  if (persistRequested) return;
+  persistRequested = true;
+  try {
+    if (
+      typeof globalThis.navigator !== 'undefined' &&
+      globalThis.navigator?.storage &&
+      typeof globalThis.navigator.storage.persist === 'function'
+    ) {
+      globalThis.navigator.storage.persist().catch(() => {});
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function withIdbTimeout(promise, fallbackValue, timeoutMs = 2000) {
+  let timer = null;
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallbackValue), timeoutMs);
+      if (typeof timer?.unref === 'function') timer.unref();
+    })
+  ]);
+}
+
+function openE2eeVaultDb() {
+  if (typeof globalThis.indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbOpenPromise) return idbOpenPromise;
+  idbOpenPromise = withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const req = globalThis.indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          try {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) {
+              db.createObjectStore(IDB_STORE);
+            }
+          } catch {
+            // ignore upgrade errors
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => {
+          idbOpenPromise = null;
+          resolve(null);
+        };
+        req.onblocked = () => {
+          idbOpenPromise = null;
+          resolve(null);
+        };
+      } catch {
+        idbOpenPromise = null;
+        resolve(null);
+      }
+    }),
+    null
+  );
+  return idbOpenPromise;
+}
+
+async function idbGetItem(key) {
+  const db = await openE2eeVaultDb();
+  if (!db) return null;
+  return withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(key);
+        req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    }),
+    null
+  );
+}
+
+async function idbSetItem(key, val) {
+  requestDurableBrowserStorage();
+  const db = await openE2eeVaultDb();
+  if (!db) return false;
+  return withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(String(val), key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    }),
+    false
+  );
+}
+
+async function idbRemoveItem(key) {
+  const db = await openE2eeVaultDb();
+  if (!db) return false;
+  return withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    }),
+    false
+  );
+}
+
+async function idbListEntriesByPrefix(prefix) {
+  const db = await openE2eeVaultDb();
+  if (!db) return [];
+  return withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const out = [];
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve(out);
+            return;
+          }
+          const k = String(cursor.key || '');
+          if (k.startsWith(prefix) && typeof cursor.value === 'string' && cursor.value) {
+            out.push([k, cursor.value]);
+          }
+          cursor.continue();
+        };
+        req.onerror = () => resolve(out);
+      } catch {
+        resolve([]);
+      }
+    }),
+    []
+  );
+}
 
 function bytesToB64(buf) {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -97,7 +254,24 @@ export async function getOrCreateDeviceIdentity(userId) {
   const existing = store.getItem(key);
   if (existing) {
     try {
-      return await hydrateIdentity(JSON.parse(existing));
+      const hydrated = await hydrateIdentity(JSON.parse(existing));
+      idbSetItem(key, existing).catch(() => {});
+      return hydrated;
+    } catch {
+      // fall through to IndexedDB recovery before regenerating
+    }
+  }
+
+  const fromIdb = await idbGetItem(key);
+  if (fromIdb) {
+    try {
+      const hydrated = await hydrateIdentity(JSON.parse(fromIdb));
+      try {
+        store.setItem(key, fromIdb);
+      } catch {
+        // ignore storage quota error
+      }
+      return hydrated;
     } catch {
       // regenerate corrupted identity
     }
@@ -127,7 +301,13 @@ export async function getOrCreateDeviceIdentity(userId) {
     signPublicJwk,
     pubFingerprint
   };
-  store.setItem(key, JSON.stringify(record));
+  const serialized = JSON.stringify(record);
+  try {
+    store.setItem(key, serialized);
+  } catch {
+    // ignore localStorage quota error
+  }
+  await idbSetItem(key, serialized).catch(() => {});
   return hydrateIdentity(record);
 }
 
@@ -150,11 +330,45 @@ export function generateRoomKeyB64() {
 }
 
 export function saveLocalRoomKey(userId, sculptureId, keyEpoch, roomKeyB64) {
-  getStorage().setItem(`${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`, roomKeyB64);
+  const key = `${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`;
+  try {
+    getStorage().setItem(key, roomKeyB64);
+  } catch {
+    // ignore localStorage quota error
+  }
+  idbSetItem(key, roomKeyB64).catch(() => {});
+}
+
+export function removeLocalRoomKey(userId, sculptureId, keyEpoch = 1) {
+  const key = `${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`;
+  try {
+    getStorage().removeItem(key);
+  } catch {
+    // ignore
+  }
+  idbRemoveItem(key).catch(() => {});
 }
 
 export function loadLocalRoomKey(userId, sculptureId, keyEpoch = 1) {
   return getStorage().getItem(`${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`) || '';
+}
+
+export async function loadLocalRoomKeyAsync(userId, sculptureId, keyEpoch = 1) {
+  const key = `${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`;
+  const fromLocal = getStorage().getItem(key) || '';
+  if (fromLocal) {
+    idbSetItem(key, fromLocal).catch(() => {});
+    return fromLocal;
+  }
+  const fromIdb = (await idbGetItem(key)) || '';
+  if (fromIdb) {
+    try {
+      getStorage().setItem(key, fromIdb);
+    } catch {
+      // ignore
+    }
+  }
+  return fromIdb;
 }
 
 export function listAllLocalRoomKeysForUser(userId) {
@@ -184,6 +398,33 @@ export function listAllLocalRoomKeysForUser(userId) {
     }
   }
   return found;
+}
+
+export async function listAllLocalRoomKeysForUserAsync(userId) {
+  const prefix = `${ROOM_PREFIX}${userId}_`;
+  const byKey = new Map();
+  for (const item of listAllLocalRoomKeysForUser(userId)) {
+    byKey.set(`${item.sculptureId}:${item.keyEpoch}`, item);
+  }
+  const idbEntries = await idbListEntriesByPrefix(prefix);
+  const store = getStorage();
+  for (const [k, val] of idbEntries) {
+    const rest = k.slice(prefix.length);
+    const lastUnderscore = rest.lastIndexOf('_');
+    if (lastUnderscore <= 0 || !val) continue;
+    const sculptureId = rest.slice(0, lastUnderscore);
+    const keyEpoch = Number(rest.slice(lastUnderscore + 1)) || 1;
+    const mapKey = `${sculptureId}:${keyEpoch}`;
+    if (!byKey.has(mapKey)) {
+      byKey.set(mapKey, { sculptureId, keyEpoch, roomKeyB64: val });
+      try {
+        store.setItem(k, val);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return Array.from(byKey.values());
 }
 
 /**
@@ -777,4 +1018,261 @@ export async function signParcelPresenceProof(
     sightProof,
     polSnapshot
   };
+}
+
+export const CHAT_BACKUP_PBKDF2_ITERATIONS = 210000;
+export const CHAT_BACKUP_MIN_PIN_LEN = 6;
+
+/**
+ * Exports this device's E2EE identity keypair and all locally cached Land Chat room keys
+ * into an in-memory payload ready to be encrypted client-side before cloud backup.
+ */
+export async function exportLocalChatVaultPayload(userId) {
+  if (!userId) throw new Error('Sign in before backing up your Land Chat keys.');
+  const identity = await getOrCreateDeviceIdentity(userId);
+  const roomKeys = await listAllLocalRoomKeysForUserAsync(userId);
+  return {
+    version: 1,
+    pubFingerprint: identity.pubFingerprint,
+    identityRecord: {
+      ecdhPrivateJwk: identity.ecdhPrivateJwk,
+      ecdhPublicJwk: identity.ecdhPublicJwk,
+      signPrivateJwk: identity.signPrivateJwk,
+      signPublicJwk: identity.signPublicJwk,
+      pubFingerprint: identity.pubFingerprint
+    },
+    roomKeys: roomKeys.map((entry) => ({
+      sculptureId: String(entry.sculptureId || ''),
+      keyEpoch: Number(entry.keyEpoch || 1),
+      roomKeyB64: String(entry.roomKeyB64 || '')
+    })),
+    keyCount: roomKeys.length,
+    exportedAt: new Date().toISOString()
+  };
+}
+
+/**
+ * Restores a decrypted zero-knowledge chat vault payload into BOTH localStorage and IndexedDB
+ * on this device so the exact device fingerprint and every backed-up Land room key work immediately.
+ */
+export async function importLocalChatVaultPayload(userId, vaultPayload) {
+  if (!userId) throw new Error('Sign in before restoring your Land Chat keys.');
+  if (!vaultPayload || typeof vaultPayload !== 'object') {
+    throw new Error('Invalid chat key backup payload.');
+  }
+  const rec = vaultPayload.identityRecord;
+  if (
+    !rec ||
+    typeof rec !== 'object' ||
+    !rec.ecdhPrivateJwk ||
+    !rec.ecdhPublicJwk ||
+    !rec.signPrivateJwk ||
+    !rec.signPublicJwk
+  ) {
+    throw new Error('Chat key backup is missing a valid device identity keypair.');
+  }
+  const verifiedFp = await computePubFingerprint(rec.ecdhPublicJwk, rec.signPublicJwk);
+  const normalizedRecord = {
+    ecdhPrivateJwk: rec.ecdhPrivateJwk,
+    ecdhPublicJwk: stripPrivateJwk(rec.ecdhPublicJwk),
+    signPrivateJwk: rec.signPrivateJwk,
+    signPublicJwk: stripPrivateJwk(rec.signPublicJwk),
+    pubFingerprint: verifiedFp
+  };
+  // Validate keys import cleanly before overwriting local storage
+  await hydrateIdentity(normalizedRecord);
+
+  const idKey = `${ID_PREFIX}${userId}`;
+  const serialized = JSON.stringify(normalizedRecord);
+  try {
+    getStorage().setItem(idKey, serialized);
+  } catch {
+    // ignore quota error
+  }
+  await idbSetItem(idKey, serialized).catch(() => {});
+
+  let restoredKeyCount = 0;
+  const list = Array.isArray(vaultPayload.roomKeys) ? vaultPayload.roomKeys : [];
+  for (const item of list) {
+    const bId = String(item?.sculptureId || '').trim();
+    const ep = Number(item?.keyEpoch || 1);
+    const rk = String(item?.roomKeyB64 || '').trim();
+    if (!bId || !rk || !Number.isInteger(ep) || ep < 1) continue;
+    saveLocalRoomKey(userId, bId, ep, rk);
+    restoredKeyCount += 1;
+  }
+
+  return {
+    pubFingerprint: verifiedFp,
+    restoredKeyCount
+  };
+}
+
+async function deriveChatBackupWrapKey({
+  userId,
+  wrapMethod,
+  saltBytes,
+  iterations = CHAT_BACKUP_PBKDF2_ITERATIONS,
+  recoveryPin = '',
+  prfBytes = null,
+  usages = ['encrypt']
+}) {
+  if (wrapMethod === 'passkey-prf') {
+    const rawPrf = prfBytes instanceof Uint8Array ? prfBytes : new Uint8Array(prfBytes || 0);
+    if (rawPrf.byteLength < 16) {
+      throw new Error('Valid Passkey PRF key material is required.');
+    }
+    const hkdfBase = await crypto.subtle.importKey('raw', rawPrf, 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: saltBytes,
+        info: textEnc.encode(`graffiland-chat-backup-v1:passkey-prf:${userId}`)
+      },
+      hkdfBase,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      usages
+    );
+  }
+
+  const cleanPin = String(recoveryPin || '').trim();
+  if (cleanPin.length < CHAT_BACKUP_MIN_PIN_LEN) {
+    throw new Error(`Enter a Recovery PIN or passphrase of at least ${CHAT_BACKUP_MIN_PIN_LEN} characters.`);
+  }
+  const pbkdfBase = await crypto.subtle.importKey(
+    'raw',
+    textEnc.encode(cleanPin),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      hash: 'SHA-256',
+      salt: saltBytes,
+      iterations: Math.max(100000, Number(iterations) || CHAT_BACKUP_PBKDF2_ITERATIONS)
+    },
+    pbkdfBase,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    usages
+  );
+}
+
+/**
+ * Encrypts a user's Land Chat identity & room-key vault strictly client-side with AES-256-GCM
+ * using either a Recovery PIN/Passphrase (PBKDF2-SHA256) or WebAuthn Passkey PRF (HKDF-SHA256).
+ */
+export async function encryptChatKeyBackup({
+  userId,
+  vaultPayload,
+  wrapMethod = 'pin-pbkdf2',
+  recoveryPin = '',
+  prfBytes = null,
+  prfCredentialId = '',
+  saltB64 = ''
+}) {
+  if (!userId) throw new Error('Sign in before encrypting a chat key backup.');
+  if (!vaultPayload?.identityRecord?.pubFingerprint) {
+    throw new Error('Valid local chat vault payload is required.');
+  }
+  const method = wrapMethod === 'passkey-prf' ? 'passkey-prf' : 'pin-pbkdf2';
+  const saltBytes = saltB64 ? b64ToBytes(saltB64) : crypto.getRandomValues(new Uint8Array(16));
+  const resolvedSaltB64 = bytesToB64(saltBytes);
+  const iterations = method === 'pin-pbkdf2' ? CHAT_BACKUP_PBKDF2_ITERATIONS : 0;
+
+  const aesKey = await deriveChatBackupWrapKey({
+    userId,
+    wrapMethod: method,
+    saltBytes,
+    iterations,
+    recoveryPin,
+    prfBytes,
+    usages: ['encrypt']
+  });
+
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aadJson = JSON.stringify({
+    version: 1,
+    userId: String(userId),
+    wrapMethod: method,
+    pubFingerprint: String(vaultPayload.identityRecord.pubFingerprint)
+  });
+
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: textEnc.encode(aadJson), tagLength: 128 },
+    aesKey,
+    textEnc.encode(JSON.stringify(vaultPayload))
+  );
+
+  return {
+    version: 1,
+    wrapMethod: method,
+    saltB64: resolvedSaltB64,
+    iterations,
+    prfCredentialId: method === 'passkey-prf' ? String(prfCredentialId || '') : '',
+    ivB64: bytesToB64(iv),
+    ciphertextB64: bytesToB64(ct),
+    aadJson,
+    pubFingerprint: String(vaultPayload.identityRecord.pubFingerprint),
+    keyCount: Array.isArray(vaultPayload.roomKeys) ? vaultPayload.roomKeys.length : 0
+  };
+}
+
+/**
+ * Decrypts a zero-knowledge Land Chat key backup strictly client-side.
+ * Throws if the PIN/Passkey is wrong or if AAD metadata was tampered with.
+ */
+export async function decryptChatKeyBackup({
+  userId,
+  backup,
+  recoveryPin = '',
+  prfBytes = null
+}) {
+  if (!userId || !backup?.ivB64 || !backup?.ciphertextB64 || !backup?.saltB64 || !backup?.aadJson) {
+    throw new Error('Invalid encrypted chat key backup.');
+  }
+  const parsedAad = JSON.parse(backup.aadJson);
+  if (parsedAad?.userId !== String(userId) || Number(parsedAad?.version) !== 1) {
+    throw new Error('Backup account binding mismatch.');
+  }
+  const method = backup.wrapMethod === 'passkey-prf' ? 'passkey-prf' : 'pin-pbkdf2';
+  if (parsedAad?.wrapMethod !== method) {
+    throw new Error('Backup encryption method mismatch.');
+  }
+
+  const aesKey = await deriveChatBackupWrapKey({
+    userId,
+    wrapMethod: method,
+    saltBytes: b64ToBytes(backup.saltB64),
+    iterations: Number(backup.iterations || CHAT_BACKUP_PBKDF2_ITERATIONS),
+    recoveryPin,
+    prfBytes,
+    usages: ['decrypt']
+  });
+
+  let plainBuf;
+  try {
+    plainBuf = await crypto.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: b64ToBytes(backup.ivB64),
+        additionalData: textEnc.encode(backup.aadJson),
+        tagLength: 128
+      },
+      aesKey,
+      b64ToBytes(backup.ciphertextB64)
+    );
+  } catch {
+    throw new Error(
+      method === 'passkey-prf'
+        ? 'Could not unlock backup with that Passkey. Use the same Passkey that created the backup.'
+        : 'Incorrect Recovery PIN or passphrase.'
+    );
+  }
+
+  return JSON.parse(textDec.decode(plainBuf));
 }

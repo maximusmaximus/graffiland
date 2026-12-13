@@ -807,6 +807,14 @@ export default function PrimitivesPanel({
                         data-testid={`prim-media-preview-btn-${l.id}`}
                         onClick={() => {
                           triggerHaptic('tap');
+                          api
+                            .recordEntityEngagement({
+                              entityType: 'link',
+                              entityId: l.id,
+                              parcelId,
+                              eventKind: 'click'
+                            })
+                            .catch(() => {});
                           setPreviewMediaLink(l);
                         }}
                       >
@@ -820,6 +828,15 @@ export default function PrimitivesPanel({
                         data-testid={`prim-teleport-link-${l.id}`}
                         onClick={async () => {
                           triggerHaptic('tap');
+                          api
+                            .recordEntityEngagement({
+                              entityType: 'link',
+                              entityId: l.id,
+                              parcelId,
+                              eventKind: 'click',
+                              targetParcelId: l.targetParcelId
+                            })
+                            .catch(() => {});
                           try {
                             const dest = await api.resolveViewportTransport({
                               linkId: l.id,
@@ -841,6 +858,16 @@ export default function PrimitivesPanel({
                         href={l.targetUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={() => {
+                          api
+                            .recordEntityEngagement({
+                              entityType: 'link',
+                              entityId: l.id,
+                              parcelId,
+                              eventKind: 'click'
+                            })
+                            .catch(() => {});
+                        }}
                       >
                         Open ↗
                       </a>

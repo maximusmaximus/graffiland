@@ -366,7 +366,8 @@ export function computeShowcaseLandCameraFit(
     maxZoom = 23.4,
     minZoom = 10.5,
     sculptures = null,
-    getLiveTransform = null
+    getLiveTransform = null,
+    fitToModels = false
   } = {}
 ) {
   if (!volume || !Number.isFinite(volume.centerLat) || !Number.isFinite(volume.centerLng)) {
@@ -415,7 +416,109 @@ export function computeShowcaseLandCameraFit(
   // ignoring distant GPS outliers (> 1.45x land diagonal) so the land cube always dominates the view.
   const maxOutlierRadiusM = Math.max(6, Math.hypot(landSpanU, landSpanV) * 1.45);
   const parcelIdUpper = String(volume.parcelId || '').trim().toUpperCase();
-  if (Array.isArray(sculptures) && sculptures.length > 0) {
+  const volRotDeg = Number(volume.rotationDeg || 0);
+
+  let fittedToModels = false;
+  let fittedModelCount = 0;
+  let modelBaseLiftM = baseAltM;
+
+  if (fitToModels && Array.isArray(sculptures) && sculptures.length > 0) {
+    let mMinU = Infinity;
+    let mMaxU = -Infinity;
+    let mMinV = Infinity;
+    let mMaxV = -Infinity;
+    let mMinBaseAlt = Infinity;
+    let mMaxTopAlt = -Infinity;
+
+    for (const sc of sculptures) {
+      if (!sc || sc.hidden) continue;
+      const scPid = String(sc.parcelId || '').trim().toUpperCase();
+      if (parcelIdUpper && scPid && scPid !== parcelIdUpper) continue;
+      const rawLive =
+        (typeof getLiveTransform === 'function' && sc.id ? getLiveTransform(sc.id) : null) ||
+        sc.liveTransform ||
+        null;
+      const liveTransform =
+        rawLive ||
+        (sc.renderedSize &&
+        (Number(sc.renderedSize.x) > 0 || Number(sc.renderedSize.y) > 0 || Number(sc.renderedSize.z) > 0)
+          ? {
+              lat: Number.isFinite(Number(sc.lat)) ? Number(sc.lat) : originLat,
+              lng: Number.isFinite(Number(sc.lng)) ? Number(sc.lng) : originLng,
+              anchorDx: Number(sc.anchorOffset?.dx || 0),
+              anchorDz: Number(sc.anchorOffset?.dz || 0),
+              parcelRotationDeg: volRotDeg,
+              altitudeMeters: baseAltM + Math.max(0, Number(sc.anchorOffset?.dy || 0)),
+              renderedSize: sc.renderedSize
+            }
+          : null);
+      const target = resolveSculptureWorldTarget(sc, volume, liveTransform);
+      if (!target) continue;
+      const eastM = (target.lng - originLng) * mPerDegLng;
+      const northM = (target.lat - originLat) * METERS_PER_DEG_LAT;
+      if (!Number.isFinite(eastM) || !Number.isFinite(northM)) continue;
+      if (Math.hypot(eastM, northM) > maxOutlierRadiusM) continue;
+
+      const clampedW = Math.min(maxOutlierRadiusM, Math.max(0.5, Number(target.widthMeters || 1)));
+      const clampedD = Math.min(maxOutlierRadiusM, Math.max(0.5, Number(target.depthMeters || 1)));
+      const clampedH = Math.min(
+        Math.max(effTopHeightM * 1.5, 40),
+        Math.max(0.5, Number(target.heightMeters || 1))
+      );
+      const hw = clampedW * 0.5;
+      const hd = clampedD * 0.5;
+      const localCorners = [
+        [-hw, -hd],
+        [hw, -hd],
+        [hw, hd],
+        [-hw, hd]
+      ];
+      for (const [dx, dz] of localCorners) {
+        const cornerPos = parcelLocalOffsetToWorldLatLng(
+          target.lat,
+          target.lng,
+          dx,
+          dz,
+          Number(target.rotationDeg ?? volRotDeg)
+        );
+        const cEastM = (cornerPos.lng - originLng) * mPerDegLng;
+        const cNorthM = (cornerPos.lat - originLat) * METERS_PER_DEG_LAT;
+        const u = cEastM * cosB - cNorthM * sinB;
+        const v = cEastM * sinB + cNorthM * cosB;
+        if (u < mMinU) mMinU = u;
+        if (u > mMaxU) mMaxU = u;
+        if (v < mMinV) mMinV = v;
+        if (v > mMaxV) mMaxV = v;
+      }
+      const scBase = Math.max(0, Number(target.baseAltitudeM || baseAltM));
+      const scTop = scBase + clampedH;
+      if (scBase < mMinBaseAlt) mMinBaseAlt = scBase;
+      if (scTop > mMaxTopAlt) mMaxTopAlt = scTop;
+      fittedModelCount += 1;
+    }
+
+    if (fittedModelCount > 0 && Number.isFinite(mMinU) && Number.isFinite(mMaxU)) {
+      fittedToModels = true;
+      const rawSpanU = Math.max(0.5, mMaxU - mMinU);
+      const rawSpanV = Math.max(0.5, mMaxV - mMinV);
+      const isSingle = fittedModelCount === 1;
+      const padFactor = isSingle ? 1.36 : 1.18;
+      const minFloorM = isSingle ? 1.35 : 1.8;
+      const targetSpanU = Math.max(minFloorM, rawSpanU * padFactor);
+      const targetSpanV = Math.max(minFloorM, rawSpanV * padFactor);
+      const midModelU = (mMinU + mMaxU) * 0.5;
+      const midModelV = (mMinV + mMaxV) * 0.5;
+      minU = midModelU - targetSpanU * 0.5;
+      maxU = midModelU + targetSpanU * 0.5;
+      minV = midModelV - targetSpanV * 0.5;
+      maxV = midModelV + targetSpanV * 0.5;
+      modelBaseLiftM = Number.isFinite(mMinBaseAlt) ? mMinBaseAlt : baseAltM;
+      const rawModelHeightM = Math.max(0.5, (Number.isFinite(mMaxTopAlt) ? mMaxTopAlt : modelBaseLiftM + 1) - modelBaseLiftM);
+      effTopHeightM = Math.max(isSingle ? 0.85 : 0.9, rawModelHeightM * (isSingle ? 1.22 : 1.14));
+    }
+  }
+
+  if (!fittedToModels && Array.isArray(sculptures) && sculptures.length > 0) {
     for (const sc of sculptures) {
       if (!sc || sc.hidden) continue;
       const scPid = String(sc.parcelId || '').trim().toUpperCase();
@@ -441,14 +544,14 @@ export function computeShowcaseLandCameraFit(
                 Number(sc.lng),
                 dxM,
                 dzM,
-                Number(volume.rotationDeg || 0)
+                volRotDeg
               )
             : parcelLocalOffsetToWorldLatLng(
                 originLat,
                 originLng,
                 dxM,
                 dzM,
-                Number(volume.rotationDeg || 0)
+                volRotDeg
               );
       const eastM = (scPos.lng - originLng) * mPerDegLng;
       const northM = (scPos.lat - originLat) * METERS_PER_DEG_LAT;
@@ -490,7 +593,7 @@ export function computeShowcaseLandCameraFit(
 
   const spanU = Math.max(0.8, Number.isFinite(maxU - minU) ? maxU - minU : landSpanU);
   const spanV = Math.max(0.8, Number.isFinite(maxV - minV) ? maxV - minV : landSpanV);
-  const totalHeightM = baseAltM + effTopHeightM;
+  const totalHeightM = (fittedToModels ? modelBaseLiftM : baseAltM) + effTopHeightM;
   const projectedHeightM = spanV * Math.cos(pitchRad) + effTopHeightM * Math.sin(pitchRad);
 
   const midU = Number.isFinite(minU) && Number.isFinite(maxU) ? (minU + maxU) / 2 : 0;
@@ -527,15 +630,23 @@ export function computeShowcaseLandCameraFit(
   const safeFillX =
     fillRatioX !== null && fillRatioX !== undefined && Number.isFinite(Number(fillRatioX))
       ? Math.max(0.5, Math.min(0.92, Number(fillRatioX)))
-      : isMobile
-        ? 0.84
-        : 0.78;
+      : fittedToModels
+        ? isMobile
+          ? 0.78
+          : 0.74
+        : isMobile
+          ? 0.84
+          : 0.78;
   const safeFillY =
     fillRatioY !== null && fillRatioY !== undefined && Number.isFinite(Number(fillRatioY))
       ? Math.max(0.5, Math.min(0.92, Number(fillRatioY)))
-      : isMobile
-        ? 0.82
-        : 0.78;
+      : fittedToModels
+        ? isMobile
+          ? 0.76
+          : 0.72
+        : isMobile
+          ? 0.82
+          : 0.78;
 
   const cosLat = Math.max(0.1, Math.cos((centerLat * Math.PI) / 180));
   const metersPerPxAtZ0 = (EARTH_CIRCUMFERENCE_M * cosLat) / 512;
@@ -579,8 +690,22 @@ export function computeShowcaseLandCameraFit(
     projectedWidthPx: Number(projectedWidthPx.toFixed(1)),
     projectedHeightPx: Number(projectedHeightPx.toFixed(1)),
     viewportWidthFill: Number((projectedWidthPx / vw).toFixed(3)),
-    viewportHeightFill: Number((projectedHeightPx / usableH).toFixed(3))
+    viewportHeightFill: Number((projectedHeightPx / usableH).toFixed(3)),
+    fittedToModels,
+    fittedModelCount
   };
+}
+
+/**
+ * Convenience wrapper for showcase Land open views: frames active on-parcel models tightly to fill
+ * the viewport (1 model fills like a hero showcase; multiple models frame their combined cluster),
+ * falling back seamlessly to the full Land prism when the land has 0 models.
+ */
+export function computeShowcaseModelsCameraFit(volume, options = {}) {
+  return computeShowcaseLandCameraFit(volume, {
+    ...options,
+    fitToModels: true
+  });
 }
 
 /**
@@ -973,15 +1098,16 @@ export function resolveSculptureWorldTarget(sculpture, volume = null, liveTransf
   let heightM = 0;
   let baseLiftM = baseAlt;
 
-  if (
-    liveTransform &&
-    Number.isFinite(Number(liveTransform.lat)) &&
-    Number.isFinite(Number(liveTransform.lng))
-  ) {
-    if (
-      Number.isFinite(Number(liveTransform.worldLat)) &&
-      Number.isFinite(Number(liveTransform.worldLng))
-    ) {
+  const isFiniteCoord = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  const hasLiveWorld = Boolean(
+    liveTransform && isFiniteCoord(liveTransform.worldLat) && isFiniteCoord(liveTransform.worldLng)
+  );
+  const hasLiveBase = Boolean(
+    liveTransform && isFiniteCoord(liveTransform.lat) && isFiniteCoord(liveTransform.lng)
+  );
+
+  if (hasLiveWorld || hasLiveBase) {
+    if (hasLiveWorld) {
       lat = Number(liveTransform.worldLat);
       lng = Number(liveTransform.worldLng);
     } else {
@@ -995,10 +1121,26 @@ export function resolveSculptureWorldTarget(sculpture, volume = null, liveTransf
       lat = wPos.lat;
       lng = wPos.lng;
     }
-    widthM = Math.max(0.5, Number(liveTransform.renderedSize?.x || 0));
-    heightM = Math.max(0.5, Number(liveTransform.renderedSize?.y || 0));
-    depthM = Math.max(0.5, Number(liveTransform.renderedSize?.z || 0));
-    baseLiftM = Number(liveTransform.altitudeMeters || baseAlt);
+    const fallbackScale = sculpture ? extractSculptureScale(sculpture) : 1;
+    const fallbackDims = sculpture ? extractSculptureBaseDimensions(sculpture) : null;
+    widthM = Math.max(
+      0.5,
+      Number(liveTransform.renderedSize?.x || 0) ||
+        Number(sculpture?.dimensions?.width || fallbackDims?.width || 1.2) * fallbackScale
+    );
+    heightM = Math.max(
+      0.5,
+      Number(liveTransform.renderedSize?.y || 0) ||
+        Number(sculpture?.dimensions?.height || fallbackDims?.height || 1.2) * fallbackScale
+    );
+    depthM = Math.max(
+      0.5,
+      Number(liveTransform.renderedSize?.z || 0) ||
+        Number(sculpture?.dimensions?.depth || fallbackDims?.depth || 1.2) * fallbackScale
+    );
+    baseLiftM = isFiniteCoord(liveTransform.altitudeMeters)
+      ? Number(liveTransform.altitudeMeters)
+      : baseAlt;
   } else if (sculpture) {
     const rawLat = Number(sculpture.lat);
     const rawLng = Number(sculpture.lng);
@@ -1015,9 +1157,21 @@ export function resolveSculptureWorldTarget(sculpture, volume = null, liveTransf
     }
     const userScale = extractSculptureScale(sculpture);
     const baseDims = extractSculptureBaseDimensions(sculpture);
-    widthM = Math.max(0.5, Number(baseDims.width || 1.2) * userScale);
-    depthM = Math.max(0.5, Number(baseDims.depth || 1.2) * userScale);
-    heightM = Math.max(0.5, Number(baseDims.height || 1.2) * userScale);
+    widthM = Math.max(
+      0.5,
+      Number(liveTransform?.renderedSize?.x || 0) ||
+        Number(sculpture.dimensions?.width || baseDims.width || 1.2) * userScale
+    );
+    depthM = Math.max(
+      0.5,
+      Number(liveTransform?.renderedSize?.z || 0) ||
+        Number(sculpture.dimensions?.depth || baseDims.depth || 1.2) * userScale
+    );
+    heightM = Math.max(
+      0.5,
+      Number(liveTransform?.renderedSize?.y || 0) ||
+        Number(sculpture.dimensions?.height || baseDims.height || 1.2) * userScale
+    );
   }
 
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -1044,11 +1198,66 @@ export function computeSculptureIsometricCameraFit(
     viewportWidth = 600,
     viewportHeight = 320,
     bearingOffsetDeg = 0,
-    liveTransform = null
+    liveTransform = null,
+    showcaseMode = false,
+    topInsetPx = null,
+    bottomInsetPx = null,
+    isMobile = null,
+    maxZoom = null
   } = {}
 ) {
   const target = resolveSculptureWorldTarget(sculpture, volume, liveTransform);
   if (!target) return null;
+
+  const vw = Math.max(200, Number(viewportWidth) || 600);
+  const vh = Math.max(180, Number(viewportHeight) || 320);
+
+  const explicitMaxZoom =
+    maxZoom !== null && maxZoom !== undefined && Number.isFinite(Number(maxZoom)) && Number(maxZoom) > 0
+      ? Number(maxZoom)
+      : null;
+
+  if (showcaseMode || topInsetPx !== null || bottomInsetPx !== null) {
+    const baseVolume =
+      volume && Number.isFinite(Number(volume.centerLat)) && Number.isFinite(Number(volume.centerLng))
+        ? volume
+        : (() => {
+            const fallbackSpan = Math.max(4, target.widthMeters * 2, target.depthMeters * 2);
+            const { corners, ring } = computeOrientedFootprintLngLat({
+              lat: target.lat,
+              lng: target.lng,
+              widthMeters: fallbackSpan,
+              depthMeters: fallbackSpan,
+              rotationDeg: target.rotationDeg
+            });
+            return {
+              parcelId: sculpture?.parcelId || '',
+              geohash: sculpture?.geohash || '',
+              centerLat: target.lat,
+              centerLng: target.lng,
+              widthMeters: fallbackSpan,
+              depthMeters: fallbackSpan,
+              heightMeters: Math.max(2, target.heightMeters),
+              baseAltitudeM: target.baseAltitudeM,
+              rotationDeg: target.rotationDeg,
+              corners,
+              ring
+            };
+          })();
+    const fit = computeShowcaseLandCameraFit(baseVolume, {
+      viewportWidth: vw,
+      viewportHeight: vh,
+      bearingOffsetDeg,
+      topInsetPx,
+      bottomInsetPx,
+      isMobile: typeof isMobile === 'boolean' ? isMobile : vw < 520,
+      maxZoom: explicitMaxZoom ?? 23.4,
+      sculptures: [sculpture],
+      getLiveTransform: liveTransform ? () => liveTransform : null,
+      fitToModels: true
+    });
+    if (fit && fit.fittedToModels) return fit;
+  }
 
   // Frame comfortably around the object (floor minimum 3.2m so tiny objects don't over-zoom into blank tiles)
   const frameW = Math.max(3.2, target.widthMeters * 1.45);
@@ -1076,13 +1285,12 @@ export function computeSculptureIsometricCameraFit(
     ring
   };
 
-  const vw = Math.max(200, Number(viewportWidth) || 600);
   return computeIsometricCameraFit(objVolume, {
     viewportWidth: vw,
-    viewportHeight,
+    viewportHeight: vh,
     viewMode: 'isometric',
     bearingOffsetDeg,
-    maxZoom: vw <= 520 ? 20.6 : 21.4
+    maxZoom: explicitMaxZoom ?? (vw <= 520 ? 20.6 : 21.4)
   });
 }
 

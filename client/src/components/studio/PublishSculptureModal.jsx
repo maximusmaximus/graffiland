@@ -99,6 +99,7 @@ export default function PublishSculptureModal({
   onOpenInfo,
   onOpenPair,
   onOpenManageLand,
+  onOpenLandChat = null,
   onViewInARPreview,
   onRequestLogin = null,
   onShowHint,
@@ -1246,23 +1247,64 @@ export default function PublishSculptureModal({
               >
                 <InstagramIcon size={17} />
               </button>
-              {typeof onOpenManageLand === 'function' && (
-                <button
-                  type="button"
-                  className="btn"
-                  data-testid="publish-manage-land-btn"
-                  style={{ borderColor: 'rgba(255, 209, 102, 0.6)', color: 'var(--accent-gold)' }}
-                  onClick={() =>
-                    onOpenManageLand(mintReceipt?.sculpture?.parcelId || mintReceipt?.parcelId || '')
-                  }
+            </div>
+            {(() => {
+              const publishedParcelId = String(
+                mintReceipt?.sculpture?.parcelId || mintReceipt?.parcelId || ''
+              ).trim();
+              const showManageBtn = typeof onOpenManageLand === 'function';
+              const showChatBtn = Boolean(typeof onOpenLandChat === 'function' && publishedParcelId);
+              if (!showManageBtn && !showChatBtn) return null;
+              return (
+                <div
+                  className={`publish-receipt-land-pair${
+                    showManageBtn && showChatBtn ? ' is-two-col' : ''
+                  }`}
+                  data-testid="publish-land-actions-pair"
                 >
-                  <XeroIcon emoji="⚙️" size={16} /> Manage Land and Permissions{' '}
-                  <XeroIcon emoji="👀" size={15} />
-                </button>
-              )}
+                  {showManageBtn && (
+                    <button
+                      type="button"
+                      className="btn publish-receipt-land-btn is-manage"
+                      data-testid="publish-manage-land-btn"
+                      onClick={() => onOpenManageLand(publishedParcelId)}
+                    >
+                      <span className="publish-receipt-land-btn-title">
+                        <XeroIcon emoji="⚙️" size={16} /> Manage Land
+                      </span>{' '}
+                      <span className="publish-receipt-land-btn-sub">
+                        and Permissions <XeroIcon emoji="👀" size={14} />
+                      </span>
+                    </button>
+                  )}
+                  {showChatBtn && (
+                    <button
+                      type="button"
+                      className="btn publish-receipt-land-btn is-chat"
+                      data-testid="publish-land-chat-btn"
+                      aria-label="Open Land Chat to leave messages for visitors"
+                      title="Leave a message for visitors on this Land"
+                      onClick={() =>
+                        onOpenLandChat({
+                          parcelId: publishedParcelId,
+                          mintReceipt,
+                          landName: publishedShareTarget?.landName || ''
+                        })
+                      }
+                    >
+                      <span className="publish-receipt-land-btn-title">
+                        <XeroIcon emoji="💬" size={16} /> Chat
+                      </span>{' '}
+                      <span className="publish-receipt-land-btn-sub">Leave a message</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+            <div className="publish-receipt-footer-row">
               <button
                 type="button"
-                className="btn"
+                className="btn publish-receipt-return-btn"
                 data-testid="publish-return-prev-btn"
                 onClick={onClose}
               >

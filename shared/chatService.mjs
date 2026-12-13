@@ -171,15 +171,83 @@ function formatMessageRow(row) {
 /**
  * Enforces one shared encrypted chat room per Virtual Land (`parcel_id`).
  * Resolves any sculpture ID (or parcel ID for an empty land) to the single canonical
- * board belonging to that parcel so every visitor and artwork on the land shares one chat.
+ * board belonging to that parcel AND collects all legacy/sibling board IDs on that
+ * parcel (including boards originally anchored to sculptures that were later hidden)
+ * so previous Land Chat messages never disappear.
  */
-async function resolveLandChatContext(db, requestedId) {
+async function resolveLandChatContext(db, requestedId, { allowHiddenTarget = false } = {}) {
   const cleanId = String(requestedId || '').trim();
   if (!cleanId) {
     throw new ChatHttpError(404, 'Land or sculpture not found');
   }
 
   let target = await db.get('SELECT * FROM sculptures WHERE id = ? AND hidden = 0', [cleanId]);
+
+  // If the requested ID is a hidden sculpture that hosts an existing Land chat board
+  // (or allowHiddenTarget is requested for background grant lookup), resolve to a live
+  // visible sculpture or parcel target on the SAME Land so chat stays 100% usable.
+  if (!target && !/^GLAND-/i.test(cleanId)) {
+    const hiddenRow = await db
+      .get('SELECT * FROM sculptures WHERE id = ?', [cleanId])
+      .catch(() => null);
+    if (hiddenRow?.parcel_id) {
+      const hasBoard = allowHiddenTarget
+        ? true
+        : Boolean(
+            await db
+              .get('SELECT sculpture_id FROM sculpture_chat_boards WHERE sculpture_id = ? LIMIT 1', [
+                cleanId
+              ])
+              .catch(() => null)
+          );
+      if (hasBoard) {
+        const cleanParcel = normalizeParcelId(hiddenRow.parcel_id);
+        target = await db
+          .get(
+            'SELECT * FROM sculptures WHERE parcel_id = ? AND hidden = 0 ORDER BY created_at ASC LIMIT 1',
+            [cleanParcel]
+          )
+          .catch(() => null);
+        if (!target) {
+          const [vol, lp, st, pc] = await Promise.all([
+            db.get('SELECT * FROM land_volumes WHERE parcel_id = ?', [cleanParcel]).catch(() => null),
+            db.get('SELECT * FROM land_parcels WHERE parcel_id = ?', [cleanParcel]).catch(() => null),
+            db
+              .get('SELECT * FROM land_steward_state WHERE parcel_id = ?', [cleanParcel])
+              .catch(() => null),
+            db
+              .get('SELECT * FROM parcel_curations WHERE parcel_id = ?', [cleanParcel])
+              .catch(() => null)
+          ]);
+          if (vol || lp || st || pc) {
+            target = {
+              id: cleanParcel,
+              parcel_id: cleanParcel,
+              geohash:
+                vol?.geohash ||
+                lp?.geohash ||
+                hiddenRow.geohash ||
+                cleanParcel.replace(/^GLAND-/i, '').toLowerCase(),
+              lat: Number(vol?.center_lat ?? lp?.center_lat ?? hiddenRow.lat ?? 0),
+              lng: Number(vol?.center_lng ?? lp?.center_lng ?? hiddenRow.lng ?? 0),
+              altitude: hiddenRow.altitude ?? null,
+              creator_sub:
+                st?.steward_sub ||
+                pc?.owner_sub ||
+                lp?.first_claimant_sub ||
+                hiddenRow.creator_sub ||
+                '',
+              title: pc?.custom_name || hiddenRow.title || cleanParcel,
+              isParcelOnly: true,
+              hidden: 0
+            };
+          } else if (allowHiddenTarget) {
+            target = hiddenRow;
+          }
+        }
+      }
+    }
+  }
 
   if (!target && /^GLAND-/i.test(cleanId)) {
     const cleanParcel = normalizeParcelId(cleanId);
@@ -227,31 +295,69 @@ async function resolveLandChatContext(db, requestedId) {
       'Chat is only available on Virtual Lands, not on individual objects.'
     );
   }
-  const board = await db
-    .get(
-      `SELECT b.*
+
+  let boardRows = await db
+    .all(
+      `SELECT b.*,
+              (SELECT COUNT(*) FROM sculpture_chat_messages m WHERE m.sculpture_id = b.sculpture_id) AS msg_count,
+              COALESCE((SELECT MAX(m.created_at) FROM sculpture_chat_messages m WHERE m.sculpture_id = b.sculpture_id), '') AS last_msg_at,
+              CASE
+                WHEN b.sculpture_id = ? THEN 0
+                WHEN s.id IS NOT NULL AND s.hidden = 0 THEN 1
+                ELSE 2
+              END AS visibility_rank
        FROM sculpture_chat_boards b
        LEFT JOIN sculptures s ON s.id = b.sculpture_id
        WHERE b.sculpture_id = ?
           OR b.sculpture_id = ?
-          OR (s.parcel_id = ? AND s.hidden = 0)
+          OR s.parcel_id = ?
        ORDER BY
-         CASE
-           WHEN b.sculpture_id = ? THEN 0
-           WHEN b.sculpture_id = ? THEN 1
-           ELSE 2
-         END,
-         b.created_at ASC
-       LIMIT 1`,
-      [target.id, parcelId, parcelId, target.id, parcelId]
+         CASE WHEN (SELECT COUNT(*) FROM sculpture_chat_messages m WHERE m.sculpture_id = b.sculpture_id) > 0 THEN 0 ELSE 1 END,
+         COALESCE((SELECT MAX(m.created_at) FROM sculpture_chat_messages m WHERE m.sculpture_id = b.sculpture_id), '') DESC,
+         visibility_rank ASC,
+         CASE WHEN b.sculpture_id = ? THEN 0 ELSE 1 END,
+         b.created_at ASC`,
+      [parcelId, target.id, parcelId, parcelId, target.id]
     )
-    .catch(() => null);
+    .catch(() => []);
+
+  if (!Array.isArray(boardRows) || boardRows.length === 0) {
+    const fallbackBoard = await db
+      .get(
+        `SELECT b.*
+         FROM sculpture_chat_boards b
+         LEFT JOIN sculptures s ON s.id = b.sculpture_id
+         WHERE b.sculpture_id = ?
+            OR b.sculpture_id = ?
+            OR s.parcel_id = ?
+         ORDER BY
+           CASE
+             WHEN b.sculpture_id = ? THEN 0
+             WHEN b.sculpture_id = ? THEN 1
+             ELSE 2
+           END,
+           b.created_at ASC
+         LIMIT 1`,
+        [target.id, parcelId, parcelId, target.id, parcelId]
+      )
+      .catch(() => null);
+    boardRows = fallbackBoard ? [fallbackBoard] : [];
+  }
+
+  const board = boardRows[0] || null;
+  const isLandScopedRequest = /^GLAND-/i.test(cleanId);
+  const boardId = board ? board.sculpture_id : isLandScopedRequest ? parcelId : target.id;
+  const relatedBoardIds = Array.from(
+    new Set([boardId, parcelId, ...boardRows.map((row) => row?.sculpture_id)].filter(Boolean))
+  );
 
   return {
     target,
     parcelId,
-    board: board || null,
-    boardId: board ? board.sculpture_id : target.id
+    board,
+    boardId,
+    allBoards: boardRows,
+    relatedBoardIds
   };
 }
 
@@ -685,10 +791,14 @@ export async function enterChatBoard(
     agentName = ''
   }
 ) {
-  const { target: sculpture, parcelId, board, boardId } = await resolveLandChatContext(
-    db,
-    sculptureId
-  );
+  const {
+    target: sculpture,
+    parcelId,
+    board,
+    boardId,
+    allBoards,
+    relatedBoardIds
+  } = await resolveLandChatContext(db, sculptureId);
   const sight = isPairedAgent
     ? buildPairedAgentSightSummary(agentName)
     : verifyCameraSightProof({
@@ -721,10 +831,17 @@ export async function enterChatBoard(
         meta: formatPinBatchMeta(null, sculpture.parcel_id)
       }));
 
+  const hasKeyBackupRow = await db
+    .get('SELECT 1 AS ok FROM user_chat_key_backups WHERE user_id = ? LIMIT 1', [user.id])
+    .catch(() => null);
+  const hasKeyBackup = Boolean(hasKeyBackupRow?.ok);
+
   if (!board) {
     return {
       initialized: false,
       boardId,
+      relatedBoardIds: relatedBoardIds || [boardId],
+      boards: [],
       parcelId,
       isLandHolder,
       chatAccessMode: chatPerm.chatAccessMode,
@@ -735,10 +852,18 @@ export async function enterChatBoard(
       sight,
       board: null,
       myGrant: null,
+      myGrants: [],
+      hasKeyBackup,
       pendingRequestsCount: 0,
+      totalMessageCount: 0,
+      hasMoreOlder: false,
+      oldestCursor: null,
       messages: []
     };
   }
+
+  const boardIds = relatedBoardIds && relatedBoardIds.length > 0 ? relatedBoardIds : [boardId];
+  const boardPlaceholders = boardIds.map(() => '?').join(', ');
 
   const pubFp = body?.requesterPubFp ? sanitizeFingerprint(body.requesterPubFp) : '';
   let myGrantRow = null;
@@ -769,30 +894,127 @@ export async function enterChatBoard(
     );
   }
 
+  // Return all granted envelopes belonging to this device across every legacy board & prior epoch
+  // on the same Land so previously posted history remains decryptable across splits & rotations.
+  const myGrantRows = pubFp
+    ? await db
+        .all(
+          `SELECT * FROM sculpture_chat_grants
+           WHERE sculpture_id IN (${boardPlaceholders})
+             AND requester_pub_fp = ?
+             AND status = 'granted'
+           ORDER BY updated_at DESC`,
+          [...boardIds, pubFp]
+        )
+        .catch(() => (myGrantRow?.status === 'granted' ? [myGrantRow] : []))
+    : await db
+        .all(
+          `SELECT * FROM sculpture_chat_grants
+           WHERE sculpture_id IN (${boardPlaceholders})
+             AND requester_sub = ?
+             AND status = 'granted'
+           ORDER BY updated_at DESC`,
+          [...boardIds, user.id]
+        )
+        .catch(() => (myGrantRow?.status === 'granted' ? [myGrantRow] : []));
+
   let pendingRequestsCount = 0;
-  if (myGrantRow?.status === 'granted') {
-    const countRow = await db.get(
-      `SELECT COUNT(*) AS c FROM sculpture_chat_grants
-       WHERE sculpture_id = ? AND key_epoch = ? AND status = 'pending'`,
-      [boardId, Number(board.key_epoch)]
-    );
+  if (myGrantRow?.status === 'granted' || (myGrantRows && myGrantRows.length > 0)) {
+    const countRow = await db
+      .get(
+        `SELECT COUNT(*) AS c FROM sculpture_chat_grants g
+         WHERE g.sculpture_id IN (${boardPlaceholders})
+           AND g.status = 'pending'
+           AND EXISTS (
+             SELECT 1 FROM sculpture_chat_grants m
+             WHERE m.sculpture_id = g.sculpture_id
+               AND m.key_epoch = g.key_epoch
+               AND m.requester_sub = ?
+               AND m.status = 'granted'
+           )`,
+        [...boardIds, user.id]
+      )
+      .catch(() => ({ c: 0 }));
     pendingRequestsCount = Number(countRow?.c || 0);
   }
 
-  const msgRows = await db.all(
-    `SELECT m.*,
-            COALESCE(u.username, '') AS sender_username,
-            COALESCE(u.avatar_image, '') AS sender_avatar
-     FROM sculpture_chat_messages m
-     LEFT JOIN users u ON u.id = m.sender_sub
-     WHERE m.sculpture_id = ? AND m.key_epoch = ?
-     ORDER BY m.created_at ASC LIMIT 200`,
-    [boardId, Number(board.key_epoch)]
-  );
+  // Fetch up to `pageLimit` (default 200) messages across ALL boards & epochs on this Land,
+  // supporting cursor pagination (`beforeCreatedAt`, `beforeId`) so busy Lands with 200+ posts
+  // can seamlessly load older history while always showing the newest posts first.
+  const rawLimit = Number(body?.limit);
+  const pageLimit =
+    Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(200, Math.floor(rawLimit)) : 200;
+  const fetchLimit = pageLimit + 1;
+  const beforeCreatedAt = String(body?.beforeCreatedAt || '').trim();
+  const beforeId = String(body?.beforeId || '').trim();
+
+  let cursorWhere = '';
+  const cursorParams = [];
+  if (beforeCreatedAt) {
+    if (beforeId) {
+      cursorWhere = 'AND (m.created_at < ? OR (m.created_at = ? AND m.id < ?))';
+      cursorParams.push(beforeCreatedAt, beforeCreatedAt, beforeId);
+    } else {
+      cursorWhere = 'AND m.created_at < ?';
+      cursorParams.push(beforeCreatedAt);
+    }
+  }
+
+  const latestMsgRows = await db
+    .all(
+      `SELECT m.*,
+              COALESCE(u.username, '') AS sender_username,
+              COALESCE(u.avatar_image, '') AS sender_avatar
+       FROM sculpture_chat_messages m
+       LEFT JOIN users u ON u.id = m.sender_sub
+       WHERE m.sculpture_id IN (${boardPlaceholders})
+         ${cursorWhere}
+       ORDER BY m.created_at DESC, m.id DESC
+       LIMIT ?`,
+      [...boardIds, ...cursorParams, fetchLimit]
+    )
+    .catch(() =>
+      db.all(
+        `SELECT m.*,
+                COALESCE(u.username, '') AS sender_username,
+                COALESCE(u.avatar_image, '') AS sender_avatar
+         FROM sculpture_chat_messages m
+         LEFT JOIN users u ON u.id = m.sender_sub
+         WHERE m.sculpture_id IN (${boardPlaceholders})
+           ${cursorWhere}
+         ORDER BY m.created_at DESC
+         LIMIT ?`,
+        [...boardIds, ...cursorParams, fetchLimit]
+      )
+    );
+
+  const hasMoreOlder = (latestMsgRows || []).length > pageLimit;
+  const pageRows = hasMoreOlder ? latestMsgRows.slice(0, pageLimit) : latestMsgRows || [];
+  const orderedMessages = pageRows.slice().reverse().map(formatMessageRow);
+  const oldestCursor =
+    orderedMessages.length > 0
+      ? {
+          createdAt: orderedMessages[0].createdAt,
+          id: orderedMessages[0].id
+        }
+      : null;
+
+  const totalCountRow = await db
+    .get(
+      `SELECT COUNT(*) AS c FROM sculpture_chat_messages
+       WHERE sculpture_id IN (${boardPlaceholders})`,
+      boardIds
+    )
+    .catch(() => null);
+  const totalMessageCount = totalCountRow
+    ? Number(totalCountRow.c || 0)
+    : orderedMessages.length;
 
   return {
     initialized: true,
     boardId,
+    relatedBoardIds: boardIds,
+    boards: (allBoards && allBoards.length > 0 ? allBoards : [board]).map(sanitizeBoardRow),
     parcelId,
     isLandHolder,
     chatAccessMode: chatPerm.chatAccessMode,
@@ -803,9 +1025,14 @@ export async function enterChatBoard(
     sight,
     board: sanitizeBoardRow(board),
     myGrant: formatGrantRow(myGrantRow),
+    myGrants: (myGrantRows || []).map(formatGrantRow).filter(Boolean),
+    hasKeyBackup,
     otherDeviceHasGrant,
     pendingRequestsCount,
-    messages: (msgRows || []).map(formatMessageRow)
+    totalMessageCount,
+    hasMoreOlder,
+    oldestCursor,
+    messages: orderedMessages
   };
 }
 
@@ -1042,15 +1269,21 @@ export async function claimClueUnlockedGrant(
 }
 
 export async function listPendingGrantsForGrantor(db, { user, sculptureId = null }) {
-  let canonicalBoardId = null;
+  let targetBoardIds = null;
   if (sculptureId) {
-    const ctx = await resolveLandChatContext(db, sculptureId).catch(() => null);
-    canonicalBoardId = ctx?.boardId || sculptureId;
+    const ctx = await resolveLandChatContext(db, sculptureId, { allowHiddenTarget: true }).catch(
+      () => null
+    );
+    targetBoardIds =
+      ctx?.relatedBoardIds && ctx.relatedBoardIds.length > 0
+        ? ctx.relatedBoardIds
+        : [ctx?.boardId || sculptureId];
   }
-  const rows = canonicalBoardId
+  const rows = targetBoardIds
     ? await db.all(
         `SELECT g.* FROM sculpture_chat_grants g
-         WHERE g.sculpture_id = ? AND g.status = 'pending'
+         WHERE g.sculpture_id IN (${targetBoardIds.map(() => '?').join(', ')})
+           AND g.status = 'pending'
            AND EXISTS (
              SELECT 1 FROM sculpture_chat_grants m
              WHERE m.sculpture_id = g.sculpture_id
@@ -1059,7 +1292,7 @@ export async function listPendingGrantsForGrantor(db, { user, sculptureId = null
                AND m.status = 'granted'
            )
          ORDER BY g.updated_at DESC LIMIT 30`,
-        [canonicalBoardId, user.id]
+        [...targetBoardIds, user.id]
       )
     : await db.all(
         `SELECT g.* FROM sculpture_chat_grants g
@@ -1077,7 +1310,9 @@ export async function listPendingGrantsForGrantor(db, { user, sculptureId = null
 
   const allowedGrants = [];
   for (const row of rows || []) {
-    const ctx = await resolveLandChatContext(db, row.sculpture_id).catch(() => null);
+    const ctx = await resolveLandChatContext(db, row.sculpture_id, {
+      allowHiddenTarget: true
+    }).catch(() => null);
     if (!ctx) continue;
     const perm = await evaluateUserLandChatPermission(db, {
       parcelId: ctx.parcelId,
@@ -1092,30 +1327,37 @@ export async function listPendingGrantsForGrantor(db, { user, sculptureId = null
 }
 
 export async function submitPeerGrant(db, { sculptureId, user, body }) {
-  const { target: sculpture, parcelId, board, boardId } = await resolveLandChatContext(
-    db,
-    sculptureId
-  );
+  const {
+    target: sculpture,
+    parcelId,
+    board,
+    boardId,
+    relatedBoardIds
+  } = await resolveLandChatContext(db, sculptureId, { allowHiddenTarget: true });
   if (!board) throw new ChatHttpError(404, 'Land chat board not found.');
 
-  const keyEpoch = Number(board.key_epoch);
-  const callerMember = await db.get(
-    `SELECT * FROM sculpture_chat_grants
-     WHERE sculpture_id = ? AND key_epoch = ? AND requester_sub = ? AND status = 'granted'
-     LIMIT 1`,
-    [boardId, keyEpoch, user.id]
-  );
-  if (!callerMember) {
-    throw new ChatHttpError(403, 'Only admitted keyholders can wrap the room key for new viewers.');
-  }
+  const boardIds = relatedBoardIds && relatedBoardIds.length > 0 ? relatedBoardIds : [boardId];
+  const boardPlaceholders = boardIds.map(() => '?').join(', ');
 
   const targetGrantId = String(body?.targetGrantId || '').trim();
   const target = await db.get(
     `SELECT * FROM sculpture_chat_grants
-     WHERE id = ? AND sculpture_id = ? AND key_epoch = ?`,
-    [targetGrantId, boardId, keyEpoch]
+     WHERE id = ? AND sculpture_id IN (${boardPlaceholders})`,
+    [targetGrantId, ...boardIds]
   );
   if (!target) throw new ChatHttpError(404, 'Target key request not found.');
+
+  const targetBoardId = target.sculpture_id;
+  const targetKeyEpoch = Number(target.key_epoch);
+  const callerMember = await db.get(
+    `SELECT * FROM sculpture_chat_grants
+     WHERE sculpture_id = ? AND key_epoch = ? AND requester_sub = ? AND status = 'granted'
+     LIMIT 1`,
+    [targetBoardId, targetKeyEpoch, user.id]
+  );
+  if (!callerMember) {
+    throw new ChatHttpError(403, 'Only admitted keyholders can wrap the room key for new viewers.');
+  }
 
   // Verify the recipient is permitted under the parcel's current Land Chat access policy
   await assertUserCanAccessLandChat(db, {
@@ -1148,7 +1390,7 @@ export async function submitPeerGrant(db, { sculptureId, user, body }) {
   );
 
   const updated = await db.get('SELECT * FROM sculpture_chat_grants WHERE id = ?', [targetGrantId]);
-  return { boardId, grant: formatGrantRow(updated) };
+  return { boardId: targetBoardId, grant: formatGrantRow(updated) };
 }
 
 export async function postEncryptedChatMessage(
@@ -1270,4 +1512,172 @@ export async function postEncryptedChatMessage(
     }).catch(() => {});
   }
   return { boardId, message: formatMessageRow(saved) };
+}
+
+const CHAT_KEY_BACKUP_MAX_CIPHERTEXT_LEN = 256000;
+const CHAT_KEY_BACKUP_FORBIDDEN_FIELDS = [
+  'pin',
+  'passphrase',
+  'recoveryPin',
+  'password',
+  'ecdhPrivateJwk',
+  'signPrivateJwk',
+  'roomKey',
+  'roomKeys',
+  'plaintext',
+  'identity',
+  'identities',
+  'vaultPayload'
+];
+
+function formatChatKeyBackupRow(row) {
+  if (!row) return null;
+  return {
+    version: Number(row.version || 1),
+    wrapMethod: row.wrap_method === 'passkey-prf' ? 'passkey-prf' : 'pin-pbkdf2',
+    saltB64: row.salt_b64,
+    iterations: Number(row.iterations || 210000),
+    prfCredentialId: row.prf_credential_id || '',
+    ivB64: row.iv_b64,
+    ciphertextB64: row.ciphertext_b64,
+    aadJson: row.aad_json,
+    pubFingerprint: row.pub_fingerprint || '',
+    keyCount: Number(row.key_count || 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+export async function getUserChatKeyBackup(db, { user }) {
+  if (!user?.id) {
+    throw new ChatHttpError(401, 'Sign in to access your encrypted Land Chat key backup.');
+  }
+  const [row, passkeyRows] = await Promise.all([
+    db
+      .get('SELECT * FROM user_chat_key_backups WHERE user_id = ?', [user.id])
+      .catch(() => null),
+    db
+      .all('SELECT credential_id FROM user_passkeys WHERE user_id = ? ORDER BY created_at DESC', [
+        user.id
+      ])
+      .catch(() => [])
+  ]);
+  const backup = formatChatKeyBackupRow(row);
+  return {
+    hasBackup: Boolean(backup),
+    backup,
+    passkeyCredentialIds: (passkeyRows || []).map((r) => r.credential_id).filter(Boolean)
+  };
+}
+
+export async function saveUserChatKeyBackup(db, { user, body }) {
+  if (!user?.id) {
+    throw new ChatHttpError(401, 'Sign in to save your encrypted Land Chat key backup.');
+  }
+  for (const forbidden of CHAT_KEY_BACKUP_FORBIDDEN_FIELDS) {
+    if (body && body[forbidden] !== undefined) {
+      throw new ChatHttpError(
+        400,
+        'Server refuses plaintext PINs, passphrases, or private keys. Encrypt your chat key backup client-side before uploading.'
+      );
+    }
+  }
+
+  const version = Number(body?.version || 1);
+  if (version !== 1) {
+    throw new ChatHttpError(400, 'Unsupported chat key backup version.');
+  }
+  const wrapMethod = String(body?.wrapMethod || '').trim();
+  if (wrapMethod !== 'pin-pbkdf2' && wrapMethod !== 'passkey-prf') {
+    throw new ChatHttpError(400, 'wrapMethod must be "pin-pbkdf2" or "passkey-prf".');
+  }
+
+  const saltB64 = String(body?.saltB64 || '').trim();
+  const ivB64 = String(body?.ivB64 || '').trim();
+  const ciphertextB64 = String(body?.ciphertextB64 || '').trim();
+  const aadJson = String(body?.aadJson || '').trim();
+  if (!saltB64 || !ivB64 || !ciphertextB64 || !aadJson) {
+    throw new ChatHttpError(400, 'saltB64, ivB64, ciphertextB64, and aadJson are required.');
+  }
+  if (ciphertextB64.length > CHAT_KEY_BACKUP_MAX_CIPHERTEXT_LEN) {
+    throw new ChatHttpError(400, 'Encrypted chat key backup exceeds maximum size limit.');
+  }
+  if (saltB64.length > 128 || ivB64.length > 64) {
+    throw new ChatHttpError(400, 'Invalid saltB64 or ivB64 length.');
+  }
+
+  const iterations =
+    wrapMethod === 'pin-pbkdf2' ? Math.floor(Number(body?.iterations || 0)) : 0;
+  if (wrapMethod === 'pin-pbkdf2' && (iterations < 100000 || iterations > 2000000)) {
+    throw new ChatHttpError(400, 'PBKDF2 iterations must be between 100,000 and 2,000,000.');
+  }
+
+  let parsedAad;
+  try {
+    parsedAad = JSON.parse(aadJson);
+  } catch {
+    throw new ChatHttpError(400, 'aadJson must be valid JSON.');
+  }
+  if (
+    parsedAad?.userId !== user.id ||
+    Number(parsedAad?.version) !== 1 ||
+    parsedAad?.wrapMethod !== wrapMethod
+  ) {
+    throw new ChatHttpError(400, 'Backup AAD account binding mismatch.');
+  }
+
+  const pubFingerprint = body?.pubFingerprint ? sanitizeFingerprint(body.pubFingerprint) : '';
+  const prfCredentialId =
+    wrapMethod === 'passkey-prf' ? String(body?.prfCredentialId || '').trim().slice(0, 512) : '';
+  const keyCount = Math.max(0, Math.min(5000, Math.floor(Number(body?.keyCount || 0))));
+  const now = new Date().toISOString();
+
+  await db.run(
+    `INSERT INTO user_chat_key_backups (
+      user_id, version, wrap_method, salt_b64, iterations, prf_credential_id,
+      iv_b64, ciphertext_b64, aad_json, pub_fingerprint, key_count, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      version = excluded.version,
+      wrap_method = excluded.wrap_method,
+      salt_b64 = excluded.salt_b64,
+      iterations = excluded.iterations,
+      prf_credential_id = excluded.prf_credential_id,
+      iv_b64 = excluded.iv_b64,
+      ciphertext_b64 = excluded.ciphertext_b64,
+      aad_json = excluded.aad_json,
+      pub_fingerprint = excluded.pub_fingerprint,
+      key_count = excluded.key_count,
+      updated_at = excluded.updated_at`,
+    [
+      user.id,
+      version,
+      wrapMethod,
+      saltB64,
+      iterations,
+      prfCredentialId,
+      ivB64,
+      ciphertextB64,
+      aadJson,
+      pubFingerprint,
+      keyCount,
+      now,
+      now
+    ]
+  );
+
+  const saved = await db.get('SELECT * FROM user_chat_key_backups WHERE user_id = ?', [user.id]);
+  return {
+    ok: true,
+    hasBackup: Boolean(saved),
+    backup: formatChatKeyBackupRow(saved)
+  };
+}
+
+export async function deleteUserChatKeyBackup(db, { user }) {
+  if (!user?.id) {
+    throw new ChatHttpError(401, 'Sign in to remove your Land Chat key backup.');
+  }
+  await db.run('DELETE FROM user_chat_key_backups WHERE user_id = ?', [user.id]);
+  return { ok: true, hasBackup: false, backup: null };
 }

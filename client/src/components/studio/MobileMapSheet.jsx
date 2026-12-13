@@ -1,7 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildParcelShareUrl } from '../../../../shared/landVolume.mjs';
 import { api } from '../../utils/api.js';
 import { getSculptureChainLinks } from '../../utils/chainLinks.js';
+import {
+  computeCenteredCardScrollTop,
+  computeScrollEdgeFadeState,
+  resolveObjectCardTapAction,
+  resolveScrollSpotlightState,
+  shouldShowReturnToAllObjectsPill
+} from '../../utils/nearbyScrollSpotlight.js';
 import {
   buildLandOgShareUrl,
   buildSculptureOgShareUrl,
@@ -53,6 +60,7 @@ import { openShareHub, recordSharedItem } from '../../utils/shareHistory.js';
 import { EmojiInput } from '../EmojiField.jsx';
 import ShareIcon from '../ShareIcon.jsx';
 import LandCardBackground from '../LandCardBackground.jsx';
+import LandViewLoadingStage from '../LandViewLoadingStage.jsx';
 import MapView from '../MapView.jsx';
 import { GlobalNotificationBell } from '../NotificationCenter.jsx';
 import SculptureThumbnail from '../SculptureThumbnail.jsx';
@@ -87,6 +95,9 @@ export default function MobileMapSheet({
   fallbackReason = '',
   onDismissFallbackBanner = null,
   onRetryCalibration = null,
+  vehicleArMode = false,
+  onEnterVehicleAr = null,
+  onExitVehicleAr = null,
   onSelectParcel,
   onOpenLandPreview = null,
   onSelectSculpture,
@@ -127,6 +138,18 @@ export default function MobileMapSheet({
   const [renamedNames, setRenamedNames] = useState({});
   const cardRefs = useRef(new Map());
   const mapCanvasRef = useRef(null);
+  const mapListScrollRef = useRef(null);
+  const landBeforeScrollFocusRef = useRef('');
+  const scrollFocusedSculptureIdRef = useRef('');
+  const programmaticScrollLockRef = useRef(null);
+  const [scrollFocusedSculptureId, setScrollFocusedSculptureId] = useState('');
+  const [scrollFocusTick, setScrollFocusTick] = useState(0);
+  const [showReturnAllPill, setShowReturnAllPill] = useState(false);
+  const [listScrollFade, setListScrollFade] = useState({
+    canScrollUp: false,
+    canScrollDown: false
+  });
+  scrollFocusedSculptureIdRef.current = scrollFocusedSculptureId;
   const sharedFullViewportRef = useRef(null);
   const userDraggedMapRef = useRef(false);
   const mobileSearchBoxRef = useRef(null);
@@ -394,10 +417,11 @@ export default function MobileMapSheet({
     unitSystem
   ]);
   const showFallbackBanner = Boolean(
-    !bannerDismissed &&
-      (fallbackReason === 'too_dark' ||
-        fallbackReason === 'calibration_stuck' ||
-        fallbackReason === 'moving_too_fast')
+    vehicleArMode ||
+      (!bannerDismissed &&
+        (fallbackReason === 'too_dark' ||
+          fallbackReason === 'calibration_stuck' ||
+          fallbackReason === 'moving_too_fast'))
   );
   const pendingPreviewSculptures = useMemo(
     () =>
@@ -441,6 +465,267 @@ export default function MobileMapSheet({
     [focusedLand, onOpenLandChat, user, cameraReady, location, unitSystem]
   );
 
+  const displayedLandsRef = useRef(displayedLands);
+  displayedLandsRef.current = displayedLands;
+  const effectiveSelectedParcelIdRef = useRef(effectiveSelectedParcelId);
+  effectiveSelectedParcelIdRef.current = effectiveSelectedParcelId;
+  const focusedLandIdRef = useRef(focusedLand?.parcelId || '');
+  focusedLandIdRef.current = focusedLand?.parcelId || '';
+
+  const clearScrollObjectFocus = useCallback(
+    ({ scrollToTop = false, restoreLand = false } = {}) => {
+      programmaticScrollLockRef.current = null;
+      const hadFocus = Boolean(scrollFocusedSculptureIdRef.current);
+      if (hadFocus) {
+        scrollFocusedSculptureIdRef.current = '';
+        setScrollFocusedSculptureId('');
+      }
+      setShowReturnAllPill(false);
+      if (restoreLand) {
+        const prevPid = landBeforeScrollFocusRef.current;
+        landBeforeScrollFocusRef.current = '';
+        if (
+          prevPid &&
+          (displayedLandsRef.current || []).some((l) => l?.parcelId === prevPid) &&
+          prevPid !== effectiveSelectedParcelIdRef.current
+        ) {
+          setLocalSelectedParcelId(prevPid);
+        }
+        if (hadFocus) {
+          userDraggedMapRef.current = false;
+          setLocalFocusTick((t) => t + 1);
+        }
+      } else {
+        landBeforeScrollFocusRef.current = '';
+      }
+      if (scrollToTop && mapListScrollRef.current) {
+        if (typeof mapListScrollRef.current.scrollTo === 'function') {
+          mapListScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          mapListScrollRef.current.scrollTop = 0;
+        }
+      }
+    },
+    []
+  );
+
+  const evaluateListScrollSpotlight = useCallback(() => {
+    const el = mapListScrollRef.current;
+    if (!el || isFullMap) return;
+
+    const nextFade = computeScrollEdgeFadeState({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight
+    });
+    setListScrollFade((prev) =>
+      prev.canScrollUp === nextFade.canScrollUp && prev.canScrollDown === nextFade.canScrollDown
+        ? prev
+        : nextFade
+    );
+
+    if (mapDimensionMode !== '3d') return;
+
+    const cRect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    const containerTop = Number.isFinite(Number(cRect?.top)) ? Number(cRect.top) : 0;
+    const containerHeight = Number(el.clientHeight || cRect?.height || 0);
+    if (containerHeight <= 0) return;
+
+    const selector =
+      listTab === 'objects'
+        ? '[data-testid="nearby-object-item"]'
+        : '[data-testid="land-sculpture-item"]';
+    const nodes = el.querySelectorAll(selector);
+    const items = [];
+    for (const node of nodes) {
+      const id = node.getAttribute('data-sculpture-id') || '';
+      if (!id) continue;
+      const r = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+      if (!r || r.height <= 0) continue;
+      items.push({
+        id,
+        parcelId: node.getAttribute('data-parcel-id') || '',
+        top: r.top,
+        bottom: r.bottom
+      });
+    }
+
+    const landHeaderRects = [];
+    if (listTab === 'lands') {
+      const headers = el.querySelectorAll('.mobile-land-card-head');
+      for (const hdr of headers) {
+        const r = typeof hdr.getBoundingClientRect === 'function' ? hdr.getBoundingClientRect() : null;
+        if (!r || r.height <= 0) continue;
+        landHeaderRects.push({ top: r.top, bottom: r.bottom });
+      }
+    }
+
+    const spotlight = resolveScrollSpotlightState({
+      scrollTop: el.scrollTop,
+      containerTop,
+      containerHeight,
+      listTab,
+      items,
+      landHeaderRects
+    });
+
+    // Guard smooth programmatic scroll-to-center so intermediate cards gliding past the center
+    // never steal focus before the tapped target settles (manual touch/wheel immediately clears lock).
+    const lock = programmaticScrollLockRef.current;
+    if (lock) {
+      if (Date.now() >= lock.untilMs || spotlight.focusedSculptureId === lock.sculptureId) {
+        programmaticScrollLockRef.current = null;
+      } else {
+        const nextReturnPill = shouldShowReturnToAllObjectsPill({
+          scrollTop: el.scrollTop,
+          focusedSculptureId: scrollFocusedSculptureIdRef.current
+        });
+        setShowReturnAllPill((prev) => (prev === nextReturnPill ? prev : nextReturnPill));
+        return;
+      }
+    }
+
+    const prevId = scrollFocusedSculptureIdRef.current;
+    const nextId = spotlight.focusedSculptureId;
+    if (nextId !== prevId) {
+      if (nextId) {
+        if (!prevId) {
+          landBeforeScrollFocusRef.current =
+            effectiveSelectedParcelIdRef.current || focusedLandIdRef.current || '';
+        }
+        scrollFocusedSculptureIdRef.current = nextId;
+        setScrollFocusedSculptureId(nextId);
+        setScrollFocusTick((t) => t + 1);
+        userDraggedMapRef.current = false;
+        if (
+          spotlight.focusedParcelId &&
+          spotlight.focusedParcelId !== effectiveSelectedParcelIdRef.current
+        ) {
+          setLocalSelectedParcelId(spotlight.focusedParcelId);
+        }
+      } else if (prevId) {
+        scrollFocusedSculptureIdRef.current = '';
+        setScrollFocusedSculptureId('');
+        const prevPid = landBeforeScrollFocusRef.current;
+        landBeforeScrollFocusRef.current = '';
+        if (
+          prevPid &&
+          (displayedLandsRef.current || []).some((l) => l?.parcelId === prevPid) &&
+          prevPid !== effectiveSelectedParcelIdRef.current
+        ) {
+          setLocalSelectedParcelId(prevPid);
+        }
+        userDraggedMapRef.current = false;
+        setLocalFocusTick((t) => t + 1);
+      }
+    }
+
+    const nextReturnPill = shouldShowReturnToAllObjectsPill({
+      scrollTop: el.scrollTop,
+      focusedSculptureId: scrollFocusedSculptureIdRef.current
+    });
+    setShowReturnAllPill((prev) => (prev === nextReturnPill ? prev : nextReturnPill));
+  }, [isFullMap, listTab, mapDimensionMode]);
+
+  const handleReleaseProgrammaticScrollLock = useCallback(() => {
+    programmaticScrollLockRef.current = null;
+  }, []);
+
+  const handleObjectCardActivate = useCallback(
+    (sc, land, cardEl = null) => {
+      if (!sc?.id) return;
+      const action = resolveObjectCardTapAction({
+        sculptureId: sc.id,
+        scrollFocusedSculptureId: scrollFocusedSculptureIdRef.current
+      });
+      if (action === 'focus-preview' && mapDimensionMode === '3d') {
+        const scId = String(sc.id);
+        const targetParcelId = String(land?.parcelId || sc.parcelId || '');
+        if (!scrollFocusedSculptureIdRef.current) {
+          landBeforeScrollFocusRef.current =
+            effectiveSelectedParcelIdRef.current || focusedLandIdRef.current || '';
+        }
+        scrollFocusedSculptureIdRef.current = scId;
+        setScrollFocusedSculptureId(scId);
+        setScrollFocusTick((t) => t + 1);
+        userDraggedMapRef.current = false;
+        if (targetParcelId && targetParcelId !== effectiveSelectedParcelIdRef.current) {
+          setLocalSelectedParcelId(targetParcelId);
+        }
+        programmaticScrollLockRef.current = { sculptureId: scId, untilMs: Date.now() + 450 };
+
+        const el = mapListScrollRef.current;
+        if (el && cardEl && typeof cardEl.getBoundingClientRect === 'function') {
+          const cRect =
+            typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+          const iRect = cardEl.getBoundingClientRect();
+          const cHeight = Number(el.clientHeight || cRect?.height || 0);
+          const maxScrollTop = Math.max(0, Number(el.scrollHeight || 0) - cHeight);
+          if (cHeight > 0 && iRect.height > 0) {
+            const targetTop = computeCenteredCardScrollTop({
+              containerScrollTop: el.scrollTop,
+              containerTop: Number(cRect?.top || 0),
+              containerHeight: cHeight,
+              itemTop: iRect.top,
+              itemHeight: iRect.height,
+              maxScrollTop
+            });
+            if (typeof el.scrollTo === 'function') {
+              el.scrollTo({ top: targetTop, behavior: 'smooth' });
+            } else {
+              el.scrollTop = targetTop;
+            }
+            const nextReturnPill = shouldShowReturnToAllObjectsPill({
+              scrollTop: targetTop,
+              focusedSculptureId: scId
+            });
+            setShowReturnAllPill(nextReturnPill);
+          }
+        }
+        return;
+      }
+      if (land?.parcelId) markLandSeenById(land.parcelId);
+      onSelectSculpture?.(sc);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mapDimensionMode, onSelectSculpture]
+  );
+
+  const returnAllLandName = useMemo(() => {
+    const savedId = scrollFocusedSculptureId ? landBeforeScrollFocusRef.current : '';
+    if (savedId) {
+      const savedLand = (displayedLands || []).find((l) => l?.parcelId === savedId);
+      if (savedLand?.displayName) return savedLand.displayName;
+    }
+    return focusedLand?.displayName || '';
+  }, [displayedLands, focusedLand, scrollFocusedSculptureId]);
+
+  const handleMapListScroll = useCallback(() => {
+    evaluateListScrollSpotlight();
+  }, [evaluateListScrollSpotlight]);
+
+  useEffect(() => {
+    clearScrollObjectFocus({ scrollToTop: false, restoreLand: false });
+    if (mapListScrollRef.current) {
+      mapListScrollRef.current.scrollTop = 0;
+    }
+  }, [listTab, effectiveFilterMode, expiringOnly, isFullMap, mapDimensionMode, clearScrollObjectFocus]);
+
+  useEffect(() => {
+    const el = mapListScrollRef.current;
+    if (!el || isFullMap) return;
+    const nextFade = computeScrollEdgeFadeState({
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight
+    });
+    setListScrollFade((prev) =>
+      prev.canScrollUp === nextFade.canScrollUp && prev.canScrollDown === nextFade.canScrollDown
+        ? prev
+        : nextFade
+    );
+  }, [isFullMap, listTab, nearbyObjectsList.length, displayedLands.length, expandedLandIds]);
+
   function markLandSeenById(parcelId) {
     if (!parcelId || typeof onMarkLandSeen !== 'function') return;
     const match = displayedLands.find((l) => l.parcelId === parcelId);
@@ -462,6 +747,9 @@ export default function MobileMapSheet({
   function handleClickLandRank(parcelId) {
     if (!parcelId) return;
     userDraggedMapRef.current = false;
+    landBeforeScrollFocusRef.current = '';
+    scrollFocusedSculptureIdRef.current = '';
+    setScrollFocusedSculptureId('');
     markLandSeenById(parcelId);
     setLocalSelectedParcelId(parcelId);
     onSelectParcel?.(parcelId);
@@ -480,6 +768,9 @@ export default function MobileMapSheet({
   function handleSelectParcelOnMap(parcel) {
     const pid = parcel?.parcelId || '';
     if (!pid) return;
+    landBeforeScrollFocusRef.current = '';
+    scrollFocusedSculptureIdRef.current = '';
+    setScrollFocusedSculptureId('');
     markLandSeenById(pid);
     setLocalSelectedParcelId(pid);
     onSelectParcel?.(pid);
@@ -494,6 +785,16 @@ export default function MobileMapSheet({
   function handleFocusLandOnMap(parcelId) {
     if (!parcelId) return;
     userDraggedMapRef.current = false;
+    landBeforeScrollFocusRef.current = '';
+    scrollFocusedSculptureIdRef.current = '';
+    setScrollFocusedSculptureId('');
+    if (mapListScrollRef.current && mapListScrollRef.current.scrollTop > 0) {
+      if (typeof mapListScrollRef.current.scrollTo === 'function') {
+        mapListScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        mapListScrollRef.current.scrollTop = 0;
+      }
+    }
     if (editingParcelId && editingParcelId !== parcelId && !renameSaving) {
       cancelInlineRename();
     }
@@ -1043,6 +1344,91 @@ export default function MobileMapSheet({
     onOpenSearchAdd(target);
   };
 
+  const handleBrowseBusyLandObjects = useCallback(
+    (parcel) => {
+      const pid = String(
+        parcel?.parcelId || effectiveSelectedParcelId || focusedLand?.parcelId || ''
+      ).trim();
+      const wasFullMap = isFullMap;
+      if (wasFullMap) {
+        setMapHeightMode('compact');
+      }
+      const scheduleAfterRender = (fn) => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            if (wasFullMap) {
+              requestAnimationFrame(() => fn());
+            } else {
+              fn();
+            }
+          });
+        } else {
+          fn();
+        }
+      };
+
+      if (listTab === 'objects') {
+        scheduleAfterRender(() => {
+          const el = mapListScrollRef.current;
+          if (!el) return;
+          const allCards = Array.from(el.querySelectorAll('[data-testid="nearby-object-item"]'));
+          const targetCard =
+            (pid && allCards.find((node) => node.getAttribute('data-parcel-id') === pid)) ||
+            allCards[0] ||
+            null;
+          if (targetCard && typeof targetCard.getBoundingClientRect === 'function') {
+            const cRect =
+              typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+            const iRect = targetCard.getBoundingClientRect();
+            const cHeight = Number(el.clientHeight || cRect?.height || 0);
+            const maxScrollTop = Math.max(0, Number(el.scrollHeight || 0) - cHeight);
+            if (cHeight > 0 && iRect.height > 0) {
+              const targetTop = Math.max(
+                48,
+                computeCenteredCardScrollTop({
+                  containerScrollTop: el.scrollTop,
+                  containerTop: Number(cRect?.top || 0),
+                  containerHeight: cHeight,
+                  itemTop: iRect.top,
+                  itemHeight: iRect.height,
+                  maxScrollTop
+                })
+              );
+              if (typeof el.scrollTo === 'function') {
+                el.scrollTo({ top: targetTop, behavior: 'smooth' });
+              } else {
+                el.scrollTop = targetTop;
+              }
+              return;
+            }
+          }
+          if (typeof el.scrollTo === 'function') {
+            el.scrollTo({ top: 64, behavior: 'smooth' });
+          } else {
+            el.scrollTop = 64;
+          }
+        });
+        return;
+      }
+
+      if (pid && displayedLands.some((l) => l.parcelId === pid)) {
+        setExpandedLandIds((prev) => ({ ...prev, [pid]: true }));
+        setCollapsedLandIds((prev) => ({ ...prev, [pid]: false }));
+        scheduleAfterRender(() => {
+          const landNode = cardRefs.current.get(pid);
+          const firstArt =
+            landNode?.querySelector?.('[data-testid="land-sculpture-item"]') || landNode || null;
+          if (firstArt && typeof firstArt.scrollIntoView === 'function') {
+            firstArt.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        });
+      } else {
+        setListTab('objects');
+      }
+    },
+    [displayedLands, effectiveSelectedParcelId, focusedLand?.parcelId, isFullMap, listTab]
+  );
+
   const recentSubtitleNote = useMemo(() => {
     if (!isRecentMode) return '';
     if (grouped.recentTodayCount > 0) {
@@ -1166,6 +1552,37 @@ export default function MobileMapSheet({
               </div>
             </div>
             <div className="mobile-map-header-actions">
+              {(typeof onEnterVehicleAr === 'function' || vehicleArMode) && (
+                <button
+                  type="button"
+                  className={`btn btn-sm mobile-map-vehicle-ar-btn ${
+                    vehicleArMode ? 'is-active' : ''
+                  }`.trim()}
+                  data-testid="mobile-map-header-vehicle-ar-btn"
+                  aria-label={
+                    vehicleArMode
+                      ? 'Return to Live Vehicle AR HD viewer'
+                      : 'Enter Live Vehicle AR HD viewer'
+                  }
+                  title={
+                    vehicleArMode
+                      ? 'Live Vehicle AR active — tap to return to HD viewer'
+                      : 'Switch to Live Vehicle AR HD passenger viewer'
+                  }
+                  onClick={() => {
+                    if (vehicleArMode) {
+                      onClose?.();
+                    } else {
+                      onEnterVehicleAr?.();
+                    }
+                  }}
+                >
+                  <XeroIcon emoji="🚗" size={14} />
+                  <span className="mobile-map-vehicle-ar-label">
+                    {vehicleArMode ? 'HD AR' : 'Vehicle'}
+                  </span>
+                </button>
+              )}
               <button
                 ref={mobileSearchTriggerRef}
                 type="button"
@@ -1205,14 +1622,16 @@ export default function MobileMapSheet({
             <div
               className="mobile-map-calibration-banner"
               data-testid="mobile-map-calibration-banner"
-              data-reason={fallbackReason}
+              data-reason={vehicleArMode ? 'vehicle_ar_mode' : fallbackReason}
               role="status"
             >
               <div className="mobile-map-calibration-banner-copy">
                 <XeroIcon
                   emoji={
-                    fallbackReason === 'moving_too_fast'
-                      ? '🚶'
+                    vehicleArMode
+                      ? '🚗'
+                      : fallbackReason === 'moving_too_fast'
+                      ? '🚗'
                       : fallbackReason === 'too_dark'
                       ? '🌙'
                       : '📡'
@@ -1220,27 +1639,62 @@ export default function MobileMapSheet({
                   size={14}
                 />
                 <span>
-                  {fallbackReason === 'moving_too_fast'
-                    ? 'Moving faster than walking — art placement is paused. Browse nearby lands here and slow to a walk to place art.'
+                  {vehicleArMode
+                    ? 'Live Vehicle AR · Browse the latest nearby lands & items around you, or tap any land to visit in HD AR.'
+                    : fallbackReason === 'moving_too_fast'
+                    ? 'Moving in a vehicle — art placement is paused. Switch to Live Vehicle AR to spot lands in HD, or browse nearby below.'
                     : fallbackReason === 'too_dark'
                     ? 'Night view detected (too dark) — tap any available existing land to place 3D objects now. Making art as a new land waits until daytime when well lit.'
                     : 'Calibration paused here — browse nearby objects below, or retry calibration anytime.'}
                 </span>
               </div>
               <div className="mobile-map-calibration-banner-actions">
-                {fallbackReason === 'moving_too_fast' ? (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-primary"
-                    data-testid="mobile-map-speed-back-btn"
-                    onClick={() => {
-                      setBannerDismissed(true);
-                      onDismissFallbackBanner?.();
-                      onClose?.();
-                    }}
-                  >
-                    Back to AR
-                  </button>
+                {vehicleArMode ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      data-testid="mobile-map-return-vehicle-ar-btn"
+                      onClick={() => onClose?.()}
+                    >
+                      Back to Vehicle AR
+                    </button>
+                    {typeof onExitVehicleAr === 'function' && (
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        data-testid="mobile-map-exit-vehicle-ar-btn"
+                        onClick={() => onExitVehicleAr()}
+                      >
+                        Exit Vehicle Mode
+                      </button>
+                    )}
+                  </>
+                ) : fallbackReason === 'moving_too_fast' ? (
+                  <>
+                    {typeof onEnterVehicleAr === 'function' && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        data-testid="mobile-map-enter-vehicle-ar-btn"
+                        onClick={() => onEnterVehicleAr()}
+                      >
+                        <XeroIcon emoji="🚗" size={12} /> Live Vehicle AR
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={typeof onEnterVehicleAr === 'function' ? 'btn btn-xs' : 'btn btn-xs btn-primary'}
+                      data-testid="mobile-map-speed-back-btn"
+                      onClick={() => {
+                        setBannerDismissed(true);
+                        onDismissFallbackBanner?.();
+                        onClose?.();
+                      }}
+                    >
+                      Back to AR
+                    </button>
+                  </>
                 ) : (
                   onRetryCalibration && (
                     <button
@@ -1254,17 +1708,19 @@ export default function MobileMapSheet({
                     </button>
                   )
                 )}
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  aria-label="Dismiss calibration notice"
-                  onClick={() => {
-                    setBannerDismissed(true);
-                    onDismissFallbackBanner?.();
-                  }}
-                >
-                  <XeroIcon emoji="❌" size={11} />
-                </button>
+                {!vehicleArMode && (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    aria-label="Dismiss calibration notice"
+                    onClick={() => {
+                      setBannerDismissed(true);
+                      onDismissFallbackBanner?.();
+                    }}
+                  >
+                    <XeroIcon emoji="❌" size={11} />
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1572,7 +2028,8 @@ export default function MobileMapSheet({
             sculptures={mapDisplaySculptures}
             userLocation={location}
             selectedParcelId={effectiveSelectedParcelId}
-            selectedSculptureId={mapSelectedSculpture?.id || ''}
+            selectedSculptureId={scrollFocusedSculptureId || mapSelectedSculpture?.id || ''}
+            isolateFocusedSculpture={Boolean(scrollFocusedSculptureId)}
             highlightLandShareButtons={Boolean(
               shareHighlightParcelId &&
                 effectiveSelectedParcelId &&
@@ -1580,6 +2037,10 @@ export default function MobileMapSheet({
                   String(shareHighlightParcelId).trim().toUpperCase()
             )}
             focusParcelTick={focusParcelTick + localFocusTick}
+            focusSculptureTick={scrollFocusTick}
+            onResetObjectFocus={() =>
+              clearScrollObjectFocus({ scrollToTop: true, restoreLand: true })
+            }
             isFullExpanded={isFullMap}
             hideFloatingButtons={searchPopupOpen}
             initialView={
@@ -1626,6 +2087,8 @@ export default function MobileMapSheet({
             pendingActionSlowId={pendingActionSlowId}
             showLabels={showMapLabels}
             onToggleLabels={setShowMapLabels}
+            declutterBusyLabels
+            onBrowseBusyLandObjects={handleBrowseBusyLandObjects}
           />
         ) : (
           <MapView
@@ -1779,13 +2242,54 @@ export default function MobileMapSheet({
 
       {!isFullMap && (
       <div
-        className="mobile-map-list"
+        className={`mobile-map-list-shell ${listScrollFade.canScrollUp ? 'has-fade-top' : ''} ${
+          listScrollFade.canScrollDown ? 'has-fade-bottom' : ''
+        } ${scrollFocusedSculptureId ? 'has-scroll-spotlight' : ''} ${
+          showReturnAllPill ? 'has-return-all-pill' : ''
+        }`.trim()}
+        data-testid="mobile-map-list-shell"
+        data-fade-top={listScrollFade.canScrollUp ? 'true' : 'false'}
+        data-fade-bottom={listScrollFade.canScrollDown ? 'true' : 'false'}
+        data-scroll-spotlight-active={scrollFocusedSculptureId ? 'true' : 'false'}
+      >
+      {showReturnAllPill && (
+        <button
+          type="button"
+          className="mobile-map-return-all-pill"
+          data-testid="mobile-objects-return-all-pill"
+          onClick={() => clearScrollObjectFocus({ scrollToTop: true, restoreLand: true })}
+          aria-label={
+            returnAllLandName
+              ? `Return to top and show all objects on ${returnAllLandName}`
+              : 'Return to top and show all objects'
+          }
+        >
+          <span className="mobile-map-return-all-arrow" aria-hidden="true">↑</span>
+          <span>All objects</span>
+          {returnAllLandName && (
+            <span className="mobile-map-return-all-land">· {returnAllLandName}</span>
+          )}
+        </button>
+      )}
+      <div
+        ref={mapListScrollRef}
+        className={`mobile-map-list ${
+          listTab === 'objects' && nearbyObjectsList.length > 0 ? 'has-object-spotlight-list' : ''
+        } ${scrollFocusedSculptureId ? 'is-scroll-spotlight-active' : ''}`.trim()}
         data-testid="mobile-nearest-lands-list"
         data-list-tab={listTab}
         data-filter-mode={effectiveFilterMode}
         data-expiring-filter={expiringOnly ? 'true' : 'false'}
+        data-scroll-focused-sculpture-id={scrollFocusedSculptureId || ''}
+        data-scroll-spotlight-active={scrollFocusedSculptureId ? 'true' : 'false'}
+        onPointerDown={handleReleaseProgrammaticScrollLock}
+        onTouchStart={handleReleaseProgrammaticScrollLock}
+        onWheel={handleReleaseProgrammaticScrollLock}
+        onScroll={handleMapListScroll}
       >
-        <div className="mobile-map-summary">
+        <div
+          className={`mobile-map-summary ${scrollFocusedSculptureId ? 'is-scroll-faded' : ''}`.trim()}
+        >
           <div className="mobile-map-summary-head">
             <div className="mobile-map-summary-left">
               <strong>
@@ -1880,6 +2384,29 @@ export default function MobileMapSheet({
               </button>
             </div>
           </div>
+          {listTab === 'objects' && focusedLand && nearbyObjectsList.length > 0 && (
+            <button
+              type="button"
+              className={`mobile-map-land-overview-pill ${
+                !scrollFocusedSculptureId ? 'is-active' : ''
+              }`.trim()}
+              data-testid="mobile-objects-land-overview-pill"
+              data-overview-active={!scrollFocusedSculptureId ? 'true' : 'false'}
+              onClick={() => clearScrollObjectFocus({ scrollToTop: true, restoreLand: true })}
+              title={`Show all objects on ${focusedLand.displayName}`}
+            >
+              <span className="mobile-map-land-overview-left">
+                <XeroIcon emoji="🗺️" size={11} />
+                <strong className="mobile-map-land-overview-name">{focusedLand.displayName}</strong>
+                <span className="mobile-map-land-overview-count">
+                  · All {focusedLand.sculptures?.length || nearbyObjectsList.length} objects
+                </span>
+              </span>
+              <span className="mobile-map-land-overview-cue">
+                {scrollFocusedSculptureId ? '↑ All' : 'Scroll ↓'}
+              </span>
+            </button>
+          )}
         </div>
 
         {listTab === 'objects' ? (
@@ -1890,7 +2417,10 @@ export default function MobileMapSheet({
               No 3D objects placed nearby yet. Switch to Lands to explore parcels or try AR again when ready!
             </div>
           ) : (
-            <div className="mobile-land-sculpture-list" data-testid="mobile-nearby-objects-list">
+            <div
+              className="mobile-land-sculpture-list is-nearby-objects-spotlight"
+              data-testid="mobile-nearby-objects-list"
+            >
               {nearbyObjectsList.map(({ sculpture: sc, land, distanceLabel, recentActivityLabel, isFreshToday }) => {
                 const assetMeta = formatSculptureAssetMeta(sc);
                 const isFeatured =
@@ -1900,23 +2430,37 @@ export default function MobileMapSheet({
                   : sc.layerRole === 'steward_stage'
                   ? '🏛️ Stage'
                   : '🎨 Artwork';
+                const isScrollFocused = Boolean(
+                  scrollFocusedSculptureId && scrollFocusedSculptureId === sc.id
+                );
+                const isScrollFaded = Boolean(
+                  scrollFocusedSculptureId && scrollFocusedSculptureId !== sc.id
+                );
                 return (
                   <div
                     key={sc.id}
-                    className="mobile-land-sculpture-item mobile-nearby-object-card"
+                    className={`mobile-land-sculpture-item mobile-nearby-object-card ${
+                      isScrollFocused ? 'is-scroll-focused' : isScrollFaded ? 'is-scroll-faded' : ''
+                    }`.trim()}
                     data-testid="nearby-object-item"
                     data-sculpture-id={sc.id}
+                    data-parcel-id={land?.parcelId || sc.parcelId || ''}
+                    data-scroll-focused={isScrollFocused ? 'true' : 'false'}
+                    data-scroll-faded={isScrollFaded ? 'true' : 'false'}
                     role="button"
                     tabIndex={0}
-                    onClick={() => {
-                      if (land?.parcelId) markLandSeenById(land.parcelId);
-                      onSelectSculpture?.(sc);
-                    }}
+                    aria-label={
+                      isScrollFaded
+                        ? `Center and preview ${sc.title || 'object'} in 3D`
+                        : isScrollFocused
+                        ? `Open full details for ${sc.title || 'object'}`
+                        : undefined
+                    }
+                    onClick={(e) => handleObjectCardActivate(sc, land, e.currentTarget)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        if (land?.parcelId) markLandSeenById(land.parcelId);
-                        onSelectSculpture?.(sc);
+                        handleObjectCardActivate(sc, land, e.currentTarget);
                       }
                     }}
                   >
@@ -1934,6 +2478,14 @@ export default function MobileMapSheet({
                           {sc.title || 'Untitled Sculpture'}
                         </span>
                         <span className="mobile-land-sculpture-role">{roleLabel}</span>
+                        {isScrollFocused && (
+                          <span
+                            className="mobile-scroll-focus-cue"
+                            data-testid="nearby-object-tap-details-cue"
+                          >
+                            Tap for details
+                          </span>
+                        )}
                       </div>
                       {sc.description && (
                         <div className="mobile-land-sculpture-desc">{sc.description}</div>
@@ -2010,7 +2562,15 @@ export default function MobileMapSheet({
             </div>
           )
         ) : mapLoading && displayedLands.length === 0 ? (
-          <div className="card mobile-land-empty-state">Loading nearest lands &amp; sculptures...</div>
+          <LandViewLoadingStage
+            variant="compact"
+            context="nearby-lands"
+            title="Scanning nearby lands"
+            spraySize={52}
+            testId="mobile-map-lands-loading-stage"
+            loaderTestId="mobile-map-lands-spray-loader"
+            ariaLabel="Scanning nearby lands"
+          />
         ) : displayedLands.length === 0 ? (
           <div className="card mobile-land-empty-state">
             {expiringOnly ? (
@@ -2473,23 +3033,35 @@ export default function MobileMapSheet({
                                 : sc.layerRole === 'steward_stage'
                                 ? '🏛️ Stage'
                                 : '🎨 Artwork';
+                              const isScrollFocused = Boolean(
+                                scrollFocusedSculptureId && scrollFocusedSculptureId === sc.id
+                              );
+                              const isScrollFaded = Boolean(
+                                scrollFocusedSculptureId && scrollFocusedSculptureId !== sc.id
+                              );
 
                               return (
                                 <div
                                   key={sc.id}
-                                  className="mobile-land-sculpture-item"
+                                  className={`mobile-land-sculpture-item ${
+                                    isScrollFocused
+                                      ? 'is-scroll-focused'
+                                      : isScrollFaded
+                                      ? 'is-scroll-faded'
+                                      : ''
+                                  }`.trim()}
                                   data-testid="land-sculpture-item"
-                                  onClick={() => {
-                                    markLandSeenById(land.parcelId);
-                                    onSelectSculpture?.(sc);
-                                  }}
+                                  data-sculpture-id={sc.id}
+                                  data-parcel-id={land.parcelId || sc.parcelId || ''}
+                                  data-scroll-focused={isScrollFocused ? 'true' : 'false'}
+                                  data-scroll-faded={isScrollFaded ? 'true' : 'false'}
+                                  onClick={(e) => handleObjectCardActivate(sc, land, e.currentTarget)}
                                   role="button"
                                   tabIndex={0}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter' || e.key === ' ') {
                                       e.preventDefault();
-                                      markLandSeenById(land.parcelId);
-                                      onSelectSculpture?.(sc);
+                                      handleObjectCardActivate(sc, land, e.currentTarget);
                                     }
                                   }}
                                 >
@@ -2656,6 +3228,7 @@ export default function MobileMapSheet({
               )}
           </div>
         )}
+      </div>
       </div>
       )}
     </div>

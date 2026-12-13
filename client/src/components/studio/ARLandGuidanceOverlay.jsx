@@ -87,17 +87,78 @@ export default function ARLandGuidanceOverlay({
   loadState = null,
   hasBottomInspector = true,
   variant = 'default',
-  onPlaceOutsideInstead = null
+  onPlaceOutsideInstead = null,
+  trackingInterference = null,
+  vehicleArMode = false,
+  showWebXrPrompt = false,
+  webxrStarting = false,
+  onStartWebXr = null,
+  onDismissWebXrPrompt = null
 }) {
   const { unitSystem } = useMeasurementUnits(null, resolveLandCoords(land));
   if (!land) return null;
 
   const isReturnDashed = variant === 'return-dashed';
+  const interferenceActive = Boolean(trackingInterference?.active);
+  const interferenceKind = String(trackingInterference?.kind || 'signal');
+  const interferenceLabel = String(trackingInterference?.label || 'Signal interference');
+  const canShowWebXrCta = Boolean(
+    interferenceActive &&
+      showWebXrPrompt &&
+      !vehicleArMode &&
+      typeof onStartWebXr === 'function'
+  );
+  const interferenceBadge = interferenceActive ? (
+    <div className="ar-interference-hold-wrap">
+      <div
+        className="ar-interference-hold-badge"
+        data-testid="ar-interference-hold-badge"
+        data-interference-kind={interferenceKind}
+        role="status"
+      >
+        <span className="ar-interference-hold-dot" aria-hidden="true" />
+        <span className="ar-interference-hold-text">Holding steady · {interferenceLabel}</span>
+      </div>
+      {canShowWebXrCta && (
+        <div
+          className="ar-interference-webxr-row hud-interactive"
+          data-testid="ar-interference-webxr-prompt"
+        >
+          <button
+            type="button"
+            className="ar-interference-webxr-btn"
+            data-testid="ar-interference-webxr-btn"
+            disabled={webxrStarting}
+            onClick={(e) => {
+              e.stopPropagation();
+              onStartWebXr();
+            }}
+          >
+            {webxrStarting ? 'Starting 6-DoF…' : '⚡ Lock 6-DoF ARCore'}
+          </button>
+          {typeof onDismissWebXrPrompt === 'function' && (
+            <button
+              type="button"
+              className="ar-interference-webxr-dismiss"
+              data-testid="ar-interference-webxr-dismiss"
+              aria-label="Dismiss 6-DoF ARCore prompt"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismissWebXrPrompt();
+              }}
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  ) : null;
 
   // Never direct the user to a land they are already physically standing inside!
   if (land.isInside || guidance?.isInside) return null;
 
-  if (land.outOfArRange && !isReturnDashed) {
+  if (land.outOfArRange && !isReturnDashed && !vehicleArMode) {
     const outName = land.displayName || 'Land';
     const outDist = Number.isFinite(Number(land.edgeDistanceMeters ?? land.distanceMeters))
       ? formatDistanceMeters(land.edgeDistanceMeters ?? land.distanceMeters, unitSystem)
@@ -210,6 +271,7 @@ export default function ARLandGuidanceOverlay({
                 <span className="mono ar-guide-angle">{guidance.turnDegrees}°</span>
               )}
             </div>
+            {interferenceBadge}
             {isReturnDashed && typeof onPlaceOutsideInstead === 'function' && (
               <button
                 type="button"
@@ -270,6 +332,7 @@ export default function ARLandGuidanceOverlay({
                 Walk forward into {displayName}
               </span>
             </div>
+            {interferenceBadge}
             {typeof onPlaceOutsideInstead === 'function' && (
               <button
                 type="button"
@@ -306,11 +369,14 @@ export default function ARLandGuidanceOverlay({
             <span className="ar-sharpness-label mono">
               {isLoading
                 ? 'Hydrating 3D…'
+                : vehicleArMode
+                ? '✨ HD · Live Vehicle AR'
                 : tier === 'ultra'
                 ? '✨ Ultra-Sharp'
                 : `${tierLabel} ${sharpnessPct}% · Move closer`}
             </span>
           </div>
+          {interferenceBadge}
         </div>
       )}
     </div>

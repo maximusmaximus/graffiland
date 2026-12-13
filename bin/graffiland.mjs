@@ -99,6 +99,8 @@ async function main() {
           commands: [
             'auth --key <privkey> [--name <name>]',
             'scout [--lat <lat> --lng <lng> --status <open|dormant|awakened|all>]',
+            'intel [lands|land|objects|activities] [--parcel <GLAND-...>] [--lat <lat> --lng <lng> --radius <m>] [--window 24h|7d|30d|all] [--sort popularity_score|irl_visitors|avg_dwell_sec|total_dwell_sec|star_count] [--limit <n>]',
+            'recommend [--lat <lat> --lng <lng> --near <GLAND-...> --radius <m>] [--strategy adjacent_to_popular|high_dwell_hangout|rising_corridor|open_contribution_hubs|awakening_rescue] [--limit <n>]',
             'parcel <GLAND-...|slug>',
             'claim (--parcel <GLAND-...> | --lat <lat> --lng <lng>) [--name ...] [--desc ...]',
             'title --parcel <GLAND-...> --name <name> [--desc <description>]',
@@ -162,6 +164,105 @@ async function main() {
     if (flags.lng) qs.set('lng', flags.lng);
     if (flags.status) qs.set('status', flags.status);
     const res = await fetch(`${apiUrl}/api/lands/scout?${qs.toString()}`);
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+
+  async function resolveOptionalAuthHeaders() {
+    const headers = {};
+    if (flags['pairing-code'] || process.env.GRAFFILAND_PAIRING_CODE) {
+      headers['X-Graffiland-Pairing-Code'] = String(
+        flags['pairing-code'] || process.env.GRAFFILAND_PAIRING_CODE
+      ).trim();
+    }
+    if (flags.token || process.env.GRAFFILAND_AGENT_TOKEN || flags.key || process.env.GRAFFILAND_PRIVATE_KEY) {
+      const auth = await authenticateAgent(apiUrl, flags);
+      const tok = typeof auth === 'string' ? auth : auth.token;
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+    }
+    return headers;
+  }
+
+  if (cmd === 'intel') {
+    const sub = String(positional[0] || (flags.parcel && !flags.lat ? 'land' : 'lands'))
+      .trim()
+      .toLowerCase();
+    const headers = await resolveOptionalAuthHeaders();
+    const qs = new URLSearchParams();
+
+    if (sub === 'land') {
+      const targetParcel = positional[1] || flags.parcel;
+      if (!targetParcel) throw new Error('Provide --parcel <GLAND-...> for `intel land`.');
+      if (flags.window) qs.set('window', flags.window);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(
+        `${apiUrl}/api/lands/${encodeURIComponent(targetParcel)}/analytics${suffix}`,
+        { headers }
+      );
+      console.log(JSON.stringify(await res.json(), null, 2));
+      return;
+    }
+
+    if (sub === 'objects') {
+      if (flags.parcel) qs.set('parcelId', flags.parcel);
+      if (flags.lat) qs.set('lat', flags.lat);
+      if (flags.lng) qs.set('lng', flags.lng);
+      if (flags.radius) qs.set('radiusMeters', flags.radius);
+      if (flags['model-type']) qs.set('modelType', flags['model-type']);
+      if (flags.sort) qs.set('sortBy', flags.sort);
+      if (flags.limit) qs.set('limit', flags.limit);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`${apiUrl}/api/objects/analytics${suffix}`, { headers });
+      console.log(JSON.stringify(await res.json(), null, 2));
+      return;
+    }
+
+    if (sub === 'activities') {
+      if (flags.parcel) qs.set('parcelId', flags.parcel);
+      if (flags.category) qs.set('category', flags.category);
+      if (flags.limit) qs.set('limit', flags.limit);
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`${apiUrl}/api/activities/analytics${suffix}`, { headers });
+      console.log(JSON.stringify(await res.json(), null, 2));
+      return;
+    }
+
+    // Default: `intel` or `intel lands`
+    if (flags.lat) qs.set('lat', flags.lat);
+    if (flags.lng) qs.set('lng', flags.lng);
+    if (flags.radius) qs.set('radiusMeters', flags.radius);
+    if (flags.near) qs.set('nearParcelId', flags.near);
+    if (flags.geohash) qs.set('geohashPrefix', flags.geohash);
+    if (flags.window) qs.set('window', flags.window);
+    if (flags.status) qs.set('status', flags.status);
+    if (flags['min-irl']) qs.set('minIrlVisitors', flags['min-irl']);
+    if (flags['min-dwell']) qs.set('minAvgDwellSec', flags['min-dwell']);
+    if (flags['exclude-high-drift'] === 'true') qs.set('excludeHighDrift', 'true');
+    if (flags['open-art'] === 'true') qs.set('openForPublicArt', 'true');
+    if (flags.sort) qs.set('sortBy', flags.sort);
+    if (flags.order) qs.set('sortOrder', flags.order);
+    if (flags.limit) qs.set('limit', flags.limit);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`${apiUrl}/api/lands/analytics${suffix}`, { headers });
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+
+  if (cmd === 'recommend') {
+    const headers = await resolveOptionalAuthHeaders();
+    const qs = new URLSearchParams();
+    if (flags.lat) qs.set('lat', flags.lat);
+    if (flags.lng) qs.set('lng', flags.lng);
+    if (flags.near || flags.parcel) qs.set('nearParcelId', flags.near || flags.parcel);
+    if (flags.radius) qs.set('radiusMeters', flags.radius);
+    if (flags.strategy) qs.set('strategy', flags.strategy);
+    if (flags.w) qs.set('desiredWidthMeters', flags.w);
+    if (flags.d) qs.set('desiredDepthMeters', flags.d);
+    if (flags.h) qs.set('desiredHeightMeters', flags.h);
+    if (flags['include-high-drift'] === 'true') qs.set('excludeHighDrift', 'false');
+    if (flags.limit) qs.set('limit', flags.limit);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`${apiUrl}/api/lands/recommend-spots${suffix}`, { headers });
     console.log(JSON.stringify(await res.json(), null, 2));
     return;
   }

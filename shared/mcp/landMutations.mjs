@@ -200,10 +200,10 @@ export async function listLandsWithCurations(db) {
         MIN(s.created_at) AS first_at,
         (SELECT COUNT(*) FROM sculpture_chat_boards b
           LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-          WHERE b.sculpture_id = s.parcel_id OR (bs.parcel_id = s.parcel_id AND bs.hidden = 0)) AS chat_initialized,
+          WHERE b.sculpture_id = s.parcel_id OR bs.parcel_id = s.parcel_id) AS chat_initialized,
         (SELECT COUNT(*) FROM sculpture_chat_messages m
           LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
-          WHERE m.sculpture_id = s.parcel_id OR (ms.parcel_id = s.parcel_id AND ms.hidden = 0)) AS chat_message_count,
+          WHERE m.sculpture_id = s.parcel_id OR ms.parcel_id = s.parcel_id) AS chat_message_count,
         COALESCE((SELECT SUM(pb.pin_count) FROM sculpture_pin_batches pb
           LEFT JOIN sculptures ps ON ps.id = pb.sculpture_id
           WHERE pb.sculpture_id = s.parcel_id OR (ps.parcel_id = s.parcel_id AND ps.hidden = 0)), 0) AS chat_pin_count,
@@ -231,10 +231,10 @@ export async function listLandsWithCurations(db) {
       `SELECT lp.*,
         (SELECT COUNT(*) FROM sculpture_chat_boards b
           LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-          WHERE b.sculpture_id = lp.parcel_id OR (bs.parcel_id = lp.parcel_id AND bs.hidden = 0)) AS chat_initialized,
+          WHERE b.sculpture_id = lp.parcel_id OR bs.parcel_id = lp.parcel_id) AS chat_initialized,
         (SELECT COUNT(*) FROM sculpture_chat_messages m
           LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
-          WHERE m.sculpture_id = lp.parcel_id OR (ms.parcel_id = lp.parcel_id AND ms.hidden = 0)) AS chat_message_count,
+          WHERE m.sculpture_id = lp.parcel_id OR ms.parcel_id = lp.parcel_id) AS chat_message_count,
         COALESCE((SELECT SUM(pb.pin_count) FROM sculpture_pin_batches pb
           LEFT JOIN sculptures ps ON ps.id = pb.sculpture_id
           WHERE pb.sculpture_id = lp.parcel_id OR (ps.parcel_id = lp.parcel_id AND ps.hidden = 0)), 0) AS chat_pin_count,

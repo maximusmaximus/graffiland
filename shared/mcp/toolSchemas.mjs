@@ -487,7 +487,7 @@ export const MCP_TOOLS = [
   {
     name: 'scout_lands',
     description:
-      'Scout open real-world spots ready for new Land, dormant parcels needing IRL human First-Spark awakening, and active awakened lands near coordinates.',
+      'Scout open real-world spots ready for new Land, dormant parcels needing IRL human First-Spark awakening, and active awakened lands near coordinates — enriched with privacy-safe popularityScore, IRL/Web visitor counts, average dwell time, stars, and AR drift risk.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -573,7 +573,7 @@ export const MCP_TOOLS = [
   {
     name: 'get_land_telemetry',
     description:
-      'Read live Virtual Land stewardship metrics, 72-hour agent lease / 28-day human inactivity status, quest completions, qualified IRL human contributors, and 5%/3%/2% revenue split totals.',
+      'Read live Virtual Land stewardship metrics, 72-hour agent lease / 28-day human inactivity status, quest completions, qualified IRL human contributors, 5%/3%/2% revenue split totals, AND full engagement analytics (IRL/Web visitors, dwell time, popularityScore, stars, shares, snapshots, chat velocity, and AR drift health).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1131,6 +1131,141 @@ export const MCP_TOOLS = [
           type: 'boolean',
           description: 'Include zero-PII DR backup & weekly restore drill metadata (default true).'
         }
+      }
+    }
+  },
+  {
+    name: 'query_lands_analytics',
+    description:
+      'Query sophisticated privacy-safe (k-anonymized, zero-PII) analytics across Virtual Lands to discover popular areas, IRL vs Web visitor counts, total/average/median/p75 dwell time, bounce & engaged rates, 7-day momentum, stars, shares, snapshots, chat velocity, activity plays, trigger fires, DAO/economy state, and coarse AR tracking drift health. Works anonymously (public compact tier, limit <= 25) or authenticated/paired (full breakdowns & peak hours, limit <= 100).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        geo: {
+          type: 'object',
+          description: 'Optional spatial scope: { lat, lng, radiusMeters, bbox: { minLat, maxLat, minLng, maxLng }, geohashPrefix, nearParcelId }.'
+        },
+        lat: { type: 'number', description: 'Optional center latitude shorthand.' },
+        lng: { type: 'number', description: 'Optional center longitude shorthand.' },
+        radiusMeters: { type: 'number', description: 'Optional radius in meters (default 5000 when lat/lng given).' },
+        geohashPrefix: { type: 'string', description: 'Optional geohash prefix filter.' },
+        nearParcelId: { type: 'string', description: 'Optional reference parcel ID to measure distances from.' },
+        window: {
+          type: 'string',
+          enum: ['24h', '7d', '30d', 'all'],
+          description: 'Time window for visitor and dwell-time aggregation (default 30d).'
+        },
+        filters: {
+          type: 'object',
+          description: 'Optional filters: { minIrlVisitors, minTotalVisitors, minAvgDwellSec, hasActiveActivities, hasOpenQuests, openForPublicArt, daoEligible, excludeHighDrift, status }.'
+        },
+        sortBy: {
+          type: 'string',
+          enum: [
+            'popularity_score',
+            'irl_visitors',
+            'unique_visitors',
+            'total_dwell_sec',
+            'avg_dwell_sec',
+            'momentum_7d',
+            'star_count',
+            'share_count',
+            'activity_plays',
+            'trigger_fires',
+            'chat_velocity',
+            'distance'
+          ],
+          description: 'Ranking metric (default popularity_score).'
+        },
+        sortOrder: { type: 'string', enum: ['desc', 'asc'] },
+        include: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['visitors', 'dwell', 'social', 'interactive', 'economy', 'spatial', 'ar_health']
+          },
+          description: 'Optional subset of metric sections to include.'
+        },
+        limit: { type: 'integer', description: 'Max lands returned (<= 25 public, <= 100 authenticated).' },
+        offset: { type: 'integer', description: 'Pagination offset.' }
+      }
+    }
+  },
+  {
+    name: 'recommend_land_spots',
+    description:
+      'Recommend collision-checked open claimable land spots near high-traffic or high-dwell Virtual Lands (or existing open contribution hubs / dormant 72h awakening-rescue targets). Scores each candidate on foot-traffic gravity, dwell gravity, 7-day momentum, coarse AR drift signal quality, and 72-hour First-Spark survival probability, returning ready-to-use claim_land coordinates.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lat: { type: 'number', description: 'Optional search center latitude.' },
+        lng: { type: 'number', description: 'Optional search center longitude.' },
+        nearParcelId: { type: 'string', description: 'Optional anchor parcel ID to search around.' },
+        radiusMeters: { type: 'number', description: 'Search radius in meters (default 500, max 25000).' },
+        strategy: {
+          type: 'string',
+          enum: [
+            'adjacent_to_popular',
+            'high_dwell_hangout',
+            'rising_corridor',
+            'open_contribution_hubs',
+            'awakening_rescue'
+          ],
+          description: 'Placement strategy (default adjacent_to_popular).'
+        },
+        desiredWidthMeters: { type: 'number', description: 'Desired land footprint width in meters (default 14).' },
+        desiredDepthMeters: { type: 'number', description: 'Desired land footprint depth in meters (default 14).' },
+        desiredHeightMeters: { type: 'number', description: 'Desired land height in meters (default 18).' },
+        excludeHighDrift: { type: 'boolean', description: 'Skip high magnetic-drift geohash_6 cells (default true).' },
+        limit: { type: 'integer', description: 'Max recommendations (<= 10 public, <= 25 authenticated).' }
+      }
+    }
+  },
+  {
+    name: 'query_land_objects_analytics',
+    description:
+      'Query per-object 3D sculpture/model engagement analytics across a Land or region: inspect views, unique inspectors (k-anonymized), average inspect dwell time, snapshots, shares, chat count, attached triggers & fire counts, attached links, asset size, and average client load time in ms.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string', description: 'Optional Virtual Land parcel ID filter.' },
+        lat: { type: 'number' },
+        lng: { type: 'number' },
+        radiusMeters: { type: 'number' },
+        modelType: {
+          type: 'string',
+          enum: ['all', 'voxel', 'glb', 'gltf', 'obj', 'stl', 'ply'],
+          description: 'Filter by voxel vs 3D mesh format (default all).'
+        },
+        hasTriggers: { type: 'boolean' },
+        hasLinks: { type: 'boolean' },
+        sortBy: {
+          type: 'string',
+          enum: [
+            'engagement_score',
+            'inspect_views',
+            'avg_dwell_sec',
+            'snapshots',
+            'shares',
+            'trigger_fires',
+            'voxel_count',
+            'newest'
+          ]
+        },
+        limit: { type: 'integer', description: 'Max objects returned (<= 25 public, <= 100 authenticated).' }
+      }
+    }
+  },
+  {
+    name: 'query_activity_analytics',
+    description:
+      'Query interactive action analytics across Activities (plays, completion rate %, avg completion time, top drop-off step), Triggers (fire counts 7d/all, fire rate per land visit, secret unlock success rate), Links & Portal Traffic Graph (cross-land portal clicks), Quests (fill rate, bounties), Physical Consensus Keys (multi-camera success rate), and Transport requests.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string', description: 'Optional Virtual Land parcel ID filter (omit for global summary).' },
+        category: { type: 'string', description: 'Optional activity category filter.' },
+        limit: { type: 'integer', description: 'Max items per category (<= 25 public, <= 100 authenticated).' }
       }
     }
   }

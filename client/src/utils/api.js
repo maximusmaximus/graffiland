@@ -361,44 +361,115 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ hidden, reason })
     }),
+  getChatKeyBackup: () => request('/api/chat/key-backup'),
+  saveChatKeyBackup: (payload) =>
+    request('/api/chat/key-backup', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  deleteChatKeyBackup: () =>
+    request('/api/chat/key-backup', {
+      method: 'DELETE'
+    }),
+  initLandChat: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/init`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  updateLandChatClue: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/clue`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  enterLandChat: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/enter`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  requestLandChatGrant: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/request-grant`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  claimClueLandChatGrant: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/claim-grant`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  listLandPendingGrants: (landId) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/pending-grants`),
+  submitLandChatGrant: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/grants`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  postLandChatMessage: (landId, payload) =>
+    request(`/api/lands/${encodeURIComponent(landId)}/chat/messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  // Backward-compatible aliases (route to Land endpoints when given a GLAND-* parcel ID)
   initSculptureChat: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/init`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/init`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   updateSculptureChatClue: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/clue`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/clue`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   enterSculptureChat: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/enter`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/enter`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   requestSculptureChatGrant: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/request-grant`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/request-grant`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   claimClueChatGrant: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/claim-grant`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/claim-grant`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   listPendingChatGrants: () => request('/api/chat/pending-grants'),
   listSculpturePendingGrants: (id) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/pending-grants`),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/pending-grants`
+    ),
   submitSculptureChatGrant: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/grants`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/grants`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   postSculptureChatMessage: (id, payload) =>
-    request(`/api/sculptures/${encodeURIComponent(id)}/chat/messages`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    request(
+      `/api/${/^GLAND-/i.test(String(id || '')) ? 'lands' : 'sculptures'}/${encodeURIComponent(id)}/chat/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
   getAgentSpec: () => request('/api/agent/spec'),
   createAgentSession: (payload) =>
     request('/api/agent/sessions', { method: 'POST', body: JSON.stringify(payload) }),
@@ -514,6 +585,152 @@ export const api = {
         ...(Number.isFinite(Number(lng)) ? { lng: Number(lng) } : {})
       })
     });
+  },
+  recordLandEngagementHeartbeat: (
+    parcelId,
+    {
+      sessionId = '',
+      visitMode = 'web_3d',
+      entrySource = 'direct',
+      deltaMs = 0,
+      interactionsDelta = 0,
+      lat = null,
+      lng = null,
+      useBeacon = false
+    } = {}
+  ) => {
+    let resolvedSessionId = String(sessionId || '').trim();
+    if (!resolvedSessionId) {
+      try {
+        const key = 'graffiland_view_session_id';
+        resolvedSessionId = window.sessionStorage?.getItem(key) || '';
+        if (!resolvedSessionId) {
+          resolvedSessionId =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID().replace(/-/g, '')
+              : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+          window.sessionStorage?.setItem(key, resolvedSessionId);
+        }
+      } catch {
+        resolvedSessionId = `${Date.now().toString(36)}hb`;
+      }
+    }
+    const payload = {
+      sessionId: resolvedSessionId,
+      visitMode,
+      entrySource,
+      deltaMs: Math.max(0, Math.round(Number(deltaMs || 0))),
+      interactionsDelta: Math.max(0, Math.round(Number(interactionsDelta || 0))),
+      ...(Number.isFinite(Number(lat)) ? { lat: Number(lat) } : {}),
+      ...(Number.isFinite(Number(lng)) ? { lng: Number(lng) } : {})
+    };
+    const path = `/api/lands/${encodeURIComponent(parcelId)}/engagement/heartbeat`;
+    if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      try {
+        const url = `${API_BASE}${path}`;
+        const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+        if (navigator.sendBeacon(url, blob)) {
+          return Promise.resolve({ ok: true, beacon: true });
+        }
+      } catch {
+        // Fallback to keepalive fetch below
+      }
+    }
+    return request(path, {
+      method: 'POST',
+      keepalive: Boolean(useBeacon),
+      body: JSON.stringify(payload)
+    });
+  },
+  recordEntityEngagement: (
+    {
+      entityType = '',
+      entityId = '',
+      parcelId = '',
+      eventKind = 'view',
+      dwellDeltaSec = 0,
+      completionSec = 0,
+      loadTimeMs = 0,
+      dropOffStep = null,
+      targetParcelId = '',
+      useBeacon = false
+    } = {}
+  ) => {
+    let sessionId = '';
+    try {
+      sessionId = window.sessionStorage?.getItem('graffiland_view_session_id') || '';
+    } catch {
+      sessionId = '';
+    }
+    const payload = {
+      entityType,
+      entityId,
+      parcelId,
+      sessionId,
+      eventKind,
+      ...(Number(dwellDeltaSec) > 0 ? { dwellDeltaSec: Number(dwellDeltaSec) } : {}),
+      ...(Number(completionSec) > 0 ? { completionSec: Number(completionSec) } : {}),
+      ...(Number(loadTimeMs) > 0 ? { loadTimeMs: Number(loadTimeMs) } : {}),
+      ...(dropOffStep !== null && dropOffStep !== undefined ? { dropOffStep } : {}),
+      ...(targetParcelId ? { targetParcelId } : {})
+    };
+    if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      try {
+        const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+        if (navigator.sendBeacon(`${API_BASE}/api/engagement/entity`, blob)) {
+          return Promise.resolve({ ok: true, beacon: true });
+        }
+      } catch {
+        // Fallback to fetch
+      }
+    }
+    return request('/api/engagement/entity', {
+      method: 'POST',
+      keepalive: Boolean(useBeacon),
+      body: JSON.stringify(payload)
+    });
+  },
+  queryLandsAnalytics: (params = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v === undefined || v === null || v === '') continue;
+      qs.set(k, Array.isArray(v) ? v.join(',') : String(v));
+    }
+    const q = qs.toString();
+    return request(`/api/lands/analytics${q ? `?${q}` : ''}`);
+  },
+  getSingleLandAnalytics: (parcelId, { window = '30d' } = {}) => {
+    const qs = new URLSearchParams();
+    if (window) qs.set('window', String(window));
+    const q = qs.toString();
+    return request(`/api/lands/${encodeURIComponent(parcelId)}/analytics${q ? `?${q}` : ''}`);
+  },
+  recommendLandSpots: (params = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v === undefined || v === null || v === '') continue;
+      qs.set(k, String(v));
+    }
+    const q = qs.toString();
+    return request(`/api/lands/recommend-spots${q ? `?${q}` : ''}`);
+  },
+  queryLandObjectsAnalytics: (params = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v === undefined || v === null || v === '') continue;
+      qs.set(k, String(v));
+    }
+    const q = qs.toString();
+    return request(`/api/objects/analytics${q ? `?${q}` : ''}`);
+  },
+  queryActivityAnalytics: (params = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v === undefined || v === null || v === '') continue;
+      qs.set(k, String(v));
+    }
+    const q = qs.toString();
+    return request(`/api/activities/analytics${q ? `?${q}` : ''}`);
   },
   validateModelUrl: (payload) =>
     request('/api/models/validate-url', {

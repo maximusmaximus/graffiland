@@ -374,7 +374,11 @@ describe('IsItAgentReady Full Stack — Discovery, Headers, Markdown Negotiation
       }),
       scoutLands: async ({ lat, lng }) => ({ lat, lng, parcels: [] }),
       listParcels: async () => ({ parcels: [] }),
-      getLandDetail: async (id) => ({ parcel: { parcelId: id }, sculptures: [] })
+      getLandDetail: async (id) => ({ parcel: { parcelId: id }, sculptures: [] }),
+      queryLandsAnalytics: async (params) => ({ tier: 'public', params, lands: [] }),
+      recommendLandSpots: async (params) => ({ tier: 'public', strategy: params.strategy || 'adjacent_to_popular', candidates: [] }),
+      queryLandObjectsAnalytics: async () => ({ tier: 'public', objects: [] }),
+      queryActivityAnalytics: async () => ({ tier: 'public', activities: [] })
     };
 
     const cleanup = installWebMcpTools({
@@ -387,7 +391,15 @@ describe('IsItAgentReady Full Stack — Discovery, Headers, Markdown Negotiation
       apiClient: mockApi
     });
 
-    assert.equal(toolsByName.size, 11);
+    assert.equal(toolsByName.size, 15);
+    const analyticsOut = await toolsByName
+      .get('sprayland_query_lands_analytics')
+      .execute({ sortBy: 'popularity_score' });
+    assert.equal(analyticsOut.tier, 'public');
+    const recOut = await toolsByName
+      .get('sprayland_recommend_land_spots')
+      .execute({ strategy: 'high_dwell_hangout' });
+    assert.equal(recOut.strategy, 'high_dwell_hangout');
     const overview = await toolsByName.get('sprayland_get_overview').execute();
     assert.equal(overview.name, 'SPRAY.LAND');
     assert.ok(overview.discovery.mcpServerCard.endsWith('/.well-known/mcp/server-card.json'));
@@ -425,7 +437,7 @@ describe('IsItAgentReady Full Stack — Discovery, Headers, Markdown Negotiation
       },
       apiClient: mockApi
     });
-    assert.equal(provided?.tools?.length, 11);
+    assert.equal(provided?.tools?.length, 15);
     cleanup2();
     assert.equal(cleared, 1);
   });

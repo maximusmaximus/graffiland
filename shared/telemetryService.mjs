@@ -326,6 +326,17 @@ export function summarizeTelemetryRows(rows = []) {
   let helpFrictionTotal = 0;
   let driftEvents = 0;
   let autoRecoveredDrifts = 0;
+  /** @type {Set<string>} */
+  const driftSessions = new Set();
+  const driftByKind = { compass: 0, gps: 0, combined: 0, other: 0 };
+  /** @type {Map<string, number>} */
+  const driftReasonCounts = new Map();
+  /** @type {Map<string, number>} */
+  const driftRecoilBySession = new Map();
+  /** @type {Map<string, { events: number, kinds: Set<string> }>} */
+  const driftHotspotMap = new Map();
+  let driftRawAccSum = 0;
+  let driftRawAccCount = 0;
   let relocAttempts = 0;
   let relocSuccesses = 0;
   let fpsSum = 0;
@@ -402,8 +413,43 @@ export function summarizeTelemetryRows(rows = []) {
       }
     } else if (evName === 'tracking_drift_event') {
       driftEvents += 1;
+      driftSessions.add(sid);
       if (props.auto_recovered_bool === true) {
         autoRecoveredDrifts += 1;
+      }
+      const kindRaw = String(props.kind || '').trim().toLowerCase();
+      if (kindRaw === 'compass' || kindRaw === 'gps' || kindRaw === 'combined') {
+        driftByKind[kindRaw] += 1;
+      } else if (props.magnetic_interference === true && props.gps_interference === true) {
+        driftByKind.combined += 1;
+      } else if (props.magnetic_interference === true) {
+        driftByKind.compass += 1;
+      } else if (props.gps_interference === true) {
+        driftByKind.gps += 1;
+      } else {
+        driftByKind.other += 1;
+      }
+      const reasonRaw = cleanToken(props.reason || kindRaw || 'unknown', 48).toLowerCase() || 'unknown';
+      driftReasonCounts.set(reasonRaw, (driftReasonCounts.get(reasonRaw) || 0) + 1);
+      const recoilCount = Number(props.recoil_rejected_count);
+      if (Number.isFinite(recoilCount) && recoilCount > 0) {
+        const prevMax = driftRecoilBySession.get(sid) || 0;
+        if (recoilCount > prevMax) driftRecoilBySession.set(sid, Math.round(recoilCount));
+      }
+      const rawGpsAcc = Number(props.raw_gps_accuracy_m);
+      if (Number.isFinite(rawGpsAcc) && rawGpsAcc > 0 && rawGpsAcc <= 500) {
+        driftRawAccSum += rawGpsAcc;
+        driftRawAccCount += 1;
+      }
+      const gh6 = sanitizeGeohash6(row.geohash_6 || props.geohash_6 || '');
+      if (gh6) {
+        let spot = driftHotspotMap.get(gh6);
+        if (!spot) {
+          spot = { events: 0, kinds: new Set() };
+          driftHotspotMap.set(gh6, spot);
+        }
+        spot.events += 1;
+        if (kindRaw) spot.kinds.add(kindRaw);
       }
     } else if (evName === 'relocalization_outcome') {
       relocAttempts += 1;
@@ -482,6 +528,23 @@ export function summarizeTelemetryRows(rows = []) {
     .sort((a, b) => b.taps - a.taps)
     .slice(0, 10);
 
+  let recoilRejectedTotal = 0;
+  for (const cnt of driftRecoilBySession.values()) {
+    recoilRejectedTotal += cnt;
+  }
+  const driftByReason = Array.from(driftReasonCounts.entries())
+    .map(([reason, count]) => ({ reason, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+  const driftHotspots = Array.from(driftHotspotMap.entries())
+    .map(([geohash6, info]) => ({
+      geohash6,
+      events: info.events,
+      kinds: Array.from(info.kinds)
+    }))
+    .sort((a, b) => b.events - a.events)
+    .slice(0, 6);
+
   return {
     totalEvents: (rows || []).length,
     totalSessions,
@@ -504,8 +567,15 @@ export function summarizeTelemetryRows(rows = []) {
     topHelpFriction,
     drift: {
       events: driftEvents,
+      affectedSessions: driftSessions.size,
       autoRecovered: autoRecoveredDrifts,
-      autoRecoverPct: roundPct(autoRecoveredDrifts, driftEvents)
+      autoRecoverPct: roundPct(autoRecoveredDrifts, driftEvents),
+      byKind: driftByKind,
+      recoilRejectedTotal,
+      avgRawGpsAccuracyM:
+        driftRawAccCount > 0 ? Math.round((driftRawAccSum / driftRawAccCount) * 10) / 10 : null,
+      byReason: driftByReason,
+      hotspots: driftHotspots
     },
     relocalization: {
       attempts: relocAttempts,
@@ -532,7 +602,7 @@ export async function getTelemetryFunnelSummary(db, { days = TELEMETRY_RAW_RETEN
   try {
     const rows = await db.all(
       `SELECT session_id, event_name, device_class, os_family, browser_family,
-              routed_mode, blocking_sensor, from_state, to_state, duration_ms,
+              routed_mode, blocking_sensor, from_state, to_state, geohash_6, duration_ms,
               numeric_metric, props_json, ts_ms
        FROM client_telemetry_events
        WHERE ts_ms >= ?
@@ -567,7 +637,7 @@ export async function rollupAndPruneTelemetry(
   try {
     const recentRows = await db.all(
       `SELECT session_id, event_name, device_class, os_family, browser_family,
-              routed_mode, blocking_sensor, from_state, to_state, duration_ms,
+              routed_mode, blocking_sensor, from_state, to_state, geohash_6, duration_ms,
               numeric_metric, props_json, ts_ms
        FROM client_telemetry_events
        WHERE ts_ms >= ?

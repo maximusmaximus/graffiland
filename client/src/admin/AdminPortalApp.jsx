@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { decodeCoarseGeohash6 } from '../utils/clientTelemetry.js';
 import {
   adminApi,
   clearAdminStepUpToken,
@@ -817,6 +818,68 @@ export default function AdminPortalApp() {
                       </span>
                     </div>
                   </div>
+                  {overview.clientTelemetry.drift && (
+                    <div
+                      data-testid="admin-portal-drift-telemetry-section"
+                      style={{
+                        marginTop: 12,
+                        padding: 10,
+                        borderRadius: 10,
+                        background: 'rgba(245, 158, 11, 0.08)',
+                        border: '1px solid rgba(251, 191, 36, 0.28)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        fontSize: 12
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <strong style={{ color: '#fde68a' }}>🧭 AR Tracking Interference &amp; Drift</strong>
+                        <span className="adm-pill mono" style={{ background: 'rgba(251, 191, 36, 0.16)', color: '#fde68a' }}>
+                          {fmtNum(overview.clientTelemetry.drift.events)} events ·{' '}
+                          {fmtNum(overview.clientTelemetry.drift.affectedSessions)} sessions
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <span className="adm-pill mono">Compass: {fmtNum(overview.clientTelemetry.drift.byKind?.compass)}</span>
+                        <span className="adm-pill mono">GPS: {fmtNum(overview.clientTelemetry.drift.byKind?.gps)}</span>
+                        <span className="adm-pill mono">Combined: {fmtNum(overview.clientTelemetry.drift.byKind?.combined)}</span>
+                        <span className="adm-pill teal mono">
+                          Recoil Blocked: {fmtNum(overview.clientTelemetry.drift.recoilRejectedTotal)}
+                        </span>
+                      </div>
+                      {overview.clientTelemetry.drift.hotspots?.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                          <span style={{ color: 'var(--muted)' }}>Hotspots (~100m, click to open map):</span>
+                          {overview.clientTelemetry.drift.hotspots.slice(0, 6).map((spot) => {
+                            const decoded = decodeCoarseGeohash6(spot.geohash6);
+                            if (!decoded) {
+                              return (
+                                <span key={spot.geohash6} className="adm-pill mono">
+                                  #{spot.geohash6} ({spot.events})
+                                </span>
+                              );
+                            }
+                            const mapUrl = `https://spray.land/?lat=${encodeURIComponent(decoded.lat)}&lng=${encodeURIComponent(decoded.lng)}&zoom=16.5&hotspot=${encodeURIComponent(spot.geohash6)}`;
+                            return (
+                              <a
+                                key={spot.geohash6}
+                                href={mapUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="adm-pill teal mono"
+                                data-testid={`admin-portal-drift-hotspot-${spot.geohash6}`}
+                                title={`Open drift hotspot #${spot.geohash6} on 2D/3D Map (${decoded.lat.toFixed(4)}, ${decoded.lng.toFixed(4)})`}
+                                style={{ textDecoration: 'none', cursor: 'pointer' }}
+                              >
+                                📍 #{spot.geohash6} ({spot.events}) ↗
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </section>
               )}
 
