@@ -377,16 +377,28 @@ export function useARPreview({
 
   const cameraLands = useMemo(
     () =>
-      findNearbyCameraLands({
-        parcels: mergedCameraParcels,
-        sculptures: nearbySculptures,
-        location,
-        user,
-        ownedParcelIds,
-        maxDistanceMeters: effectiveMaxVisibleMeters,
-        nearThresholdMeters: vehicleArMode ? 120 : 45
-      }),
-    [effectiveMaxVisibleMeters, location, mergedCameraParcels, nearbySculptures, ownedParcelIds, user, vehicleArMode]
+      findNearbyCameraLands(
+        vehicleArMode
+          ? {
+              parcels: mergedCameraParcels,
+              sculptures: nearbySculptures,
+              location,
+              user,
+              ownedParcelIds,
+              maxDistanceMeters: VEHICLE_AR_LOOKAHEAD_METERS,
+              nearThresholdMeters: 120
+            }
+          : {
+              parcels: mergedCameraParcels,
+              sculptures: nearbySculptures,
+              location,
+              user,
+              ownedParcelIds,
+              maxDistanceMeters: AR_MAX_VISIBLE_DISTANCE_METERS,
+              nearThresholdMeters: 45
+            }
+      ),
+    [location, mergedCameraParcels, nearbySculptures, ownedParcelIds, user, vehicleArMode]
   );
 
   // Strict < 300 ft (91.44 m) visibility cutoff: never render lands >= 300 ft away in AR camera view
@@ -774,8 +786,12 @@ export function useARPreview({
       const worldZ = -offset.north + worldOff.south;
       const dist = Math.hypot(worldX, worldZ);
 
-      // Strict < 300 ft (91.44 m) walking AR cutoff; expands to 400 m in Live Vehicle AR HD mode
-      if (!isWithinArCameraVisibilityRange(dist, effectiveMaxVisibleMeters)) {
+      // Strict < 300 ft (91.44 m) walking AR cutoff; expands to 400 m only in Live Vehicle AR HD mode
+      if (!vehicleArMode) {
+        if (!isWithinArCameraVisibilityRange(dist)) {
+          continue;
+        }
+      } else if (!isWithinArCameraVisibilityRange(dist, VEHICLE_AR_LOOKAHEAD_METERS)) {
         continue;
       }
 

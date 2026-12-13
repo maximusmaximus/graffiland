@@ -347,7 +347,7 @@ function ARViewportCanvasInner({
       68,
       Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight),
       0.05,
-      520
+      320
     );
     camera.position.set(0, 0.4, 2.2);
 
@@ -360,7 +360,7 @@ function ARViewportCanvasInner({
       68,
       Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight),
       0.05,
-      520
+      320
     );
     xrRig.add(xrRenderCamera);
     scene.add(xrRig);
@@ -1773,6 +1773,11 @@ function ARViewportCanvasInner({
       let selectedLandLiveDist = null;
       let trackedPrismNodes = [];
       const isVehicleArNow = Boolean(vehicleArModeRef?.current);
+      const desiredFarPlane = isVehicleArNow ? 520 : 320;
+      if (camera.far !== desiredFarPlane) {
+        camera.far = desiredFarPlane;
+        camera.updateProjectionMatrix();
+      }
       const vehicleTargetId = String(vehicleTargetLandIdRef?.current || '');
       const selectedLandId = arSelectedLandIdRef?.current || '';
       const returnGuideId = String(returnGuidanceLandIdRef?.current || '');

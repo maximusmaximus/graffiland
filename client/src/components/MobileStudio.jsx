@@ -2506,10 +2506,10 @@ export default function MobileStudio({
     if (pol.needsGyroTap) {
       pol.enableIosGyro?.();
     }
-    ensureArCameraLive({ reason: 'vehicle_ar_mode' }).catch(() => {});
+    pol.ensureCameraLive?.({ reason: 'vehicle_ar_mode' })?.catch?.(() => {});
     pol.refreshLocationNow?.({ notifyNearby: true });
     ar.loadPublicMapData?.();
-  }, [ar, brush, ensureArCameraLive, pol]);
+  }, [ar, brush, pol]);
 
   const requestEnterVehicleAr = useCallback(() => {
     let alreadyConfirmed = false;
