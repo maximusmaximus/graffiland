@@ -17630,6 +17630,36 @@ button.profile-stat-box.is-interactive.is-active-tab .profile-stat-lbl {
   justify-content: center;
 }
 
+.mobile-map-vehicle-ar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  height: 32px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(14, 116, 144, 0.22);
+  color: #e0f2fe;
+}
+
+.mobile-map-vehicle-ar-btn.is-active {
+  border-color: rgba(0, 245, 212, 0.65);
+  background: rgba(0, 245, 212, 0.2);
+  color: #ccfbf1;
+}
+
+@media (max-width: 375px) {
+  .mobile-map-vehicle-ar-label {
+    display: none;
+  }
+  .mobile-map-vehicle-ar-btn {
+    padding: 0 8px;
+  }
+}
+
 .ar-land-inspector-top {
   display: flex;
   align-items: center;
