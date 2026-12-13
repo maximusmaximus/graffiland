@@ -1344,7 +1344,7 @@ export default function MobileIsometricMap({
       return bPrimary - aPrimary;
     });
 
-    const maxHydrateTargets = visibleHydrateSet.size > 1 ? 10 : 6;
+    const maxHydrateTargets = visibleHydrateSet.size > 1 ? 10 : 16;
     const targets = prioritized
       .filter(
         (sc) =>
@@ -2536,7 +2536,8 @@ export default function MobileIsometricMap({
       visibleParcelIds: visibleParcelIdsRef.current,
       focusedParcelId: primaryPid,
       selectedSculptureId: selectedSculptureIdRef.current || '',
-      focusCoords: liveFocusCoords
+      focusCoords: liveFocusCoords,
+      includeAllFocusedParcelModels: !isOverviewNow
     });
     const threeIdSet = new Set(threeSculptures.map((s) => s.id));
     const sc3d = buildSculptures3DGeoJson(
@@ -3035,9 +3036,9 @@ export default function MobileIsometricMap({
               'fill-extrusion-color': ['get', 'color'],
               'fill-extrusion-height': ['get', 'heightMeters'],
               'fill-extrusion-base': ['get', 'baseMeters'],
-              'fill-extrusion-opacity': threeMounted
-                ? ['case', ['==', ['get', 'inThreeLayer'], 1], 0.001, 0.92]
-                : 0.96,
+              // Keep subtle invisible hit-proxy for click picking when real Three.js layer is active
+              // (never draw stacked GeoJSON block monoliths in place of real 3D models).
+              'fill-extrusion-opacity': threeMounted ? 0.001 : 0.96,
               'fill-extrusion-vertical-gradient': true
             }
           });
