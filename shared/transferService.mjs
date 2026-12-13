@@ -48,9 +48,16 @@ export async function listSculptureTransfers(db, sculptureId) {
 async function getHydratedSculptureRow(db, sculptureId) {
   return db.get(
     `SELECT s.*,
-      (SELECT COUNT(*) FROM sculpture_chat_boards b WHERE b.sculpture_id = s.id) AS chat_initialized,
-      (SELECT COUNT(*) FROM sculpture_chat_messages m WHERE m.sculpture_id = s.id) AS chat_message_count,
-      (SELECT COUNT(*) FROM sculpture_chat_boards b WHERE b.sculpture_id = s.id AND b.clue_prompt != '' AND b.clue_wrapped_json != '') AS chat_has_clue
+      (SELECT COUNT(*) FROM sculpture_chat_boards b
+        LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
+        WHERE b.sculpture_id = s.id OR b.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND bs.parcel_id = s.parcel_id)) AS chat_initialized,
+      (SELECT COUNT(*) FROM sculpture_chat_messages m
+        LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
+        WHERE m.sculpture_id = s.id OR m.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND ms.parcel_id = s.parcel_id)) AS chat_message_count,
+      (SELECT COUNT(*) FROM sculpture_chat_boards b
+        LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
+        WHERE (b.sculpture_id = s.id OR b.sculpture_id = s.parcel_id OR (s.parcel_id != '' AND bs.parcel_id = s.parcel_id))
+          AND b.clue_prompt != '' AND b.clue_wrapped_json != '') AS chat_has_clue
      FROM sculptures s
      WHERE s.id = ?`,
     [sculptureId]

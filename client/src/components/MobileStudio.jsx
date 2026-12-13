@@ -4218,7 +4218,6 @@ export default function MobileStudio({
         try {
           const idObj = await getOrCreateDeviceIdentity(user.id);
           const roomKeyB64 = generateRoomKeyB64();
-          saveLocalRoomKey(user.id, res.sculpture.id, 1, roomKeyB64);
           const { roomKeyCommit } = await computeRoomPossessionProof(
             roomKeyB64,
             res.sculpture.id,
@@ -4244,7 +4243,7 @@ export default function MobileStudio({
               clueAnswer
             });
           }
-          await api.initSculptureChat(res.sculpture.id, {
+          const initRes = await api.initSculptureChat(res.sculpture.id, {
             ownerEcdhPubJwk: idObj.ecdhPublicJwk,
             ownerSignPubJwk: idObj.signPublicJwk,
             ownerPubFp: idObj.pubFingerprint,
@@ -4255,6 +4254,12 @@ export default function MobileStudio({
             clueWrappedJson,
             deviceProfile: { isMobile: true }
           });
+          const confirmedBoardId = initRes?.boardId || initRes?.board?.sculptureId || res.sculpture.id;
+          const confirmedEpoch = Number(initRes?.board?.keyEpoch || 1);
+          const serverCommit = String(initRes?.board?.roomKeyCommit || '').toLowerCase();
+          if (!serverCommit || serverCommit === roomKeyCommit.toLowerCase()) {
+            saveLocalRoomKey(user.id, confirmedBoardId, confirmedEpoch, roomKeyB64);
+          }
         } catch {
           // Non-blocking
         }

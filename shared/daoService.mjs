@@ -155,7 +155,7 @@ export async function resolveEligibleDaoParticipants(
           `SELECT m.sender_sub AS user_sub, MIN(m.created_at) AS first_seen_at
            FROM sculpture_chat_messages m
            LEFT JOIN sculptures s ON s.id = m.sculpture_id
-           WHERE (m.sculpture_id = ? OR (s.parcel_id = ? AND s.hidden = 0))
+           WHERE (m.sculpture_id = ? OR s.parcel_id = ?)
              AND m.sender_sub != '' AND m.sender_sub NOT LIKE 'agent:%'
            GROUP BY m.sender_sub`,
           [cleanParcelId, cleanParcelId]
@@ -167,7 +167,7 @@ export async function resolveEligibleDaoParticipants(
            FROM sculpture_chat_grants g
            LEFT JOIN sculptures s ON s.id = g.sculpture_id
            WHERE g.status = 'granted'
-             AND (g.sculpture_id = ? OR (s.parcel_id = ? AND s.hidden = 0))
+             AND (g.sculpture_id = ? OR s.parcel_id = ?)
              AND g.requester_sub != '' AND g.requester_sub NOT LIKE 'agent:%'
            GROUP BY g.requester_sub`,
           [cleanParcelId, cleanParcelId]

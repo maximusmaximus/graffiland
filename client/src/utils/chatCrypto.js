@@ -5,9 +5,166 @@ import {
 
 const ID_PREFIX = 'graffiland_e2ee_id_v1_';
 const ROOM_PREFIX = 'graffiland_e2ee_room_v1_';
+const IDB_NAME = 'graffiland_e2ee_vault_v1';
+const IDB_STORE = 'kv';
 
 const textEnc = new TextEncoder();
 const textDec = new TextDecoder();
+
+let idbOpenPromise = null;
+let persistRequested = false;
+
+function requestDurableBrowserStorage() {
+  if (persistRequested) return;
+  persistRequested = true;
+  try {
+    if (
+      typeof globalThis.navigator !== 'undefined' &&
+      globalThis.navigator?.storage &&
+      typeof globalThis.navigator.storage.persist === 'function'
+    ) {
+      globalThis.navigator.storage.persist().catch(() => {});
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+function withIdbTimeout(promise, fallbackValue, timeoutMs = 2000) {
+  let timer = null;
+  return Promise.race([
+    promise.finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(fallbackValue), timeoutMs);
+      if (typeof timer?.unref === 'function') timer.unref();
+    })
+  ]);
+}
+
+function openE2eeVaultDb() {
+  if (typeof globalThis.indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbOpenPromise) return idbOpenPromise;
+  idbOpenPromise = withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const req = globalThis.indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          try {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) {
+              db.createObjectStore(IDB_STORE);
+            }
+          } catch {
+            // ignore upgrade errors
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => {
+          idbOpenPromise = null;
+          resolve(null);
+        };
+        req.onblocked = () => {
+          idbOpenPromise = null;
+          resolve(null);
+        };
+      } catch {
+        idbOpenPromise = null;
+        resolve(null);
+      }
+    }),
+    null
+  );
+  return idbOpenPromise;
+}
+
+async function idbGetItem(key) {
+  const db = await openE2eeVaultDb();
+  if (!db) return null;
+  return withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(key);
+        req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    }),
+    null
+  );
+}
+
+async function idbSetItem(key, val) {
+  requestDurableBrowserStorage();
+  const db = await openE2eeVaultDb();
+  if (!db) return false;
+  return withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(String(val), key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    }),
+    false
+  );
+}
+
+async function idbRemoveItem(key) {
+  const db = await openE2eeVaultDb();
+  if (!db) return false;
+  return withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    }),
+    false
+  );
+}
+
+async function idbListEntriesByPrefix(prefix) {
+  const db = await openE2eeVaultDb();
+  if (!db) return [];
+  return withIdbTimeout(
+    new Promise((resolve) => {
+      try {
+        const out = [];
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve(out);
+            return;
+          }
+          const k = String(cursor.key || '');
+          if (k.startsWith(prefix) && typeof cursor.value === 'string' && cursor.value) {
+            out.push([k, cursor.value]);
+          }
+          cursor.continue();
+        };
+        req.onerror = () => resolve(out);
+      } catch {
+        resolve([]);
+      }
+    }),
+    []
+  );
+}
 
 function bytesToB64(buf) {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
@@ -97,7 +254,24 @@ export async function getOrCreateDeviceIdentity(userId) {
   const existing = store.getItem(key);
   if (existing) {
     try {
-      return await hydrateIdentity(JSON.parse(existing));
+      const hydrated = await hydrateIdentity(JSON.parse(existing));
+      idbSetItem(key, existing).catch(() => {});
+      return hydrated;
+    } catch {
+      // fall through to IndexedDB recovery before regenerating
+    }
+  }
+
+  const fromIdb = await idbGetItem(key);
+  if (fromIdb) {
+    try {
+      const hydrated = await hydrateIdentity(JSON.parse(fromIdb));
+      try {
+        store.setItem(key, fromIdb);
+      } catch {
+        // ignore storage quota error
+      }
+      return hydrated;
     } catch {
       // regenerate corrupted identity
     }
@@ -127,7 +301,13 @@ export async function getOrCreateDeviceIdentity(userId) {
     signPublicJwk,
     pubFingerprint
   };
-  store.setItem(key, JSON.stringify(record));
+  const serialized = JSON.stringify(record);
+  try {
+    store.setItem(key, serialized);
+  } catch {
+    // ignore localStorage quota error
+  }
+  await idbSetItem(key, serialized).catch(() => {});
   return hydrateIdentity(record);
 }
 
@@ -150,11 +330,45 @@ export function generateRoomKeyB64() {
 }
 
 export function saveLocalRoomKey(userId, sculptureId, keyEpoch, roomKeyB64) {
-  getStorage().setItem(`${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`, roomKeyB64);
+  const key = `${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`;
+  try {
+    getStorage().setItem(key, roomKeyB64);
+  } catch {
+    // ignore localStorage quota error
+  }
+  idbSetItem(key, roomKeyB64).catch(() => {});
+}
+
+export function removeLocalRoomKey(userId, sculptureId, keyEpoch = 1) {
+  const key = `${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`;
+  try {
+    getStorage().removeItem(key);
+  } catch {
+    // ignore
+  }
+  idbRemoveItem(key).catch(() => {});
 }
 
 export function loadLocalRoomKey(userId, sculptureId, keyEpoch = 1) {
   return getStorage().getItem(`${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`) || '';
+}
+
+export async function loadLocalRoomKeyAsync(userId, sculptureId, keyEpoch = 1) {
+  const key = `${ROOM_PREFIX}${userId}_${sculptureId}_${keyEpoch}`;
+  const fromLocal = getStorage().getItem(key) || '';
+  if (fromLocal) {
+    idbSetItem(key, fromLocal).catch(() => {});
+    return fromLocal;
+  }
+  const fromIdb = (await idbGetItem(key)) || '';
+  if (fromIdb) {
+    try {
+      getStorage().setItem(key, fromIdb);
+    } catch {
+      // ignore
+    }
+  }
+  return fromIdb;
 }
 
 export function listAllLocalRoomKeysForUser(userId) {
@@ -184,6 +398,33 @@ export function listAllLocalRoomKeysForUser(userId) {
     }
   }
   return found;
+}
+
+export async function listAllLocalRoomKeysForUserAsync(userId) {
+  const prefix = `${ROOM_PREFIX}${userId}_`;
+  const byKey = new Map();
+  for (const item of listAllLocalRoomKeysForUser(userId)) {
+    byKey.set(`${item.sculptureId}:${item.keyEpoch}`, item);
+  }
+  const idbEntries = await idbListEntriesByPrefix(prefix);
+  const store = getStorage();
+  for (const [k, val] of idbEntries) {
+    const rest = k.slice(prefix.length);
+    const lastUnderscore = rest.lastIndexOf('_');
+    if (lastUnderscore <= 0 || !val) continue;
+    const sculptureId = rest.slice(0, lastUnderscore);
+    const keyEpoch = Number(rest.slice(lastUnderscore + 1)) || 1;
+    const mapKey = `${sculptureId}:${keyEpoch}`;
+    if (!byKey.has(mapKey)) {
+      byKey.set(mapKey, { sculptureId, keyEpoch, roomKeyB64: val });
+      try {
+        store.setItem(k, val);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return Array.from(byKey.values());
 }
 
 /**

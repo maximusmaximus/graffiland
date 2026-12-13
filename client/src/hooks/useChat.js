@@ -19,7 +19,7 @@ import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
   decryptPinnedIpfsBatch,
   getOrCreateDeviceIdentity,
-  loadLocalRoomKey,
+  loadLocalRoomKeyAsync,
   signParcelPresenceProof,
   signSightProof,
   wrapRoomKeyForRecipient
@@ -60,9 +60,13 @@ export function useChat({
   useEffect(() => {
     if (!user?.id) return undefined;
     let active = true;
+    let lastCheckedAt = 0;
     async function processPending() {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (getActionCooldown('chat_admin').active || getActionCooldown('global').active) return;
+      const nowMs = Date.now();
+      if (nowMs - lastCheckedAt < 12000) return;
+      lastCheckedAt = nowMs;
       try {
         const res = await api.listPendingChatGrants();
         const grants = res.grants || [];
@@ -72,7 +76,11 @@ export function useChat({
           if (!active) break;
           if (getActionCooldown('chat_admin').active || getActionCooldown('global').active) break;
           if (reqGrant.sightDistanceM > 75 || reqGrant.sightScore < 45) continue;
-          const roomKeyB64 = loadLocalRoomKey(user.id, reqGrant.sculptureId, reqGrant.keyEpoch);
+          const roomKeyB64 = await loadLocalRoomKeyAsync(
+            user.id,
+            reqGrant.sculptureId,
+            reqGrant.keyEpoch
+          );
           if (!roomKeyB64) continue;
           const { wrappedKeyJson, grantSig } = await wrapRoomKeyForRecipient({
             roomKeyB64,
@@ -94,12 +102,23 @@ export function useChat({
         // non-blocking background auto-grant
       }
     }
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        processPending();
+      }
+    };
     const initTimer = setTimeout(processPending, 1800);
     const intervalId = setInterval(processPending, CHAT_PENDING_GRANTS_POLL_MS);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
     return () => {
       active = false;
       clearTimeout(initTimer);
       clearInterval(intervalId);
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
     };
   }, [user?.id]);
 
