@@ -14,6 +14,7 @@
 
 export const SCROLL_SPOTLIGHT_TOP_RETURN_PX = 28;
 export const SCROLL_EDGE_FADE_THRESHOLD_PX = 6;
+export const SCROLL_RETURN_ALL_PILL_MIN_TOP_PX = 96;
 
 /**
  * Computes whether the scroll container has overflow above or below the current fold
@@ -149,3 +150,70 @@ export function filterIsolatedFocusedSculptures(
   const matched = list.filter((sc) => sc && String(sc.id || '').trim() === targetId);
   return matched.length > 0 ? matched : list;
 }
+
+/**
+ * Returns true when the floating 1-tap "↑ All objects" return pill should show
+ * at the top of the bottom scroll list (user is actively focusing an object and
+ * has scrolled deep enough that the top Land overview bar is out of view).
+ */
+export function shouldShowReturnToAllObjectsPill({
+  scrollTop = 0,
+  focusedSculptureId = '',
+  minScrollTopPx = SCROLL_RETURN_ALL_PILL_MIN_TOP_PX
+} = {}) {
+  const top = Math.max(0, Number(scrollTop) || 0);
+  const thresh = Math.max(
+    SCROLL_SPOTLIGHT_TOP_RETURN_PX + 1,
+    Number(minScrollTopPx) || SCROLL_RETURN_ALL_PILL_MIN_TOP_PX
+  );
+  return Boolean(String(focusedSculptureId || '').trim()) && top >= thresh;
+}
+
+/**
+ * Decides what tapping an object card should do:
+ * - If scroll-spotlight is active and the tapped card is currently FADED (not the
+ *   targeted card), first tap centers & previews that object in 3D ('focus-preview').
+ * - Otherwise (tapping the already-focused card, or tapping any unfaded card at the
+ *   top Land overview), open full sculpture details immediately ('open-details').
+ */
+export function resolveObjectCardTapAction({
+  sculptureId = '',
+  scrollFocusedSculptureId = ''
+} = {}) {
+  const scId = String(sculptureId || '').trim();
+  const focusedId = String(scrollFocusedSculptureId || '').trim();
+  if (focusedId && scId && focusedId !== scId) {
+    return 'focus-preview';
+  }
+  return 'open-details';
+}
+
+/**
+ * Computes the exact scrollTop needed to center a tapped card vertically inside the
+ * bottom scroll list while staying safely below the top Land-overview return threshold
+ * (so tapping the first card while scrolled never accidentally resets out of object focus).
+ */
+export function computeCenteredCardScrollTop({
+  containerScrollTop = 0,
+  containerTop = 0,
+  containerHeight = 0,
+  itemTop = 0,
+  itemHeight = 0,
+  maxScrollTop = Infinity,
+  minFocusedScrollTop = SCROLL_SPOTLIGHT_TOP_RETURN_PX + 8
+} = {}) {
+  const curScroll = Math.max(0, Number(containerScrollTop) || 0);
+  const cTop = Number(containerTop) || 0;
+  const cHeight = Math.max(0, Number(containerHeight) || 0);
+  const iTop = Number(itemTop) || 0;
+  const iHeight = Math.max(0, Number(itemHeight) || 0);
+  const maxTop = Number.isFinite(Number(maxScrollTop))
+    ? Math.max(0, Number(maxScrollTop))
+    : Infinity;
+  const minFloor = Math.min(maxTop, Math.max(0, Number(minFocusedScrollTop) || 0));
+
+  const itemCenterInContent = curScroll + (iTop - cTop) + iHeight * 0.5;
+  const idealScrollTop = Math.round(itemCenterInContent - cHeight * 0.5);
+  return Math.max(minFloor, Math.min(maxTop, idealScrollTop));
+}
+

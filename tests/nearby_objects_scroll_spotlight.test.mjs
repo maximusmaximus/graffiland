@@ -11,10 +11,14 @@ import {
   resolveParcelVolume
 } from '../client/src/utils/landPreviewHelpers.js';
 import {
+  computeCenteredCardScrollTop,
   computeScrollEdgeFadeState,
   filterIsolatedFocusedSculptures,
+  resolveObjectCardTapAction,
   resolveScrollSpotlightState,
-  SCROLL_SPOTLIGHT_TOP_RETURN_PX
+  SCROLL_RETURN_ALL_PILL_MIN_TOP_PX,
+  SCROLL_SPOTLIGHT_TOP_RETURN_PX,
+  shouldShowReturnToAllObjectsPill
 } from '../client/src/utils/nearbyScrollSpotlight.js';
 
 const ROOT = process.cwd();
@@ -530,5 +534,207 @@ describe('Nearby Objects Scroll Spotlight, Tight 3D Object Framing & Label Isola
     assert.match(isoSrc, /filterIsolatedFocusedSculptures/);
     assert.match(isoSrc, /const secondaryLabelsToDraw = isIsolating \? \[\] : pendingLabels;/);
     assert.match(isoSrc, /arrows=\{isIsolatingFocusedSculpture \? \[\] : neighborArrows\}/);
+    assert.match(css, /\.mobile-map-return-all-pill/);
+    assert.match(css, /\.mobile-scroll-focus-cue/);
+  });
+
+  test('5. Pure helpers govern floating return-to-all pill visibility, two-tap faded card decisions, and centered card scroll math', () => {
+    // Return-to-all pill only shows once scrolled past min threshold while focusing an object
+    assert.equal(
+      shouldShowReturnToAllObjectsPill({ scrollTop: 0, focusedSculptureId: '' }),
+      false
+    );
+    assert.equal(
+      shouldShowReturnToAllObjectsPill({
+        scrollTop: SCROLL_RETURN_ALL_PILL_MIN_TOP_PX - 10,
+        focusedSculptureId: 'sc-1'
+      }),
+      false
+    );
+    assert.equal(
+      shouldShowReturnToAllObjectsPill({
+        scrollTop: SCROLL_RETURN_ALL_PILL_MIN_TOP_PX,
+        focusedSculptureId: ''
+      }),
+      false
+    );
+    assert.equal(
+      shouldShowReturnToAllObjectsPill({
+        scrollTop: SCROLL_RETURN_ALL_PILL_MIN_TOP_PX,
+        focusedSculptureId: 'sc-1'
+      }),
+      true
+    );
+
+    // Two-tap faded card decision
+    assert.equal(
+      resolveObjectCardTapAction({ sculptureId: 'sc-1', scrollFocusedSculptureId: '' }),
+      'open-details',
+      'At top overview (no faded cards), first tap opens details immediately'
+    );
+    assert.equal(
+      resolveObjectCardTapAction({ sculptureId: 'sc-2', scrollFocusedSculptureId: 'sc-1' }),
+      'focus-preview',
+      'Tapping a faded card centers and previews it in 3D first'
+    );
+    assert.equal(
+      resolveObjectCardTapAction({ sculptureId: 'sc-2', scrollFocusedSculptureId: 'sc-2' }),
+      'open-details',
+      'Second tap on the focused card opens full details'
+    );
+
+    // Centered scroll math clamps safely above top Land-overview return threshold
+    const card0Top = computeCenteredCardScrollTop({
+      containerScrollTop: 140,
+      containerTop: 500,
+      containerHeight: 240,
+      itemTop: 500 + 100 - 140,
+      itemHeight: 98,
+      maxScrollTop: 340
+    });
+    assert.ok(
+      card0Top >= SCROLL_SPOTLIGHT_TOP_RETURN_PX + 8,
+      `Centering card 0 must stay inside spotlight zone (${card0Top})`
+    );
+    const card2Top = computeCenteredCardScrollTop({
+      containerScrollTop: 140,
+      containerTop: 500,
+      containerHeight: 240,
+      itemTop: 500 + 320 - 140,
+      itemHeight: 98,
+      maxScrollTop: 340
+    });
+    assert.equal(card2Top, 249);
+  });
+
+  test('6. MobileMapSheet shows floating 1-tap "↑ All objects" pill when scrolled deep and supports two-tap faded card preview', async () => {
+    const { default: MobileMapSheet } = await loadJsx(
+      'client/src/components/studio/MobileMapSheet.jsx'
+    );
+
+    const stibblez = makeParcel('GLAND-STIBBLEZ', 'Stibblez Land', { lat: 39.7285, lng: -121.8375 });
+    const burgery = makeParcel('GLAND-BURGERY', 'BURGERY Bridge', { lat: 39.7289, lng: -121.8371 });
+    const sculptures = [
+      makeSculpture('sc-bunny', 'Bunny Wailer-Leaf', {
+        parcelId: 'GLAND-STIBBLEZ',
+        dx: -2,
+        dz: 1,
+        distanceMeters: 7
+      }),
+      makeSculpture('sc-live-demo', 'Live demo', {
+        parcelId: 'GLAND-STIBBLEZ',
+        dx: 2,
+        dz: -1,
+        distanceMeters: 7.5
+      }),
+      makeSculpture('sc-big-cheese', 'Big cheese', {
+        parcelId: 'GLAND-STIBBLEZ',
+        dx: 0,
+        dz: 3,
+        distanceMeters: 8
+      }),
+      makeSculpture('sc-burgery-1', 'Burger Monument', {
+        parcelId: 'GLAND-BURGERY',
+        lat: 39.7289,
+        lng: -121.8371,
+        distanceMeters: 34
+      })
+    ];
+
+    const openedIds = [];
+    const view = RTL.render(
+      React.createElement(MobileMapSheet, {
+        location: { lat: 39.7285, lng: -121.8375, accuracy: 8 },
+        areaFilterMode: 'nearby',
+        mapParcels: [stibblez, burgery],
+        displayedMapSculptures: sculptures,
+        areaSculpturesSorted: sculptures,
+        initialListTab: 'objects',
+        onSelectSculpture: (sc) => {
+          if (sc?.id) openedIds.push(sc.id);
+        },
+        onClose: () => {}
+      })
+    );
+
+    const listEl = view.getByTestId('mobile-nearest-lands-list');
+    const mapEl = view.getByTestId('mobile-iso-3d-map');
+    const cards = view.getAllByTestId('nearby-object-item');
+
+    let mockScrollTop = 0;
+    Object.defineProperty(listEl, 'scrollTop', {
+      configurable: true,
+      get: () => mockScrollTop,
+      set: (v) => {
+        mockScrollTop = Number(v) || 0;
+      }
+    });
+    listEl.scrollTo = ({ top } = {}) => {
+      mockScrollTop = Number(top) || 0;
+    };
+    Object.defineProperty(listEl, 'clientHeight', { configurable: true, value: 240 });
+    Object.defineProperty(listEl, 'scrollHeight', { configurable: true, value: 580 });
+    listEl.getBoundingClientRect = () => ({
+      top: 500,
+      bottom: 740,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: 240
+    });
+    const baseOffsets = [100, 210, 320, 430];
+    cards.forEach((card, idx) => {
+      card.getBoundingClientRect = () => ({
+        top: 500 + baseOffsets[idx] - mockScrollTop,
+        bottom: 500 + baseOffsets[idx] + 98 - mockScrollTop,
+        left: 12,
+        right: 378,
+        width: 366,
+        height: 98
+      });
+    });
+
+    // At top -> no return-all pill, and first tap opens details immediately
+    assert.equal(view.queryByTestId('mobile-objects-return-all-pill'), null);
+    RTL.fireEvent.click(cards[0]);
+    assert.deepEqual(openedIds, ['sc-bunny']);
+
+    // Scroll deep down onto "Live demo" (scrollTop = 140 >= 96)
+    mockScrollTop = 140;
+    RTL.fireEvent.scroll(listEl);
+
+    const returnPill = view.getByTestId('mobile-objects-return-all-pill');
+    assert.ok(returnPill.textContent.includes('All objects'));
+    assert.ok(returnPill.textContent.includes('Stibblez Land'));
+    assert.equal(cards[1].getAttribute('data-scroll-focused'), 'true');
+    assert.equal(cards[3].getAttribute('data-scroll-faded'), 'true');
+    assert.ok(view.getByTestId('nearby-object-tap-details-cue'));
+
+    // First tap on FADED card ("Burger Monument") -> previews in 3D & centers card, does NOT open details yet
+    RTL.fireEvent.click(cards[3]);
+    assert.deepEqual(openedIds, ['sc-bunny'], 'First tap on faded card must preview in 3D instead of opening modal');
+    assert.equal(listEl.getAttribute('data-scroll-focused-sculpture-id'), 'sc-burgery-1');
+    assert.equal(cards[3].getAttribute('data-scroll-focused'), 'true');
+    assert.equal(cards[1].getAttribute('data-scroll-faded'), 'true');
+    assert.equal(mapEl.getAttribute('data-focused-parcel-id'), 'GLAND-BURGERY');
+    assert.equal(mapEl.getAttribute('data-focused-sculpture-id'), 'sc-burgery-1');
+    assert.equal(mockScrollTop, 340, 'Should smoothly scroll tapped card toward center (clamped to maxScrollTop)');
+
+    // Second tap on now-focused card ("Burger Monument") -> opens full details!
+    RTL.fireEvent.click(cards[3]);
+    assert.deepEqual(openedIds, ['sc-bunny', 'sc-burgery-1']);
+
+    // Tap floating "↑ All objects" pill -> returns to top, hides pill, restores Stibblez Land & all objects
+    const returnPillDeep = view.getByTestId('mobile-objects-return-all-pill');
+    assert.ok(returnPillDeep.textContent.includes('Stibblez Land'));
+    RTL.fireEvent.click(returnPillDeep);
+
+    assert.equal(mockScrollTop, 0);
+    assert.equal(view.queryByTestId('mobile-objects-return-all-pill'), null);
+    assert.equal(listEl.getAttribute('data-scroll-spotlight-active'), 'false');
+    assert.equal(mapEl.getAttribute('data-isolate-focused-sculpture'), 'false');
+    assert.equal(mapEl.getAttribute('data-focused-parcel-id'), 'GLAND-STIBBLEZ');
+    assert.ok(view.getByTestId('plot-land-label'));
+    assert.equal(view.getAllByTestId('plot-artwork-label').length, 3);
   });
 });
