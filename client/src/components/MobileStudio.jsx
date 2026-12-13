@@ -5768,6 +5768,7 @@ export default function MobileStudio({
         {!hasFullscreenOverlay &&
           !catalogSearchOpen &&
           !drafts.agentOpen &&
+          (pol.calibrationReady || isArViewOnly) &&
           brush.mode !== 'publish' &&
           brush.mode !== 'snapshot' &&
           (ar.visibleCameraLands?.length || 0) > 0 && (() => {

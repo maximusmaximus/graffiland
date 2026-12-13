@@ -78,6 +78,22 @@ export default function SceneCoverageWidget({
       : Array.from({ length: 12 }, (_, idx) => idx < Number(sceneScan?.scannedCount || 0));
   const logoComplete = Boolean(isCalibrated || progressPct >= 100);
   const revealedTileCount = logoComplete ? rawSectors.length : rawSectors.filter(Boolean).length;
+  const nextTargetIndex = (() => {
+    if (logoComplete || !effectiveCameraReady) return -1;
+    const explicit = Number(sceneScan?.nextTargetIndex);
+    if (Number.isInteger(explicit) && explicit >= 0 && explicit < rawSectors.length && !rawSectors[explicit]) {
+      return explicit;
+    }
+    return rawSectors.findIndex((lit) => !lit);
+  })();
+  const nextTargetArrow = (() => {
+    const dir = String(sceneScan?.nextTargetDirection || '');
+    if (dir === 'left') return '←';
+    if (dir === 'right') return '→';
+    if (dir === 'up') return '↑';
+    if (dir === 'down') return '↓';
+    return '◎';
+  })();
 
   const handleManualRestart = (e) => {
     e?.stopPropagation?.();
@@ -286,16 +302,16 @@ export default function SceneCoverageWidget({
 
   const centerHeadline = needsRestart
     ? activeLoss?.title || 'Line Up Your Space'
-    : calibrationReadiness?.headline || 'Look Around to Set Up';
+    : calibrationReadiness?.headline || 'Gentle Tilt to Set Up';
 
   const rawHint = needsRestart
-    ? activeLoss?.summary || 'Move your phone slowly around you to line things back up.'
+    ? activeLoss?.summary || 'Tilt your phone gently in a small circle to line things back up.'
     : calibrationReadiness?.subHint ||
       sceneScan?.hint ||
-      'Move your phone slowly around you to reveal the logo';
+      'Gently tilt your phone in a small circle to fill the logo';
   const activeHint =
     !needsRestart && effectiveCameraReady && /allow camera access/i.test(String(rawHint || ''))
-      ? 'Move your phone slowly around you to reveal the logo'
+      ? 'Gently tilt your phone in a small circle to fill the logo'
       : rawHint;
 
   return (
@@ -529,12 +545,22 @@ export default function SceneCoverageWidget({
             <div className="scene-scan-grid">
               {rawSectors.map((lit, i) => {
                 const revealed = Boolean(lit || logoComplete);
+                const isNextTarget = !revealed && isCenteredOverlay && i === nextTargetIndex;
                 return (
                   <span
                     key={i}
-                    className={`scene-scan-cell ${revealed ? 'scanned' : ''}`}
+                    className={`scene-scan-cell ${revealed ? 'scanned' : ''} ${
+                      isNextTarget ? 'is-next-target' : ''
+                    }`.trim()}
                     data-revealed={revealed ? 'true' : 'false'}
-                  />
+                    data-next-target={isNextTarget ? 'true' : undefined}
+                  >
+                    {isNextTarget && (
+                      <span className="scene-scan-target-arrow" aria-hidden="true">
+                        {nextTargetArrow}
+                      </span>
+                    )}
+                  </span>
                 );
               })}
             </div>
