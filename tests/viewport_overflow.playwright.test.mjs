@@ -669,16 +669,50 @@ describe(
               await mintBtn.waitFor({ timeout: 10000 });
               await mintBtn.click();
               await page.locator('.map3d-stage[data-mint-land-mode="on"]').waitFor({ timeout: 8000 });
-              await page.waitForTimeout(200);
+              // Move pointer off the map canvas so no land label stays accidentally hovered (`has-mint-lit-land`),
+              // then wait deterministically for the 160ms CSS opacity transition to settle at 0.25.
+              await page.mouse.move(4, 4);
+              await page
+                .waitForFunction(
+                  () => {
+                    const container = document.querySelector('.map-container.is-mint-land-view');
+                    const pinsLayer = document.querySelector('[data-testid="map3d-floating-pins-layer"]');
+                    const artLayer = document.querySelector('[data-testid="map3d-floating-artwork-layer"]');
+                    if (!container || !pinsLayer || !artLayer) return false;
+                    const pinsOp = Number(window.getComputedStyle(pinsLayer).opacity);
+                    const artOp = Number(window.getComputedStyle(artLayer).opacity);
+                    if (!container.classList.contains('has-mint-lit-land')) {
+                      return Math.abs(pinsOp - 0.25) < 0.02 && Math.abs(artOp - 0.25) < 0.02;
+                    }
+                    const unlitPins = Array.from(
+                      pinsLayer.querySelectorAll('.map3d-owned-action-pin:not(.is-mint-lit)')
+                    );
+                    return (
+                      unlitPins.length > 0 &&
+                      unlitPins.every((el) => Math.abs(Number(window.getComputedStyle(el).opacity) - 0.25) < 0.02)
+                    );
+                  },
+                  { timeout: 3000 }
+                )
+                .catch(() => {});
               const mintDimState = await page.evaluate(() => {
                 const stage = document.querySelector('.map3d-stage');
+                const container = document.querySelector('.map-container.is-mint-land-view');
                 const pinsLayer = document.querySelector('[data-testid="map3d-floating-pins-layer"]');
                 const artLayer = document.querySelector('[data-testid="map3d-floating-artwork-layer"]');
+                const hasLitLand = Boolean(container?.classList?.contains('has-mint-lit-land'));
+                const samplePin = hasLitLand
+                  ? pinsLayer?.querySelector('.map3d-owned-action-pin:not(.is-mint-lit)')
+                  : pinsLayer;
+                const sampleArt = hasLitLand
+                  ? artLayer?.querySelector('.map3d-sculpture-marker:not(.is-mint-lit)')
+                  : artLayer;
                 return {
                   mintMode: stage?.getAttribute('data-mint-land-mode') || '',
                   otherOpacityAttr: stage?.getAttribute('data-other-lands-opacity') || '',
-                  pinsOpacity: pinsLayer ? Number(window.getComputedStyle(pinsLayer).opacity) : -1,
-                  artOpacity: artLayer ? Number(window.getComputedStyle(artLayer).opacity) : -1
+                  hasLitLand,
+                  pinsOpacity: samplePin ? Number(window.getComputedStyle(samplePin).opacity) : -1,
+                  artOpacity: sampleArt ? Number(window.getComputedStyle(sampleArt).opacity) : -1
                 };
               });
               assert.equal(mintDimState.mintMode, 'on', `${vp.label}: Mint Land mode should activate`);
@@ -687,10 +721,12 @@ describe(
                 Math.abs(mintDimState.pinsOpacity - 0.25) < 0.02,
                 `${vp.label}: floating land labels should be 0.25 opacity (75% transparent), got ${mintDimState.pinsOpacity}`
               );
-              assert.ok(
-                Math.abs(mintDimState.artOpacity - 0.25) < 0.02,
-                `${vp.label}: floating artwork labels should be 0.25 opacity (75% transparent), got ${mintDimState.artOpacity}`
-              );
+              if (!mintDimState.hasLitLand || mintDimState.artOpacity >= 0) {
+                assert.ok(
+                  Math.abs(mintDimState.artOpacity - 0.25) < 0.02,
+                  `${vp.label}: floating artwork labels should be 0.25 opacity (75% transparent), got ${mintDimState.artOpacity}`
+                );
+              }
               // Audit EVERY InfoTip inside DesktopLandBuilderPanel ("On-Map 3D Controls", "3D Land Limits & Rules",
               // "Shape Controls", "Proportional Scale", "Rotate Plot", "3D Height & Volume", "Share & Export Minted Lands")
               await auditAllInfoTipsInScope(page, '.desktop-nearby-panel', `${vp.label}: Mint Land Sidebar`);

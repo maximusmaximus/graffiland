@@ -16,6 +16,7 @@ import {
 import { projectVoxelsToIsoCubes } from '../utils/sculptureThumbnailRenderer.js';
 import { buildVoxelGroup, disposeObject3D } from './VoxelEngine3D.js';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import WebglPausedInlineNotice from './WebglPausedInlineNotice.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 const STUDIO_BACKDROPS = [
@@ -63,6 +64,9 @@ export default function ProfileObjectAngleEditor({
   const [loading3d, setLoading3d] = useState(true);
   const [webglReady, setWebglReady] = useState(false);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const [webglErrorMsg, setWebglErrorMsg] = useState('');
+  const [webglNoticeDismissed, setWebglNoticeDismissed] = useState(false);
+  const [webglRetryNonce, setWebglRetryNonce] = useState(0);
   const [renderingHq, setRenderingHq] = useState(false);
   const [renderError, setRenderError] = useState('');
 
@@ -156,17 +160,30 @@ export default function ProfileObjectAngleEditor({
         preserveDrawingBuffer: true,
         powerPreference: 'high-performance'
       });
-    } catch {
+    } catch (err) {
+      setWebglErrorMsg(err?.message || 'Error creating WebGL context.');
+      setWebglNoticeDismissed(false);
       setWebglUnavailable(true);
       setLoading3d(false);
       return undefined;
     }
 
     if (!renderer?.domElement) {
+      setWebglErrorMsg('WebGL canvas unavailable.');
+      setWebglNoticeDismissed(false);
       setWebglUnavailable(true);
       setLoading3d(false);
       return undefined;
     }
+
+    const onContextLost = (ev) => {
+      ev.preventDefault();
+      setWebglErrorMsg('WebGL context lost in 3D angle editor.');
+      setWebglNoticeDismissed(false);
+      setWebglReady(false);
+      setWebglUnavailable(true);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
 
     applyUnifiedRendererSettings(renderer, { isMobile: false, maxDpr: 2 });
     renderer.setSize(previewW, previewH, false);
@@ -307,6 +324,7 @@ export default function ProfileObjectAngleEditor({
       if (pedestalRing) disposeObject3D(pedestalRing);
       studioRig?.dispose?.();
       try {
+        renderer.domElement?.removeEventListener?.('webglcontextlost', onContextLost, false);
         renderer.dispose();
         renderer.forceContextLoss?.();
       } catch {
@@ -317,7 +335,7 @@ export default function ProfileObjectAngleEditor({
       sceneStateRef.current.camera = null;
       if (host) host.innerHTML = '';
     };
-  }, [hydratedSculpture, targetKind, dims.width, dims.height, webglUnavailable]);
+  }, [hydratedSculpture, targetKind, dims.width, dims.height, webglUnavailable, webglRetryNonce]);
 
   const handlePointerDown = (e) => {
     e.stopPropagation();
@@ -519,10 +537,26 @@ export default function ProfileObjectAngleEditor({
             ))}
           </svg>
         )}
-        {(loading3d || hydrating) && !webglReady && (
+        {(loading3d || hydrating) && !webglReady && !webglUnavailable && (
           <div className="profile-3d-editor-loading" aria-hidden="true">
             <SprayCanPendingLoader size={28} />
           </div>
+        )}
+        {webglUnavailable && !webglNoticeDismissed && (
+          <WebglPausedInlineNotice
+            errorMessage={webglErrorMsg}
+            title="Live 3D Preview Paused"
+            summary="Your device paused live 3D preview to free memory. You can still adjust angles below or try again."
+            showRefresh
+            testId="profile-3d-editor-webgl-notice"
+            onRetry={() => {
+              setWebglErrorMsg('');
+              setWebglUnavailable(false);
+              setWebglNoticeDismissed(false);
+              setWebglRetryNonce((n) => n + 1);
+            }}
+            onDismiss={() => setWebglNoticeDismissed(true)}
+          />
         )}
         <div className="profile-3d-editor-drag-hint">
           <XeroIcon emoji="🔄" size={14} /> Drag to choose direction · Yaw {yawDeg}° · Tilt {pitchDeg}°

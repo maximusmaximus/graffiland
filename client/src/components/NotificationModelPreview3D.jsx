@@ -17,6 +17,7 @@ import {
 } from '../utils/sculptureThumbnailRenderer.js';
 import { buildVoxelGroup, disposeObject3D } from './VoxelEngine3D.js';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
+import WebglPausedInlineNotice from './WebglPausedInlineNotice.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 // Cap simultaneous live interactive WebGL canvases inside notification lists so mobile
@@ -145,6 +146,9 @@ export default function NotificationModelPreview3D({
   const [loading3d, setLoading3d] = useState(false);
   const [webglReady, setWebglReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [webglErrorMsg, setWebglErrorMsg] = useState('');
+  const [webglNoticeDismissed, setWebglNoticeDismissed] = useState(false);
+  const [webglRetryNonce, setWebglRetryNonce] = useState(0);
   const [snapshotUrl, setSnapshotUrl] = useState('');
 
   const captureSnapshotBeforeEvict = useCallback(() => {
@@ -230,17 +234,31 @@ export default function NotificationModelPreview3D({
         preserveDrawingBuffer: true,
         powerPreference: 'default'
       });
-    } catch {
+    } catch (err) {
+      setWebglErrorMsg(err?.message || 'Error creating WebGL context.');
+      setWebglNoticeDismissed(false);
       setWebglFailed(true);
       setLiveActive(false);
       return undefined;
     }
 
     if (!renderer || !renderer.domElement) {
+      setWebglErrorMsg('WebGL canvas unavailable.');
+      setWebglNoticeDismissed(false);
       setWebglFailed(true);
       setLiveActive(false);
       return undefined;
     }
+
+    const onContextLost = (ev) => {
+      ev.preventDefault();
+      setWebglErrorMsg('WebGL context lost while previewing 3D model.');
+      setWebglNoticeDismissed(false);
+      setWebglReady(false);
+      setWebglFailed(true);
+      setLiveActive(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
 
     rendererRef.current = renderer;
     applyUnifiedRendererSettings(renderer, { isMobile: true, maxDpr: 2 });
@@ -384,6 +402,7 @@ export default function NotificationModelPreview3D({
       if (pedestalRing) disposeObject3D(pedestalRing);
       studioRig?.dispose?.();
       try {
+        renderer.domElement?.removeEventListener?.('webglcontextlost', onContextLost, false);
         renderer.dispose();
         renderer.forceContextLoss?.();
       } catch {
@@ -392,7 +411,7 @@ export default function NotificationModelPreview3D({
       if (rendererRef.current === renderer) rendererRef.current = null;
       if (mountEl) mountEl.innerHTML = '';
     };
-  }, [liveActive, sculpture, webglFailed, captureSnapshotBeforeEvict]);
+  }, [liveActive, sculpture, webglFailed, webglRetryNonce, captureSnapshotBeforeEvict]);
 
   if (!sculpture) return null;
 
@@ -515,16 +534,46 @@ export default function NotificationModelPreview3D({
         </svg>
       )}
 
-      {loading3d && !webglReady && (
+      {loading3d && !webglReady && !webglFailed && (
         <div className="notif-3d-preview-loading" aria-hidden="true">
           <SprayCanPendingLoader size={26} />
         </div>
       )}
 
+      {webglFailed && !staticPreviewSrc && fallbackIsoCubes.length === 0 && !webglNoticeDismissed && (
+        <WebglPausedInlineNotice
+          errorMessage={webglErrorMsg}
+          title="3D Preview Paused"
+          summary="Your device paused 3D preview to free memory. Tap below for full view or retry."
+          testId="notif-3d-webgl-notice"
+          onRetry={() => {
+            setWebglErrorMsg('');
+            setWebglFailed(false);
+            setWebglNoticeDismissed(false);
+            setWebglRetryNonce((n) => n + 1);
+          }}
+          onDismiss={() => setWebglNoticeDismissed(true)}
+        />
+      )}
+
       <div className="notif-3d-preview-hud">
-        <span className="notif-3d-preview-pill">
-          <XeroIcon emoji="🔄" size={14} /> Drag to spin
-        </span>
+        {webglFailed ? (
+          <WebglPausedInlineNotice
+            errorMessage={webglErrorMsg}
+            compact
+            testId="notif-3d-webgl-pill"
+            onRetry={() => {
+              setWebglErrorMsg('');
+              setWebglFailed(false);
+              setWebglNoticeDismissed(false);
+              setWebglRetryNonce((n) => n + 1);
+            }}
+          />
+        ) : (
+          <span className="notif-3d-preview-pill">
+            <XeroIcon emoji="🔄" size={14} /> Drag to spin
+          </span>
+        )}
         <span className="notif-3d-preview-pill is-cta">
           <XeroIcon emoji="🔍" size={14} /> Tap for full preview
         </span>
