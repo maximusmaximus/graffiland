@@ -256,6 +256,82 @@ export function buildWebMcpTools({ apiClient = api } = {}) {
       },
       annotations: { readOnlyHint: true },
       execute: async (input = {}) => apiClient.listActivities(input || {})
+    },
+    {
+      name: 'sprayland_query_lands_analytics',
+      description:
+        'Query privacy-safe (k-anonymized) Virtual Land analytics: IRL/Web visitors, total/avg/median dwell time, popularity score, stars, shares, chat velocity, and coarse AR drift health.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          lat: { type: 'number' },
+          lng: { type: 'number' },
+          radiusMeters: { type: 'number' },
+          window: { type: 'string', enum: ['24h', '7d', '30d', 'all'] },
+          sortBy: { type: 'string' },
+          limit: { type: 'integer' }
+        }
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => apiClient.queryLandsAnalytics(input || {})
+    },
+    {
+      name: 'sprayland_recommend_land_spots',
+      description:
+        'Get collision-checked open claimable land spot recommendations near popular or high-dwell Virtual Lands with First-Spark survival odds and AR drift avoidance.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          lat: { type: 'number' },
+          lng: { type: 'number' },
+          nearParcelId: { type: 'string' },
+          radiusMeters: { type: 'number' },
+          strategy: {
+            type: 'string',
+            enum: [
+              'adjacent_to_popular',
+              'high_dwell_hangout',
+              'rising_corridor',
+              'open_contribution_hubs',
+              'awakening_rescue'
+            ]
+          },
+          limit: { type: 'integer' }
+        }
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => apiClient.recommendLandSpots(input || {})
+    },
+    {
+      name: 'sprayland_query_land_objects_analytics',
+      description:
+        'Query per-object 3D sculpture inspect views, average inspect dwell time, snapshots, shares, triggers, and load latency.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          parcelId: { type: 'string' },
+          modelType: { type: 'string' },
+          sortBy: { type: 'string' },
+          limit: { type: 'integer' }
+        }
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => apiClient.queryLandObjectsAnalytics(input || {})
+    },
+    {
+      name: 'sprayland_query_activity_analytics',
+      description:
+        'Query Activity completion funnels, Trigger fire counts & unlock rates, Portal click traffic graph, Quest fill rates, and Consensus Key success rates.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          parcelId: { type: 'string' },
+          category: { type: 'string' },
+          limit: { type: 'integer' }
+        }
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (input = {}) => apiClient.queryActivityAnalytics(input || {})
     }
   ];
 }

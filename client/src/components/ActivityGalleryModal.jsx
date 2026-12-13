@@ -88,7 +88,7 @@ export default function ActivityGalleryModal({
 
   const handleStartPlay = (item, isLive = false) => {
     triggerHaptic('tap');
-    setActivePlayItem({ item, isLive });
+    setActivePlayItem({ item, isLive, startedAtMs: Date.now() });
     setCheckedSteps({});
     setNotice('');
     setLastDeployed(null);
@@ -100,7 +100,10 @@ export default function ActivityGalleryModal({
     if (activePlayItem.isLive && activePlayItem.item?.id) {
       setBusyId(`play:${activePlayItem.item.id}`);
       try {
-        await api.recordActivityPlay(activePlayItem.item.id, { completed: true });
+        const durationSec = activePlayItem.startedAtMs
+          ? Math.max(1, Math.round((Date.now() - activePlayItem.startedAtMs) / 1000))
+          : 0;
+        await api.recordActivityPlay(activePlayItem.item.id, { completed: true, durationSec });
         await loadGallery();
       } catch {
         // non-fatal

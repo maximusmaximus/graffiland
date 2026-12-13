@@ -16,6 +16,16 @@ import {
   scoutLands
 } from './agentQuestService.mjs';
 import { listArchivedLands } from './landArchiveService.mjs';
+import {
+  getSingleLandAnalytics,
+  queryActivityAnalytics,
+  queryLandObjectsAnalytics,
+  queryLandsAnalytics,
+  recommendLandSpots,
+  recordEntityEngagement,
+  recordLandEngagementHeartbeat,
+  resolveAnalyticsAuthTier
+} from './landAnalyticsService.mjs';
 import { buildPublicStatusSnapshot } from './statusService.mjs';
 import {
   buyLandDeed,
@@ -292,7 +302,16 @@ export {
   getActivityById,
   recordActivityProgress,
   listActivityTemplates,
-  getActivityTemplate
+  getActivityTemplate,
+  // Agentic Land, Object & Activity Intelligence exports
+  recordLandEngagementHeartbeat,
+  recordEntityEngagement,
+  getSingleLandAnalytics,
+  queryLandsAnalytics,
+  recommendLandSpots,
+  queryLandObjectsAnalytics,
+  queryActivityAnalytics,
+  resolveAnalyticsAuthTier
 };
 
 export async function handleMcpJsonRpc(
@@ -323,13 +342,20 @@ export async function handleMcpJsonRpc(
     'get_network_status',
     'get_model_catalog_status',
     'get_feature_status',
-    'get_global_stats'
+    'get_global_stats',
+    'query_lands_analytics',
+    'recommend_land_spots',
+    'query_land_objects_analytics',
+    'query_activity_analytics',
+    'scout_lands',
+    'get_land_telemetry'
   ]);
   const isAnonymousPublicStatusCall =
     !effectiveCode &&
     !callerUser &&
     method === 'tools/call' &&
     PUBLIC_STATUS_TOOLS.has(String(params?.name || ''));
+  const isAuthenticatedAnalyticsCaller = !isAnonymousPublicStatusCall;
 
   let pairing;
   let ownerUser;
@@ -1370,7 +1396,9 @@ export async function handleMcpJsonRpc(
         slotOffsets: args.slotOffsets || []
       });
     } else if (toolName === 'get_land_telemetry') {
-      toolResult = await getLandTelemetry(db, args.parcelId);
+      toolResult = await getLandTelemetry(db, args.parcelId, {
+        isAuthenticated: isAuthenticatedAnalyticsCaller
+      });
     } else if (toolName === 'list_archived_lands') {
       toolResult = await listArchivedLands(db, {
         q: args.q || '',
@@ -1731,6 +1759,22 @@ export async function handleMcpJsonRpc(
       toolResult = listActivityTemplates({
         category: args.category || '',
         difficulty: args.difficulty || ''
+      });
+    } else if (toolName === 'query_lands_analytics') {
+      toolResult = await queryLandsAnalytics(db, args, {
+        isAuthenticated: isAuthenticatedAnalyticsCaller
+      });
+    } else if (toolName === 'recommend_land_spots') {
+      toolResult = await recommendLandSpots(db, args, {
+        isAuthenticated: isAuthenticatedAnalyticsCaller
+      });
+    } else if (toolName === 'query_land_objects_analytics') {
+      toolResult = await queryLandObjectsAnalytics(db, args, {
+        isAuthenticated: isAuthenticatedAnalyticsCaller
+      });
+    } else if (toolName === 'query_activity_analytics') {
+      toolResult = await queryActivityAnalytics(db, args, {
+        isAuthenticated: isAuthenticatedAnalyticsCaller
       });
     } else {
       throw new McpServiceError(`Unknown MCP tool: ${toolName}`, 404);

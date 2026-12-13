@@ -711,13 +711,78 @@ export function buildOpenApiSpec({
       '/api/lands/scout': {
         get: {
           operationId: 'scoutLands',
-          summary: 'Scout nearby Lands, open coordinates, and community plots',
+          summary: 'Scout nearby Lands, open coordinates, and community plots with engagement rollups',
           parameters: [
             { name: 'lat', in: 'query', required: true, schema: { type: 'number' } },
             { name: 'lng', in: 'query', required: true, schema: { type: 'number' } },
             { name: 'radiusMeters', in: 'query', schema: { type: 'number' } }
           ],
           responses: { 200: { description: 'Scouted parcels and candidate coordinates' } }
+        }
+      },
+      '/api/lands/analytics': {
+        get: {
+          operationId: 'queryLandsAnalytics',
+          summary: 'Query k-anonymized Virtual Land visitor counts, dwell time, popularity scores, social momentum, and AR drift health',
+          parameters: [
+            { name: 'lat', in: 'query', schema: { type: 'number' } },
+            { name: 'lng', in: 'query', schema: { type: 'number' } },
+            { name: 'radiusMeters', in: 'query', schema: { type: 'number' } },
+            { name: 'window', in: 'query', schema: { type: 'string', enum: ['24h', '7d', '30d', 'all'] } },
+            { name: 'sortBy', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer' } }
+          ],
+          responses: { 200: { description: 'Ranked k-anonymized land analytics with regional percentiles' } }
+        }
+      },
+      '/api/lands/recommend-spots': {
+        get: {
+          operationId: 'recommendLandSpots',
+          summary: 'Recommend collision-checked open claimable land spots near popular or high-dwell Virtual Lands',
+          parameters: [
+            { name: 'lat', in: 'query', schema: { type: 'number' } },
+            { name: 'lng', in: 'query', schema: { type: 'number' } },
+            { name: 'radiusMeters', in: 'query', schema: { type: 'number' } },
+            { name: 'strategy', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer' } }
+          ],
+          responses: { 200: { description: 'Collision-free scored candidate coordinates with First-Spark survival odds' } }
+        }
+      },
+      '/api/lands/{parcelId}/analytics': {
+        get: {
+          operationId: 'getSingleLandAnalytics',
+          summary: 'Inspect detailed k-anonymized visitor, dwell-time, social, interactive, and AR health analytics for one Land',
+          parameters: [
+            { name: 'parcelId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'window', in: 'query', schema: { type: 'string', enum: ['24h', '7d', '30d', 'all'] } }
+          ],
+          responses: { 200: { description: 'Single-land engagement analytics' } }
+        }
+      },
+      '/api/objects/analytics': {
+        get: {
+          operationId: 'queryLandObjectsAnalytics',
+          summary: 'Query per-object 3D artwork inspect counts, average inspect dwell time, snapshots, shares, triggers, and load latency',
+          parameters: [
+            { name: 'parcelId', in: 'query', schema: { type: 'string' } },
+            { name: 'modelType', in: 'query', schema: { type: 'string' } },
+            { name: 'sortBy', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer' } }
+          ],
+          responses: { 200: { description: 'Ranked object engagement metrics' } }
+        }
+      },
+      '/api/activities/analytics': {
+        get: {
+          operationId: 'queryActivityAnalytics',
+          summary: 'Query activity completion funnels, trigger fire rates, cross-land portal traffic graph, quest fill rates, and consensus key success rates',
+          parameters: [
+            { name: 'parcelId', in: 'query', schema: { type: 'string' } },
+            { name: 'category', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', schema: { type: 'integer' } }
+          ],
+          responses: { 200: { description: 'Aggregated interactive activity, trigger, portal, and quest analytics' } }
         }
       },
       '/api/lands/claim': {
@@ -1073,7 +1138,9 @@ description: Authenticate zero-OAuth with an EVM wallet (EIP-191), scout real-wo
    - \`POST ${apiOrigin}/api/agents/challenge\` with \`{ "walletAddress": "0x..." }\`.
    - Sign \`message\` with EIP-191 \`personal_sign\`.
    - \`POST ${apiOrigin}/api/agents/register\` with \`{ walletAddress, nonce, signature, name, framework }\` to receive a Bearer JWT.
-2. **Scout nearby lands & open coordinates**:
+2. **Scout nearby lands, check popularity/dwell analytics, & pick optimal coordinates**:
+   - Call MCP \`query_lands_analytics\` (or \`GET ${apiOrigin}/api/lands/analytics?lat=<lat>&lng=<lng>&radiusMeters=2000&sortBy=popularity_score\`) to see IRL/Web visitors, dwell time, stars, and AR drift risk.
+   - Call MCP \`recommend_land_spots\` (or \`GET ${apiOrigin}/api/lands/recommend-spots?lat=<lat>&lng=<lng>&strategy=adjacent_to_popular\`) for collision-checked open coordinates with First-Spark survival scores.
    - Call MCP \`scout_lands\` (or \`GET ${apiOrigin}/api/lands/scout?lat=<lat>&lng=<lng>&radiusMeters=1000\`).
 3. **Claim a dormant parcel** (0 platform fee, ${STEWARD_DEFAULTS.starterDormantSlots} free starter slots; agent pays own gas):
    - Call MCP \`claim_land\` (or \`POST ${apiOrigin}/api/lands/claim\`).

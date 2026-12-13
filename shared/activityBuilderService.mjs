@@ -44,6 +44,7 @@ import {
   validatePhysicalKeyInput
 } from './consensusKeyService.mjs';
 import { createProposal } from './proposalQueueService.mjs';
+import { recordEntityEngagement } from './landAnalyticsService.mjs';
 
 export const ACTIVITY_SCHEMA_VERSION = 'spray-activity-v1';
 
@@ -671,23 +672,44 @@ export async function getActivityById(db, { activityId }) {
 }
 
 /**
- * Records a human play / completion counter increment for an Activity.
+ * Records a human play / completion counter increment for an Activity and updates
+ * privacy-safe entity funnel analytics (optional completion time & drop-off step).
  * @param {import('./types.d.ts').DbAdapter} db
- * @param {{ activityId: string, completed?: boolean }} params
+ * @param {{
+ *   activityId: string,
+ *   completed?: boolean,
+ *   durationSec?: number,
+ *   dropOffStep?: string | number | null,
+ *   actorKey?: string
+ * }} params
  */
-export async function recordActivityProgress(db, { activityId, completed = false }) {
+export async function recordActivityProgress(
+  db,
+  { activityId, completed = false, durationSec = 0, dropOffStep = null, actorKey = '' }
+) {
   const cleanId = String(activityId || '').trim();
   const row = await db.get('SELECT * FROM land_activities WHERE id = ?', [cleanId]);
   if (!row) throw new McpServiceError('Activity not found.', 404);
   const now = new Date().toISOString();
+  const isDropOffOnly = !completed && dropOffStep !== null && dropOffStep !== undefined && String(dropOffStep).trim() !== '';
   await db.run(
     `UPDATE land_activities
-     SET play_count = play_count + 1,
+     SET play_count = play_count + ?,
          completion_count = completion_count + ?,
          updated_at = ?
      WHERE id = ?`,
-    [completed ? 1 : 0, now, cleanId]
+    [isDropOffOnly ? 0 : 1, completed ? 1 : 0, now, cleanId]
   );
+  await recordEntityEngagement(db, {
+    entityType: 'activity',
+    entityId: cleanId,
+    parcelId: row.parcel_id,
+    actorKey,
+    eventKind: completed ? 'complete' : isDropOffOnly ? 'dropoff' : 'interact',
+    dwellDeltaSec: Number(durationSec || 0),
+    completionSec: completed ? Number(durationSec || 0) : 0,
+    dropOffStep
+  }).catch(() => {});
   const updated = await db.get('SELECT * FROM land_activities WHERE id = ?', [cleanId]);
   return { activity: serializeActivityRow(updated) };
 }
