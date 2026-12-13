@@ -529,6 +529,6 @@ describe('Nearby Objects Scroll Spotlight, Tight 3D Object Framing & Label Isola
     // Verify 3D map isolates sculpture source, hides secondary labels & hides neighbor arrows when isolating
     assert.match(isoSrc, /filterIsolatedFocusedSculptures/);
     assert.match(isoSrc, /const secondaryLabelsToDraw = isIsolating \? \[\] : pendingLabels;/);
-    assert.match(isoSrc, /!isIsolatingFocusedSculpture && \(\s*<NeighborEdgeArrowsOverlay/);
+    assert.match(isoSrc, /arrows=\{isIsolatingFocusedSculpture \? \[\] : neighborArrows\}/);
   });
 });

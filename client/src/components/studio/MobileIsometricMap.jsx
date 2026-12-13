@@ -4903,9 +4903,9 @@ export default function MobileIsometricMap({
       )}
 
       {/* On-Screen Pointer Tags & Off-Screen Viewport-Edge Directional Labels */}
-      {!hideControls && !hideFloatingButtons && effectiveShowLabels && !isIsolatingFocusedSculpture && (
+      {!hideControls && !hideFloatingButtons && effectiveShowLabels && (
       <NeighborEdgeArrowsOverlay
-        arrows={neighborArrows}
+        arrows={isIsolatingFocusedSculpture ? [] : neighborArrows}
         viewportWidth={stageDims.width}
         viewportHeight={stageDims.height}
         onSelectParcel={(targetParcel) => onSelectParcel?.(targetParcel, { fromEdgeTag: true })}
