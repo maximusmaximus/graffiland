@@ -11549,7 +11549,7 @@ html.publish-modal-open .webgl-overlay {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  border-radius: 999px 0 0 999px;
+  border-radius: 12px;
 }
 
 .plot-visit-selector-pills-wrap::before,
@@ -11558,6 +11558,7 @@ html.publish-modal-open .webgl-overlay {
   position: absolute;
   top: 0;
   bottom: 0;
+  width: 36px;
   pointer-events: none;
   z-index: 2;
   opacity: 0;
@@ -11566,22 +11567,20 @@ html.publish-modal-open .webgl-overlay {
 
 .plot-visit-selector-pills-wrap::before {
   left: 0;
-  width: 26px;
   background: linear-gradient(
     90deg,
-    rgba(11, 17, 32, 0.96) 0%,
-    rgba(11, 17, 32, 0.72) 52%,
+    rgba(6, 11, 22, 0.98) 0%,
+    rgba(11, 17, 32, 0.8) 48%,
     rgba(11, 17, 32, 0) 100%
   );
 }
 
 .plot-visit-selector-pills-wrap::after {
   right: 0;
-  width: 34px;
   background: linear-gradient(
     270deg,
-    rgba(11, 17, 32, 0.98) 6%,
-    rgba(11, 17, 32, 0.76) 52%,
+    rgba(6, 11, 22, 0.98) 0%,
+    rgba(11, 17, 32, 0.8) 48%,
     rgba(11, 17, 32, 0) 100%
   );
 }
@@ -11589,8 +11588,8 @@ html.publish-modal-open .webgl-overlay {
 .plot-visit-shell.is-mobile.is-clean-fullscreen .plot-visit-selector-pills-wrap::before {
   background: linear-gradient(
     90deg,
-    rgba(8, 14, 28, 0.96) 0%,
-    rgba(8, 14, 28, 0.72) 52%,
+    rgba(4, 8, 18, 0.98) 0%,
+    rgba(8, 14, 28, 0.82) 50%,
     rgba(8, 14, 28, 0) 100%
   );
 }
@@ -11598,10 +11597,15 @@ html.publish-modal-open .webgl-overlay {
 .plot-visit-shell.is-mobile.is-clean-fullscreen .plot-visit-selector-pills-wrap::after {
   background: linear-gradient(
     270deg,
-    rgba(8, 14, 28, 0.98) 6%,
-    rgba(8, 14, 28, 0.78) 52%,
+    rgba(4, 8, 18, 0.98) 0%,
+    rgba(8, 14, 28, 0.82) 50%,
     rgba(8, 14, 28, 0) 100%
   );
+}
+
+.plot-visit-selector-pills-wrap.is-many-objects.has-scroll-left::after,
+.plot-visit-selector-pills-wrap.is-many-objects.has-scroll-right::before {
+  opacity: 0.36;
 }
 
 .plot-visit-selector-pills-wrap.has-scroll-left::before,
@@ -11616,8 +11620,10 @@ html.publish-modal-open .webgl-overlay {
   overflow-x: auto;
   flex: 1 1 auto;
   min-width: 0;
-  padding-bottom: 1px;
-  padding-right: 4px;
+  padding: 2px 6px;
+  scroll-behavior: smooth;
+  scroll-padding-inline: 34px;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -11627,28 +11633,28 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .plot-visit-selector-pills-wrap.has-scroll-right:not(.has-scroll-left) .plot-visit-selector-pills {
-  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 30px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 30px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 34px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 34px), transparent 100%);
 }
 
 .plot-visit-selector-pills-wrap.has-scroll-left:not(.has-scroll-right) .plot-visit-selector-pills {
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 24px, #000 100%);
-  mask-image: linear-gradient(to right, transparent 0%, #000 24px, #000 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 34px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 34px, #000 100%);
 }
 
 .plot-visit-selector-pills-wrap.has-scroll-left.has-scroll-right .plot-visit-selector-pills {
   -webkit-mask-image: linear-gradient(
     to right,
     transparent 0%,
-    #000 24px,
-    #000 calc(100% - 30px),
+    #000 34px,
+    #000 calc(100% - 34px),
     transparent 100%
   );
   mask-image: linear-gradient(
     to right,
     transparent 0%,
-    #000 24px,
-    #000 calc(100% - 30px),
+    #000 34px,
+    #000 calc(100% - 34px),
     transparent 100%
   );
 }

@@ -52,8 +52,11 @@ import {
 } from '../utils/landPreviewHelpers.js';
 import {
   buildProjectedLandBox,
+  computeCenteredHorizontalScrollLeft,
   computeSideArtworkCallouts,
-  formatLeaderPolylinePoints
+  formatLeaderPolylinePoints,
+  selectVisibleCanvasCalloutSculptures,
+  shouldDeclutterArtworkCallouts
 } from '../utils/map3dLabelOverlay.js';
 import { useMeasurementUnits } from '../utils/measurementUnits.js';
 import {
@@ -1668,6 +1671,10 @@ export default function PlotVisitView({
 
   const selectorPillsRef = useRef(null);
   const [selectorScrollEdge, setSelectorScrollEdge] = useState({ left: false, right: false });
+  const isManyObjectsBar = useMemo(
+    () => shouldDeclutterArtworkCallouts(activeSculptures),
+    [activeSculptures]
+  );
   const syncSelectorScrollEdge = useCallback(() => {
     const el = selectorPillsRef.current;
     if (!el) return;
@@ -1711,6 +1718,81 @@ export default function PlotVisitView({
     activeSculptures.length,
     pendingPreviewSculptures.length,
     selectedTarget,
+    selectedSculptureId,
+    syncSelectorScrollEdge
+  ]);
+
+  // Whenever the user selects a model (on canvas, label, or object menu), smoothly scroll the
+  // bottom side-scrolling object menu so the selected item centers cleanly in view.
+  useEffect(() => {
+    if (isMapFull) return undefined;
+    const container = selectorPillsRef.current;
+    if (!container) return undefined;
+    const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+    if (maxScroll <= 0) {
+      syncSelectorScrollEdge();
+      return undefined;
+    }
+    const targetPill =
+      selectedTarget === 'artwork' && selectedSculptureId
+        ? Array.from(container.children).find(
+            (node) => node?.getAttribute?.('data-sculpture-id') === String(selectedSculptureId)
+          )
+        : container.querySelector?.('[data-testid="plot-tab-land"]');
+    if (!targetPill) return undefined;
+
+    const itemOffsetLeft =
+      Number.isFinite(targetPill.offsetLeft) &&
+      (targetPill.offsetLeft > 0 || targetPill === container.firstElementChild)
+        ? targetPill.offsetLeft
+        : typeof targetPill.getBoundingClientRect === 'function' &&
+            typeof container.getBoundingClientRect === 'function'
+          ? targetPill.getBoundingClientRect().left -
+            container.getBoundingClientRect().left +
+            container.scrollLeft
+          : 0;
+    const itemWidth =
+      targetPill.offsetWidth ||
+      (typeof targetPill.getBoundingClientRect === 'function'
+        ? targetPill.getBoundingClientRect().width
+        : 0);
+    const targetLeft = computeCenteredHorizontalScrollLeft({
+      containerWidth: container.clientWidth,
+      scrollWidth: container.scrollWidth,
+      itemOffsetLeft,
+      itemWidth
+    });
+
+    if (Math.abs((container.scrollLeft || 0) - targetLeft) > 1) {
+      if (typeof container.scrollTo === 'function') {
+        try {
+          container.scrollTo({ left: targetLeft, behavior: 'smooth' });
+        } catch {
+          container.scrollLeft = targetLeft;
+        }
+      } else {
+        container.scrollLeft = targetLeft;
+      }
+    }
+    syncSelectorScrollEdge();
+    const rafId =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(syncSelectorScrollEdge)
+        : 0;
+    const settleTimer =
+      typeof setTimeout === 'function' ? setTimeout(syncSelectorScrollEdge, 320) : 0;
+    return () => {
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (settleTimer) clearTimeout(settleTimer);
+    };
+  }, [
+    selectedTarget,
+    selectedSculptureId,
+    isMapFull,
+    activeSculptures.length,
+    pendingPreviewSculptures.length,
     syncSelectorScrollEdge
   ]);
 
@@ -1718,6 +1800,7 @@ export default function PlotVisitView({
   const stageParcelsRef = useRef(stageParcels);
   const visibleSculpturesRef = useRef(mapDisplaySculptures);
   const selectedSculptureIdRef = useRef(selectedSculptureId);
+  selectedSculptureIdRef.current = selectedSculptureId;
   const highlightedSculptureIdRef = useRef(highlightedSculptureId);
   const isPreviewModeRef = useRef(isPreviewMode);
   const landDisplayNameRef = useRef(landDisplayName);
@@ -1811,8 +1894,12 @@ export default function PlotVisitView({
     const land2dAvoidRects = landTag
       ? [{ x: landTag.centerX - landTag.w / 2, y: landTag.y, w: landTag.w, h: landTag.h }]
       : [];
+    const calloutSculptures2d = selectVisibleCanvasCalloutSculptures(
+      visibleSculpturesRef.current || [],
+      { selectedSculptureId: selectedSculptureIdRef.current || '' }
+    );
     const allCallouts = computeSideArtworkCallouts({
-      sculptures: visibleSculpturesRef.current || [],
+      sculptures: calloutSculptures2d,
       volume: curParcel?.volume || null,
       viewportWidth: w,
       viewportHeight: h,
@@ -3909,13 +3996,20 @@ export default function PlotVisitView({
               data-testid="plot-details-drawer"
               style={desktopDrawerStyle}
             >
-              {/* Selector Pill Bar (Land Label + Each Artwork + Expand/Collapse) */}
-              <div className="plot-visit-selector-bar">
+              {/* Selector Pill Bar (Land Label + Side-Scrolling Object List + Expand/Collapse) */}
+              <div
+                className={`plot-visit-selector-bar ${isManyObjectsBar ? 'is-many-objects' : ''}`.trim()}
+                data-many-objects={isManyObjectsBar ? 'true' : 'false'}
+                data-object-count={String(activeSculptures.length)}
+              >
                 <div
                   className={`plot-visit-selector-pills-wrap ${
-                    selectorScrollEdge.left ? 'has-scroll-left' : ''
-                  } ${selectorScrollEdge.right ? 'has-scroll-right' : ''}`.trim()}
+                    isManyObjectsBar ? 'is-many-objects' : ''
+                  } ${selectorScrollEdge.left ? 'has-scroll-left' : ''} ${
+                    selectorScrollEdge.right ? 'has-scroll-right' : ''
+                  }`.trim()}
                   data-testid="plot-selector-scroll-wrap"
+                  data-many-objects={isManyObjectsBar ? 'true' : 'false'}
                   data-can-scroll-left={selectorScrollEdge.left ? 'true' : 'false'}
                   data-can-scroll-right={selectorScrollEdge.right ? 'true' : 'false'}
                 >
@@ -3923,7 +4017,7 @@ export default function PlotVisitView({
                     ref={selectorPillsRef}
                     className="plot-visit-selector-pills"
                     role="tablist"
-                    aria-label="Plot items"
+                    aria-label={isManyObjectsBar ? 'Scrollable objects on this land' : 'Plot items'}
                     onScroll={syncSelectorScrollEdge}
                   >
                   <button
