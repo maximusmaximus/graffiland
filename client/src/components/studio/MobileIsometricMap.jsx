@@ -247,7 +247,8 @@ function MobileIsoSvgFallback({
   userLocation = null,
   unitSystem = 'metric',
   hideCallouts = false,
-  isolateFocusedSculpture = false
+  isolateFocusedSculpture = false,
+  declutterBusyLabels = false
 }) {
   const vol = primaryEntry?.volume;
   const maxDim = vol
@@ -390,13 +391,16 @@ function MobileIsoSvgFallback({
   );
 
   const isIsolating = Boolean(isolateFocusedSculpture && selectedSculptureId);
+  const shouldDeclutter = Boolean(showcaseMode || declutterBusyLabels);
   const fallbackCalloutSculptures = isIsolating
     ? filterIsolatedFocusedSculptures(sculptures, {
         isolateFocusedSculpture: true,
         focusedSculptureId: selectedSculptureId
       })
-    : showcaseMode
-      ? selectVisibleCanvasCalloutSculptures(sculptures, { selectedSculptureId })
+    : shouldDeclutter
+      ? selectVisibleCanvasCalloutSculptures(sculptures, {
+          selectedSculptureId: selectedSculptureId || highlightedSculptureId || ''
+        })
       : sculptures;
   const fallbackHasPendingPreview = (fallbackCalloutSculptures || []).some(
     (sc) => sc && !sc.hidden && sc.isPendingPreview
@@ -1033,6 +1037,8 @@ export default function MobileIsometricMap({
   selectedParcelId = '',
   selectedSculptureId = '',
   isolateFocusedSculpture = false,
+  declutterBusyLabels = false,
+  onBrowseBusyLandObjects = null,
   highlightedSculptureId = '',
   hideLabelShareButtons = false,
   highlightLandShareButtons = false,
@@ -1393,6 +1399,7 @@ export default function MobileIsometricMap({
   const hydratedSculpturesRef = useRef(hydratedSculptures);
   const selectedSculptureIdRef = useRef(selectedSculptureId);
   const isolateFocusedSculptureRef = useRef(Boolean(isolateFocusedSculpture && selectedSculptureId));
+  const declutterBusyLabelsRef = useRef(Boolean(declutterBusyLabels));
   const highlightedSculptureIdRef = useRef(highlightedSculptureId);
   const hideLabelShareButtonsRef = useRef(Boolean(hideLabelShareButtons));
   const userLocationRef = useRef(userLocation);
@@ -1404,6 +1411,7 @@ export default function MobileIsometricMap({
   const latestSculptureHitTargetsRef = useRef([]);
   selectedSculptureIdRef.current = selectedSculptureId;
   isolateFocusedSculptureRef.current = Boolean(isolateFocusedSculpture && selectedSculptureId);
+  declutterBusyLabelsRef.current = Boolean(declutterBusyLabels);
 
   useEffect(() => {
     entriesRef.current = resolvedEntries;
@@ -1415,9 +1423,10 @@ export default function MobileIsometricMap({
     hydratedSculpturesRef.current = hydratedSculptures;
     selectedSculptureIdRef.current = selectedSculptureId;
     isolateFocusedSculptureRef.current = Boolean(isolateFocusedSculpture && selectedSculptureId);
+    declutterBusyLabelsRef.current = Boolean(declutterBusyLabels);
     highlightedSculptureIdRef.current = highlightedSculptureId;
     hideLabelShareButtonsRef.current = Boolean(hideLabelShareButtons);
-  }, [hydratedSculptures, selectedSculptureId, isolateFocusedSculpture, highlightedSculptureId, hideLabelShareButtons]);
+  }, [hydratedSculptures, selectedSculptureId, isolateFocusedSculpture, declutterBusyLabels, highlightedSculptureId, hideLabelShareButtons]);
   useEffect(() => {
     userLocationRef.current = userLocation;
   }, [userLocation]);
@@ -1936,7 +1945,7 @@ export default function MobileIsometricMap({
       };
       stageEl
         .querySelectorAll(
-          '.mobile-iso-fab-row, .mobile-iso-hud-left, .mobile-iso-hud-right, .mobile-iso-hud-bottom, .map-labels-switch, .mobile-map-top-controls, .mobile-iso-artwork-dock'
+          '.mobile-iso-fab-row, .mobile-iso-hud-left, .mobile-iso-hud-right, .mobile-iso-hud-bottom, .mobile-iso-decluttered-objects-chip, .map-labels-switch, .mobile-map-top-controls, .mobile-iso-artwork-dock'
         )
         .forEach(pushNodeRect);
       const cleanShell = stageEl.closest?.('.plot-visit-shell.is-mobile.is-clean-fullscreen');
@@ -2227,9 +2236,13 @@ export default function MobileIsometricMap({
       pinLandLabelTop && primaryLandBottomY > 0
         ? Math.max(landMinY, Math.ceil(primaryLandBottomY))
         : landMinY;
-    const calloutCandidateSculptures = showcaseModeRef.current
+    const shouldDeclutterBusy = Boolean(
+      showcaseModeRef.current || declutterBusyLabelsRef.current
+    );
+    const calloutCandidateSculptures = shouldDeclutterBusy
       ? selectVisibleCanvasCalloutSculptures(focusedCalloutSculptures, {
-          selectedSculptureId: selectedSculptureIdRef.current || ''
+          selectedSculptureId:
+            selectedSculptureIdRef.current || highlightedSculptureIdRef.current || ''
         })
       : focusedCalloutSculptures;
     const focusedHasPendingPreview = calloutCandidateSculptures.some(
@@ -2471,7 +2484,7 @@ export default function MobileIsometricMap({
 
   useEffect(() => {
     drawWireframes();
-  }, [effectiveShowLabels, hideLabelShareButtons, highlightLandShareButtons, drawWireframes]);
+  }, [effectiveShowLabels, hideLabelShareButtons, highlightLandShareButtons, declutterBusyLabels, drawWireframes]);
 
   const syncMapSources = useCallback(() => {
     const map = mapRef.current;
@@ -2537,7 +2550,8 @@ export default function MobileIsometricMap({
       focusedParcelId: primaryPid,
       selectedSculptureId: selectedSculptureIdRef.current || '',
       focusCoords: liveFocusCoords,
-      includeAllFocusedParcelModels: !isOverviewNow
+      includeAllFocusedParcelModels: !isOverviewNow,
+      parcels: parcelsWithVolumes
     });
     const threeIdSet = new Set(threeSculptures.map((s) => s.id));
     const sc3d = buildSculptures3DGeoJson(
@@ -3706,7 +3720,7 @@ export default function MobileIsometricMap({
   // Keep GeoJSON sources & showcase callouts synced when parcels, sculptures, hydration, full-view, or selection change
   useEffect(() => {
     syncMapSources();
-  }, [resolvedEntries, effectiveSelectedId, hydratedSculptures, selectedSculptureId, isolateFocusedSculpture, highlightedSculptureId, landSelected, showcaseMode, isFullExpanded, isDesktop, userLocation, unitSystem, syncMapSources]);
+  }, [resolvedEntries, effectiveSelectedId, hydratedSculptures, selectedSculptureId, isolateFocusedSculpture, highlightedSculptureId, landSelected, showcaseMode, declutterBusyLabels, isFullExpanded, isDesktop, userLocation, unitSystem, syncMapSources]);
 
   // Smoothly re-frame on initial mount, explicit land selection change, or explicit land-focus click —
   // never snap back to the origin after the user has dragged/panned the map.
@@ -4167,9 +4181,19 @@ export default function MobileIsometricMap({
     );
   }, [hydratedSculptures, primaryEntry?.parcel?.parcelId, isIsolatingFocusedSculpture, selectedSculptureId]);
 
+  const shouldDeclutterBusy = Boolean(showcaseMode || declutterBusyLabels);
+
   const isDeclutteredShowcaseLabels = useMemo(
-    () => Boolean(showcaseMode && shouldDeclutterArtworkCallouts(visibleShowcaseSculptures)),
-    [showcaseMode, visibleShowcaseSculptures]
+    () => Boolean(shouldDeclutterBusy && shouldDeclutterArtworkCallouts(visibleShowcaseSculptures)),
+    [shouldDeclutterBusy, visibleShowcaseSculptures]
+  );
+
+  const regularBusySculptureCount = useMemo(
+    () =>
+      visibleShowcaseSculptures.filter(
+        (s) => s && !s.hidden && !s.isPendingPreview
+      ).length,
+    [visibleShowcaseSculptures]
   );
 
   const visibleShowcaseCalloutSculptures = useMemo(
@@ -4179,12 +4203,18 @@ export default function MobileIsometricMap({
             isolateFocusedSculpture: true,
             focusedSculptureId: selectedSculptureId
           })
-        : showcaseMode
+        : shouldDeclutterBusy
           ? selectVisibleCanvasCalloutSculptures(visibleShowcaseSculptures, {
-              selectedSculptureId
+              selectedSculptureId: selectedSculptureId || highlightedSculptureId || ''
             })
           : visibleShowcaseSculptures,
-    [isIsolatingFocusedSculpture, showcaseMode, visibleShowcaseSculptures, selectedSculptureId]
+    [
+      isIsolatingFocusedSculpture,
+      shouldDeclutterBusy,
+      visibleShowcaseSculptures,
+      selectedSculptureId,
+      highlightedSculptureId
+    ]
   );
 
   const primaryHasPendingPreview = useMemo(
@@ -4739,6 +4769,7 @@ export default function MobileIsometricMap({
           unitSystem={unitSystem}
           hideCallouts={hideControls || !effectiveShowLabels}
           isolateFocusedSculpture={isIsolatingFocusedSculpture}
+          declutterBusyLabels={declutterBusyLabels}
         />
       )}
 
@@ -4894,6 +4925,33 @@ export default function MobileIsometricMap({
         )}
       </div>
       )}
+
+      {/* Bottom-Center Compact Objects Count Pill when >3 floating labels on a busy Land auto-declutter */}
+      {!showcaseMode &&
+        !hideControls &&
+        !hideFloatingButtons &&
+        effectiveShowLabels &&
+        !isIsolatingFocusedSculpture &&
+        isDeclutteredShowcaseLabels &&
+        regularBusySculptureCount > 0 && (
+          <button
+            type="button"
+            className="mobile-iso-decluttered-objects-chip"
+            data-testid="mobile-iso-decluttered-objects-chip"
+            onPointerDown={stopMapGestureLeak}
+            onTouchStart={stopMapGestureLeak}
+            onMouseDown={stopMapGestureLeak}
+            onClick={() =>
+              onBrowseBusyLandObjects?.(primaryEntry?.parcel || null, regularBusySculptureCount)
+            }
+            aria-label={`Browse ${regularBusySculptureCount} objects on ${primaryLandLabel}`}
+            title={`${regularBusySculptureCount} objects auto-decluttered so 3D models stay unobstructed — tap to browse`}
+          >
+            <XeroIcon emoji="🧊" size={12} />
+            <span>{regularBusySculptureCount} objects</span>
+            <span className="mobile-iso-decluttered-objects-chevron" aria-hidden="true">▾</span>
+          </button>
+        )}
 
       {/* Bottom-Right Compact Labels Switch (ON by default) */}
       {!hideControls && !hideFloatingButtons && (

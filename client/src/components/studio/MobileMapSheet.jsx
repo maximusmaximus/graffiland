@@ -1344,6 +1344,91 @@ export default function MobileMapSheet({
     onOpenSearchAdd(target);
   };
 
+  const handleBrowseBusyLandObjects = useCallback(
+    (parcel) => {
+      const pid = String(
+        parcel?.parcelId || effectiveSelectedParcelId || focusedLand?.parcelId || ''
+      ).trim();
+      const wasFullMap = isFullMap;
+      if (wasFullMap) {
+        setMapHeightMode('compact');
+      }
+      const scheduleAfterRender = (fn) => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            if (wasFullMap) {
+              requestAnimationFrame(() => fn());
+            } else {
+              fn();
+            }
+          });
+        } else {
+          fn();
+        }
+      };
+
+      if (listTab === 'objects') {
+        scheduleAfterRender(() => {
+          const el = mapListScrollRef.current;
+          if (!el) return;
+          const allCards = Array.from(el.querySelectorAll('[data-testid="nearby-object-item"]'));
+          const targetCard =
+            (pid && allCards.find((node) => node.getAttribute('data-parcel-id') === pid)) ||
+            allCards[0] ||
+            null;
+          if (targetCard && typeof targetCard.getBoundingClientRect === 'function') {
+            const cRect =
+              typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+            const iRect = targetCard.getBoundingClientRect();
+            const cHeight = Number(el.clientHeight || cRect?.height || 0);
+            const maxScrollTop = Math.max(0, Number(el.scrollHeight || 0) - cHeight);
+            if (cHeight > 0 && iRect.height > 0) {
+              const targetTop = Math.max(
+                48,
+                computeCenteredCardScrollTop({
+                  containerScrollTop: el.scrollTop,
+                  containerTop: Number(cRect?.top || 0),
+                  containerHeight: cHeight,
+                  itemTop: iRect.top,
+                  itemHeight: iRect.height,
+                  maxScrollTop
+                })
+              );
+              if (typeof el.scrollTo === 'function') {
+                el.scrollTo({ top: targetTop, behavior: 'smooth' });
+              } else {
+                el.scrollTop = targetTop;
+              }
+              return;
+            }
+          }
+          if (typeof el.scrollTo === 'function') {
+            el.scrollTo({ top: 64, behavior: 'smooth' });
+          } else {
+            el.scrollTop = 64;
+          }
+        });
+        return;
+      }
+
+      if (pid && displayedLands.some((l) => l.parcelId === pid)) {
+        setExpandedLandIds((prev) => ({ ...prev, [pid]: true }));
+        setCollapsedLandIds((prev) => ({ ...prev, [pid]: false }));
+        scheduleAfterRender(() => {
+          const landNode = cardRefs.current.get(pid);
+          const firstArt =
+            landNode?.querySelector?.('[data-testid="land-sculpture-item"]') || landNode || null;
+          if (firstArt && typeof firstArt.scrollIntoView === 'function') {
+            firstArt.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        });
+      } else {
+        setListTab('objects');
+      }
+    },
+    [displayedLands, effectiveSelectedParcelId, focusedLand?.parcelId, isFullMap, listTab]
+  );
+
   const recentSubtitleNote = useMemo(() => {
     if (!isRecentMode) return '';
     if (grouped.recentTodayCount > 0) {
@@ -2002,6 +2087,8 @@ export default function MobileMapSheet({
             pendingActionSlowId={pendingActionSlowId}
             showLabels={showMapLabels}
             onToggleLabels={setShowMapLabels}
+            declutterBusyLabels
+            onBrowseBusyLandObjects={handleBrowseBusyLandObjects}
           />
         ) : (
           <MapView
