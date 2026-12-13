@@ -54,6 +54,7 @@ import ShareIcon from './ShareIcon.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
 import ScrollingCalloutTitle from './ScrollingCalloutTitle.jsx';
 import InfoTip from './InfoTip.jsx';
+import WebglPausedInlineNotice from './WebglPausedInlineNotice.jsx';
 import XeroIcon from './XeroIcon.jsx';
 
 function clearGroup(group) {
@@ -258,6 +259,9 @@ export default function SculptureViewer3D({
   const [gizmoStatusText, setGizmoStatusText] = useState('');
   const [axisGuideState, setAxisGuideState] = useState({ faceId: '', mode: '' });
   const [modelBoundsVersion, setModelBoundsVersion] = useState(0);
+  const [webglError, setWebglError] = useState('');
+  const [webglNoticeDismissed, setWebglNoticeDismissed] = useState(false);
+  const [webglRetryNonce, setWebglRetryNonce] = useState(0);
   const [ghostMeshVersion, setGhostMeshVersion] = useState(0);
   const [hoveredSibling, setHoveredSibling] = useState(null);
   const hoveredSiblingRef = useRef(null);
@@ -311,11 +315,29 @@ export default function SculptureViewer3D({
     let renderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true });
-    } catch {
+    } catch (err) {
       hasWebglRendererRef.current = false;
+      setWebglError(err?.message || 'Error creating WebGL context.');
+      setWebglNoticeDismissed(false);
       return undefined;
     }
     hasWebglRendererRef.current = true;
+    setWebglError('');
+    setWebglNoticeDismissed(false);
+
+    const onWebglContextLost = (ev) => {
+      ev.preventDefault();
+      hasWebglRendererRef.current = false;
+      setWebglError('WebGL context lost while viewing 3D model.');
+      setWebglNoticeDismissed(false);
+    };
+    const onWebglContextRestored = () => {
+      hasWebglRendererRef.current = true;
+      setWebglError('');
+      setWebglNoticeDismissed(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onWebglContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onWebglContextRestored, false);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#090d18');
@@ -1591,6 +1613,8 @@ export default function SculptureViewer3D({
       pmremGenerator.dispose();
       shadowGround.geometry.dispose();
       shadowGround.material.dispose();
+      renderer.domElement.removeEventListener('webglcontextlost', onWebglContextLost, false);
+      renderer.domElement.removeEventListener('webglcontextrestored', onWebglContextRestored, false);
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);
@@ -1607,7 +1631,7 @@ export default function SculptureViewer3D({
         captureSnapshotPropRef.current.current = null;
       }
     };
-  }, []);
+  }, [webglRetryNonce]);
 
   useEffect(() => {
     resizeCanvasRef.current?.();
@@ -3146,7 +3170,22 @@ export default function SculptureViewer3D({
         </div>
       )}
 
-      {scFormat && modelStatus === 'loading' && (
+      {webglError && !webglNoticeDismissed && (
+        <WebglPausedInlineNotice
+          errorMessage={webglError}
+          title="3D Preview Paused"
+          showRefresh
+          testId="sculpture-viewer-webgl-notice"
+          onRetry={() => {
+            setWebglError('');
+            setWebglNoticeDismissed(false);
+            setWebglRetryNonce((n) => n + 1);
+          }}
+          onDismiss={() => setWebglNoticeDismissed(true)}
+        />
+      )}
+
+      {!webglError && scFormat && modelStatus === 'loading' && (
         <div
           className="sculpture-viewer-status-pill is-loading"
           data-testid="sculpture-viewer-loading"

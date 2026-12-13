@@ -303,4 +303,178 @@ describe('Escapable Plain-English 3D Scene Error Fallback, InfoTip Technical Det
     assert.match(mobileStudioSrc, /onOpenMap=\{\(\) => ar\.setMapOpen\(true\)\}/);
     assert.match(mobileStudioSrc, /chat\.chatSelection \|\|\s*profileHandle \|\|/);
   });
+
+  test('6. SculptureViewer3D shows plain-English non-blocking WebGL fallback with InfoTip details and preserves click-to-modify', async () => {
+    const viewerOut = path.join(tmpDir, 'SculptureViewer3D.mjs');
+    await esbuild.build({
+      entryPoints: [path.resolve(ROOT, 'client/src/components/SculptureViewer3D.jsx')],
+      outfile: viewerOut,
+      bundle: true,
+      format: 'esm',
+      jsx: 'automatic',
+      platform: 'browser',
+      loader: { '.svg': 'dataurl', '.png': 'dataurl' },
+      external: ['react', 'react-dom', 'react-dom/client', 'three', 'leaflet', 'maplibre-gl', 'ethers'],
+      define: {
+        'import.meta.env.VITE_API_BASE': JSON.stringify('http://127.0.0.1:0')
+      },
+      plugins: [
+        {
+          name: 'stub-assets',
+          setup(build) {
+            build.onResolve({ filter: /\.css$/ }, (args) => ({
+              path: args.path,
+              namespace: 'css-stub'
+            }));
+            build.onResolve({ filter: /\?url$/ }, () => ({
+              path: 'stub-url',
+              namespace: 'url-stub'
+            }));
+            build.onLoad({ filter: /.*/, namespace: 'css-stub' }, () => ({
+              contents: '',
+              loader: 'js'
+            }));
+            build.onLoad({ filter: /.*/, namespace: 'url-stub' }, () => ({
+              contents: 'export default "";',
+              loader: 'js'
+            }));
+          }
+        }
+      ]
+    });
+    const { default: SculptureViewer3D } = await import(`file://${viewerOut.replace(/\\/g, '/')}`);
+
+    let modelClicked = 0;
+    const view = RTL.render(
+      React.createElement(SculptureViewer3D, {
+        sculpture: {
+          id: 'sc-test-webgl',
+          title: 'Christmas Tree',
+          modelType: 'voxel',
+          voxels: [{ x: 0, y: 0, z: 0, color: '#00f5d4' }]
+        },
+        onModelClick: () => {
+          modelClicked += 1;
+        }
+      })
+    );
+
+    const notice = view.getByTestId('sculpture-viewer-webgl-notice');
+    assert.match(notice.textContent || '', /3D Preview Paused/i);
+    assert.doesNotMatch(notice.textContent || '', /THREE\.WebGLRenderer/i);
+
+    // Tapping "i" opens technical explanation + error code without triggering onModelClick
+    const infoBtn = view.getByRole('button', { name: /Info: Why 3D graphics paused/i });
+    RTL.fireEvent.click(infoBtn);
+    assert.ok(view.getByTestId('sculpture-viewer-webgl-notice-tech-details'));
+    assert.equal(modelClicked, 0, 'Clicking InfoTip inside WebGL notice must not leak to canvas click');
+
+    // Tapping Hide dismisses the notice cleanly
+    RTL.fireEvent.click(view.getByTestId('sculpture-viewer-webgl-notice-dismiss-btn'));
+    assert.equal(view.queryByTestId('sculpture-viewer-webgl-notice'), null);
+
+    // Clicking the canvas host itself still fires onModelClick
+    RTL.fireEvent.click(view.getByTestId('sculpture-viewer-canvas-host'));
+    assert.equal(modelClicked, 1);
+  });
+
+  test('7. NotificationModelPreview3D and ProfileObjectAngleEditor surface plain-English WebGL notices with InfoTip details and Retry without leaking taps', async () => {
+    const buildJsx = async (relPath, outName) => {
+      const outFile = path.join(tmpDir, outName);
+      await esbuild.build({
+        entryPoints: [path.resolve(ROOT, relPath)],
+        outfile: outFile,
+        bundle: true,
+        format: 'esm',
+        jsx: 'automatic',
+        platform: 'browser',
+        loader: { '.svg': 'dataurl', '.png': 'dataurl' },
+        external: ['react', 'react-dom', 'react-dom/client', 'three', 'leaflet', 'maplibre-gl', 'ethers'],
+        define: {
+          'import.meta.env.VITE_API_BASE': JSON.stringify('http://127.0.0.1:0')
+        },
+        plugins: [
+          {
+            name: 'stub-assets',
+            setup(build) {
+              build.onResolve({ filter: /\.css$/ }, (args) => ({
+                path: args.path,
+                namespace: 'css-stub'
+              }));
+              build.onResolve({ filter: /\?url$/ }, () => ({
+                path: 'stub-url',
+                namespace: 'url-stub'
+              }));
+              build.onLoad({ filter: /.*/, namespace: 'css-stub' }, () => ({
+                contents: '',
+                loader: 'js'
+              }));
+              build.onLoad({ filter: /.*/, namespace: 'url-stub' }, () => ({
+                contents: 'export default "";',
+                loader: 'js'
+              }));
+            }
+          }
+        ]
+      });
+      return import(`file://${outFile.replace(/\\/g, '/')}`);
+    };
+
+    const { default: NotificationModelPreview3D } = await buildJsx(
+      'client/src/components/NotificationModelPreview3D.jsx',
+      'NotificationModelPreview3D.mjs'
+    );
+    let openedFullPreview = 0;
+    const notifView = RTL.render(
+      React.createElement(NotificationModelPreview3D, {
+        request: {
+          id: 'req-webgl-1',
+          status: 'pending',
+          action: 'publish_sculpture',
+          title: 'Neon Cat',
+          payload: {
+            title: 'Neon Cat',
+            lat: 39.7285,
+            lng: -121.8375,
+            voxels: [{ x: 0, y: 0, z: 0, color: '#00f5d4' }]
+          }
+        },
+        onOpenFullPreview: () => {
+          openedFullPreview += 1;
+        }
+      })
+    );
+
+    const pill = notifView.getByTestId('notif-3d-webgl-pill');
+    assert.match(pill.textContent || '', /3D paused/i);
+    assert.equal(notifView.queryByText(/Drag to spin/i), null);
+    RTL.fireEvent.click(notifView.getByRole('button', { name: /Info: Why 3D graphics paused/i }));
+    assert.ok(notifView.getByTestId('notif-3d-webgl-pill-tech-details'));
+    assert.equal(openedFullPreview, 0, 'Clicking InfoTip in notification preview must not open full preview');
+    RTL.cleanup();
+
+    const { default: ProfileObjectAngleEditor } = await buildJsx(
+      'client/src/components/ProfileObjectAngleEditor.jsx',
+      'ProfileObjectAngleEditor.mjs'
+    );
+    const editorView = RTL.render(
+      React.createElement(ProfileObjectAngleEditor, {
+        sculpture: {
+          id: 'sc-prof-1',
+          title: 'Dragon Crown',
+          modelType: 'voxel',
+          voxels: [{ x: 0, y: 0, z: 0, color: '#ff3e7f' }]
+        },
+        targetKind: 'avatar',
+        onApplyImage: () => {},
+        onCancel: () => {}
+      })
+    );
+    const editorNotice = editorView.getByTestId('profile-3d-editor-webgl-notice');
+    assert.match(editorNotice.textContent || '', /Live 3D Preview Paused/i);
+    RTL.fireEvent.click(editorView.getByRole('button', { name: /Info: Why 3D graphics paused/i }));
+    assert.ok(editorView.getByTestId('profile-3d-editor-webgl-notice-tech-details'));
+    RTL.fireEvent.click(editorView.getByTestId('profile-3d-editor-webgl-notice-dismiss-btn'));
+    assert.equal(editorView.queryByTestId('profile-3d-editor-webgl-notice'), null);
+  });
 });
