@@ -5620,8 +5620,10 @@ export default function MobileStudio({
             drafts.agentOpen ||
             brush.mode === 'publish' ||
             chat.chatSelection ||
+            profileHandle ||
             Boolean(activeNotifSnapshot)
         )}
+        onOpenMap={() => ar.setMapOpen(true)}
         cameraHidden={Boolean(catalogSearchOpen || drafts.agentOpen || brush.mode === 'publish')}
         xrOpaqueBackdrop={Boolean(
           ar.mapOpen ||

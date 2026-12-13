@@ -121,7 +121,7 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     cleanup();
   });
 
-  test('SceneErrorBoundary catches 3D render error and recovers when Reload button clicked', async () => {
+  test('SceneErrorBoundary catches 3D render error with simple copy, InfoTip technical details, dismissible escape, and recovers on Try Again', async () => {
     const { default: SceneErrorBoundary } = await loadJsxModule(
       'client/src/components/SceneErrorBoundary.jsx'
     );
@@ -142,11 +142,15 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
           React.createElement(ProblemScene)
         )
       );
-      assert.ok(view.getByText(/3D AR Scene Interrupted/i));
+      assert.ok(view.getByText(/3D View Paused/i));
+      // Technical error message stays tucked inside the "i" popover rather than cluttering the main card
+      assert.equal(view.queryByText(/Simulated WebGL context failure/i), null);
+      const infoBtn = view.getByRole('button', { name: /Info: Why 3D graphics paused/i });
+      RTL.fireEvent.click(infoBtn);
       assert.ok(view.getByText(/Simulated WebGL context failure/i));
 
       shouldThrow = false;
-      RTL.fireEvent.click(view.getByText(/Reload 3D Viewport/i));
+      RTL.fireEvent.click(view.getByTestId('scene-error-retry-btn'));
       assert.equal(recovered, true);
       assert.ok(view.getByText('Scene Recovered OK'));
     } finally {
