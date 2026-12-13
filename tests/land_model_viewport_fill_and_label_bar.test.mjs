@@ -14,6 +14,7 @@ import {
 import {
   ARTWORK_CALLOUT_UNCLUTTERED_MAX,
   computeCenteredHorizontalScrollLeft,
+  resolveAdjacentArtworkSelection,
   selectVisibleCanvasCalloutSculptures,
   shouldDeclutterArtworkCallouts
 } from '../client/src/utils/map3dLabelOverlay.js';
@@ -368,6 +369,30 @@ describe('Land Model Viewport Fill, >3 Label Declutter, Dual-Side Scroll Gradien
       }),
       0
     );
+
+    // Circular prev/next artwork stepper selection (ignores hidden & pending previews)
+    const stepperList = [
+      ...fiveWithPending,
+      makeSculpture('sc-hidden', 'Hidden Model')
+    ];
+    stepperList[stepperList.length - 1].hidden = true;
+    const firstFromNone = resolveAdjacentArtworkSelection(stepperList, '', 1);
+    assert.equal(firstFromNone.sculpture?.id, 'sc-1');
+    assert.equal(firstFromNone.index, 0);
+    assert.equal(firstFromNone.total, 5);
+
+    const lastFromNone = resolveAdjacentArtworkSelection(stepperList, '', -1);
+    assert.equal(lastFromNone.sculpture?.id, 'sc-5');
+    assert.equal(lastFromNone.index, 4);
+    assert.equal(lastFromNone.total, 5);
+
+    const wrapNext = resolveAdjacentArtworkSelection(stepperList, 'sc-5', 1);
+    assert.equal(wrapNext.sculpture?.id, 'sc-1');
+    assert.equal(wrapNext.index, 0);
+
+    const wrapPrev = resolveAdjacentArtworkSelection(stepperList, 'sc-1', -1);
+    assert.equal(wrapPrev.sculpture?.id, 'sc-5');
+    assert.equal(wrapPrev.index, 4);
   });
 
   test('4. PlotVisitView with >3 models declutters canvas labels, scrolls bottom object menu to selected item with dual-side gradients, refocuses camera, and draws leader line to its label', async () => {
@@ -403,6 +428,15 @@ describe('Land Model Viewport Fill, >3 Label Declutter, Dual-Side Scroll Gradien
     const scrollWrap = view.getByTestId('plot-selector-scroll-wrap');
     assert.equal(scrollWrap.getAttribute('data-many-objects'), 'true');
     assert.ok(scrollWrap.classList.contains('is-many-objects'));
+
+    // Crowded (>3 models) bar shows compact subtle index counter & prev/next stepper
+    const stepper = view.getByTestId('plot-object-stepper');
+    const prevBtn = view.getByTestId('plot-object-prev-btn');
+    const nextBtn = view.getByTestId('plot-object-next-btn');
+    const counter = view.getByTestId('plot-object-counter');
+    assert.equal(stepper.getAttribute('data-total-count'), '5');
+    assert.equal(stepper.getAttribute('data-current-index'), '0');
+    assert.equal((counter.textContent || '').trim(), '– / 5');
 
     const tablist = scrollWrap.querySelector('[role="tablist"]');
     assert.ok(tablist);
@@ -482,9 +516,45 @@ describe('Land Model Viewport Fill, >3 Label Declutter, Dual-Side Scroll Gradien
     });
     assert.equal(mapRoot.getAttribute('data-focused-sculpture-id'), '');
     assert.equal(view.queryAllByTestId('plot-artwork-label').length, 0);
+    assert.equal((counter.textContent || '').trim(), '– / 5');
     assert.equal(mockScrollLeft, 0);
     assert.equal(scrollWrap.getAttribute('data-can-scroll-left'), 'false');
     assert.equal(scrollWrap.getAttribute('data-can-scroll-right'), 'true');
+
+    // Prev/Next stepper buttons cycle cleanly across all 5 models with live counter, refocus, scroll & leader line
+    await RTL.act(async () => {
+      RTL.fireEvent.click(nextBtn);
+    });
+    assert.equal(mapRoot.getAttribute('data-focused-sculpture-id'), 'sc-1');
+    assert.equal((counter.textContent || '').trim(), '1 / 5');
+    assert.equal(view.getAllByTestId('plot-artwork-label')[0].getAttribute('data-sculpture-id'), 'sc-1');
+
+    // Prev from #1 wraps circularly to #5 ("Vapor Dragon") and scrolls to end of menu
+    await RTL.act(async () => {
+      RTL.fireEvent.click(prevBtn);
+    });
+    assert.equal(mapRoot.getAttribute('data-focused-sculpture-id'), 'sc-5');
+    assert.equal((counter.textContent || '').trim(), '5 / 5');
+    assert.equal(view.getAllByTestId('plot-artwork-label')[0].getAttribute('data-sculpture-id'), 'sc-5');
+    assert.equal(mockScrollLeft, 520);
+    assert.equal(scrollWrap.getAttribute('data-can-scroll-left'), 'true');
+    assert.equal(scrollWrap.getAttribute('data-can-scroll-right'), 'false');
+
+    // Stepper stays hidden on lands with <=3 models (no visual clutter on small lands)
+    view.unmount();
+    const smallView = RTL.render(
+      React.createElement(PlotVisitView, {
+        variant: 'mobile',
+        parcel,
+        sculptures: fiveSculptures.slice(0, 3),
+        user: null,
+        userLocation: { lat: 37.7648, lng: -122.4312 },
+        onSelectSculpture: () => {},
+        onClose: () => {}
+      })
+    );
+    assert.equal(smallView.queryByTestId('plot-object-stepper'), null);
+    assert.equal(smallView.getAllByTestId('plot-artwork-label').length, 3);
   });
 
   test('5. Source and CSS wiring preserve model-fill showcase framing, 3D tap picking, and symmetrical dual-side scroll gradients', () => {
@@ -526,8 +596,8 @@ describe('Land Model Viewport Fill, >3 Label Declutter, Dual-Side Scroll Gradien
     );
     assert.match(
       cssSrc,
-      /\.plot-visit-selector-pills-wrap\.is-many-objects\.has-scroll-left::after/,
-      'Many-objects scroll list must render symmetrical depth gradients on both sides'
+      /\.plot-visit-selector-pills-wrap\.is-many-objects\.has-scroll-left:not\(\.has-scroll-right\)::after/,
+      'Many-objects scroll list must render symmetrical depth gradients without overriding full opacity when both edges scroll'
     );
     assert.match(
       cssSrc,

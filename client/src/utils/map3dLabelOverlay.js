@@ -69,6 +69,38 @@ export function computeCenteredHorizontalScrollLeft({
   return Math.round(Math.max(0, Math.min(maxScroll, desired)));
 }
 
+/**
+ * Resolves the next or previous selectable regular artwork in circular order for the crowded
+ * (>3 models) bottom object bar stepper.
+ */
+export function resolveAdjacentArtworkSelection(
+  sculptures = [],
+  currentSelectedId = '',
+  direction = 1
+) {
+  const list = (sculptures || []).filter(
+    (sc) => sc && !sc.hidden && !sc.isPendingPreview && sc.id
+  );
+  const total = list.length;
+  if (total === 0) {
+    return { sculpture: null, index: -1, total: 0 };
+  }
+  const curId = String(currentSelectedId || '').trim();
+  const curIndex = curId ? list.findIndex((sc) => String(sc.id) === curId) : -1;
+  const step = Number(direction) < 0 ? -1 : 1;
+  let nextIndex;
+  if (curIndex < 0) {
+    nextIndex = step > 0 ? 0 : total - 1;
+  } else {
+    nextIndex = (curIndex + step + total) % total;
+  }
+  return {
+    sculpture: list[nextIndex] || null,
+    index: nextIndex,
+    total
+  };
+}
+
 const CALLOUT_FONT_FAMILY = '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif';
 
 /**

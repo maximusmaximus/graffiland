@@ -55,6 +55,7 @@ import {
   computeCenteredHorizontalScrollLeft,
   computeSideArtworkCallouts,
   formatLeaderPolylinePoints,
+  resolveAdjacentArtworkSelection,
   selectVisibleCanvasCalloutSculptures,
   shouldDeclutterArtworkCallouts
 } from '../utils/map3dLabelOverlay.js';
@@ -1603,9 +1604,10 @@ export default function PlotVisitView({
         return;
       }
       // If an on-screen artwork label is already selected, clicking it again opens the full 3D art view.
-      // Clicking an off-screen edge tag ALWAYS centers that object isometrically in the stage first.
+      // Clicking an off-screen edge tag or bottom stepper arrow ALWAYS centers that object in the stage.
       if (
         !opts?.fromEdgeTag &&
+        !opts?.fromStepper &&
         selectedTarget === 'artwork' &&
         selectedSculptureId === sc.id &&
         typeof onSelectSculpture === 'function'
@@ -1671,9 +1673,28 @@ export default function PlotVisitView({
 
   const selectorPillsRef = useRef(null);
   const [selectorScrollEdge, setSelectorScrollEdge] = useState({ left: false, right: false });
-  const isManyObjectsBar = useMemo(
-    () => shouldDeclutterArtworkCallouts(activeSculptures),
+  const stepperSculptures = useMemo(
+    () => activeSculptures.filter((sc) => sc && !sc.hidden && !sc.isPendingPreview && sc.id),
     [activeSculptures]
+  );
+  const isManyObjectsBar = useMemo(
+    () => shouldDeclutterArtworkCallouts(stepperSculptures),
+    [stepperSculptures]
+  );
+  const activeStepperIndex = useMemo(() => {
+    if (selectedTarget !== 'artwork' || !selectedSculptureId) return -1;
+    return stepperSculptures.findIndex((sc) => String(sc.id) === String(selectedSculptureId));
+  }, [selectedTarget, selectedSculptureId, stepperSculptures]);
+
+  const handleStepArtwork = useCallback(
+    (direction) => {
+      const currentId = selectedTarget === 'artwork' ? selectedSculptureId : '';
+      const next = resolveAdjacentArtworkSelection(stepperSculptures, currentId, direction);
+      if (next?.sculpture) {
+        handleSelectArtworkTarget(next.sculpture, { fromStepper: true });
+      }
+    },
+    [handleSelectArtworkTarget, selectedSculptureId, selectedTarget, stepperSculptures]
   );
   const syncSelectorScrollEdge = useCallback(() => {
     const el = selectorPillsRef.current;
@@ -4126,6 +4147,44 @@ export default function PlotVisitView({
                   })}
                   </div>
                 </div>
+                {isManyObjectsBar && (
+                  <div
+                    className={`plot-object-stepper ${activeStepperIndex >= 0 ? 'has-selection' : ''}`.trim()}
+                    data-testid="plot-object-stepper"
+                    data-current-index={String(activeStepperIndex >= 0 ? activeStepperIndex + 1 : 0)}
+                    data-total-count={String(stepperSculptures.length)}
+                    role="group"
+                    aria-label={`Browse ${stepperSculptures.length} models on this land`}
+                  >
+                    <button
+                      type="button"
+                      className="plot-object-stepper-btn"
+                      data-testid="plot-object-prev-btn"
+                      aria-label="Previous model"
+                      title="Previous model"
+                      onClick={() => handleStepArtwork(-1)}
+                    >
+                      ‹
+                    </button>
+                    <span
+                      className="plot-object-stepper-count"
+                      data-testid="plot-object-counter"
+                      aria-live="polite"
+                    >
+                      {activeStepperIndex >= 0 ? activeStepperIndex + 1 : '–'} / {stepperSculptures.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="plot-object-stepper-btn"
+                      data-testid="plot-object-next-btn"
+                      aria-label="Next model"
+                      title="Next model"
+                      onClick={() => handleStepArtwork(1)}
+                    >
+                      ›
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   className="btn btn-xs plot-details-toggle-btn"
