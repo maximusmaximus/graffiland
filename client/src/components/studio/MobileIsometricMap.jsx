@@ -1176,6 +1176,7 @@ export default function MobileIsometricMap({
   }, [mapTheme]);
   const [liveBearing, setLiveBearing] = useState(-45);
   const [liveZoom, setLiveZoom] = useState(19);
+  const [fittedToModels, setFittedToModels] = useState(false);
   const [hydrationVersion, setHydrationVersion] = useState(0);
   const [hydratingModelsCount, setHydratingModelsCount] = useState(0);
   const [visibleParcelIdsForHydration, setVisibleParcelIdsForHydration] = useState([]);
@@ -2655,6 +2656,7 @@ export default function MobileIsometricMap({
         if (!showcaseFit) return;
         setLiveBearing(showcaseFit.bearing);
         setLiveZoom(showcaseFit.zoom);
+        setFittedToModels(Boolean(showcaseFit.fittedToModels));
         if (!map) return;
 
         try {
@@ -2806,6 +2808,9 @@ export default function MobileIsometricMap({
       }
       setLiveBearing(fit.bearing);
       setLiveZoom(fit.zoom);
+      if (showcaseModeRef.current) {
+        setFittedToModels(Boolean(fit.fittedToModels ?? true));
+      }
       if (!map) return;
 
       try {
@@ -3312,6 +3317,7 @@ export default function MobileIsometricMap({
         });
         setLiveBearing(Number(startBearing.toFixed(1)));
         setLiveZoom(Number(startZoom.toFixed(2)));
+        setFittedToModels(Boolean(initFit?.fittedToModels));
 
         let tileErrCount = 0;
         let contextLostTimer = null;
@@ -4156,6 +4162,8 @@ export default function MobileIsometricMap({
       data-focused-sculpture-id={selectedSculptureId || ''}
       data-focus-sculpture-tick={String(focusSculptureTick || 0)}
       data-decluttered-labels={isDeclutteredShowcaseLabels ? 'true' : 'false'}
+      data-live-zoom={String(liveZoom)}
+      data-fitted-to-models={fittedToModels ? 'true' : 'false'}
       data-three-3d-models={loadedThree3dCount}
     >
       {webglAvailable ? (
