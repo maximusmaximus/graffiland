@@ -422,10 +422,14 @@ describe(
       return { context, page };
     }
 
-    async function waitForLaunchSplashGone(page, timeoutMs = 8000) {
+    async function waitForLaunchSplashGone(page, timeoutMs = 4000) {
       const splash = page
         .locator('.launch-splash-overlay, [data-testid="launch-splash-overlay"]')
         .first();
+      if (await splash.isVisible().catch(() => false)) {
+        // Trigger the 160ms fast-skip fadeout instead of waiting out the full 2.2s intro animation
+        await splash.click({ force: true, timeout: 500 }).catch(() => {});
+      }
       await splash.waitFor({ state: 'detached', timeout: timeoutMs }).catch(() => {});
     }
 
@@ -438,22 +442,22 @@ describe(
       page,
       url,
       selector,
-      { label = selector, timeoutMs = 24000, waitForSplash = false } = {}
+      { label = selector, timeoutMs = 18000, waitForSplash = false } = {}
     ) {
       let lastErr = null;
       for (let attempt = 1; attempt <= 2; attempt += 1) {
         try {
-          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 25000 });
           await page.locator(selector).first().waitFor({ state: 'visible', timeout: timeoutMs });
           if (waitForSplash) {
-            await waitForLaunchSplashGone(page, 6000);
+            await waitForLaunchSplashGone(page, 4000);
           }
           return;
         } catch (err) {
           lastErr = err;
           if (attempt === 1) {
             // Brief settle before one clean retry if SwiftShader/lazy-chunk hydration transiently stalled
-            await page.waitForTimeout(300);
+            await page.waitForTimeout(250);
           }
         }
       }
@@ -486,7 +490,7 @@ describe(
             page,
             `${baseUrl}/?u=bigdog_test`,
             '[data-testid="profile-feature-rating"]',
-            { label: `${vp.label}: ProfileModal`, timeoutMs: 24000, waitForSplash: true }
+            { label: `${vp.label}: ProfileModal`, timeoutMs: 18000, waitForSplash: true }
           );
           await auditViewportContainment(page, `${vp.label}: ProfileModal initial`);
 
@@ -524,10 +528,14 @@ describe(
             await auditAllInfoTipsInScope(page, '.profile-modal-card', `${vp.label}: ProfileEditForm`);
           }
 
-          // 2) Open Desktop modals (Welcome Overlay, InfoTerms, LandManagement) when on Desktop shell
+          // 2) Open Desktop modals (Welcome Overlay, InfoTerms, LandManagement, AddItem, Mint Land & Gallery)
+          //    on a single hydrated DesktopHub session so we avoid redundant SwiftShader WebGL reloads.
           if (vp.width >= 640) {
-            await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
-            await page.waitForTimeout(450);
+            await gotoAndWaitVisible(page, `${baseUrl}/`, '.map3d-stage', {
+              label: `${vp.label}: DesktopHub main view`,
+              timeoutMs: 18000,
+              waitForSplash: true
+            });
 
             // Audit & dismiss Welcome Overlay if displayed
             const welcomeBackdrop = page.locator('[data-testid="first-visit-intro-backdrop"]');
@@ -640,13 +648,161 @@ describe(
                 await addCard.waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
               }
             }
+
+            // 2b) On Desktop (>= 1024), audit "Mint Land" dimming (0.25 opacity) + Builder InfoTips + Masonry Gallery
+            //     right here on the already-hydrated DesktopHub session (eliminates a redundant WebGL reload).
+            if (vp.width >= 1024) {
+              for (let attempt = 0; attempt < 3; attempt += 1) {
+                const backdrop = page.locator('.modal-backdrop').first();
+                if (!(await backdrop.isVisible().catch(() => false))) break;
+                const closeBtn = backdrop
+                  .locator('button[aria-label*="Close"], button[aria-label*="close"], .modal-header button')
+                  .last();
+                if (await closeBtn.isVisible().catch(() => false)) {
+                  await closeBtn.click({ force: true });
+                } else {
+                  await page.keyboard.press('Escape');
+                }
+                await page.waitForTimeout(160);
+              }
+              const mintBtn = page.getByRole('button', { name: /Mint Land/i }).first();
+              await mintBtn.waitFor({ timeout: 10000 });
+              await mintBtn.click();
+              await page.locator('.map3d-stage[data-mint-land-mode="on"]').waitFor({ timeout: 8000 });
+              await page.waitForTimeout(200);
+              const mintDimState = await page.evaluate(() => {
+                const stage = document.querySelector('.map3d-stage');
+                const pinsLayer = document.querySelector('[data-testid="map3d-floating-pins-layer"]');
+                const artLayer = document.querySelector('[data-testid="map3d-floating-artwork-layer"]');
+                return {
+                  mintMode: stage?.getAttribute('data-mint-land-mode') || '',
+                  otherOpacityAttr: stage?.getAttribute('data-other-lands-opacity') || '',
+                  pinsOpacity: pinsLayer ? Number(window.getComputedStyle(pinsLayer).opacity) : -1,
+                  artOpacity: artLayer ? Number(window.getComputedStyle(artLayer).opacity) : -1
+                };
+              });
+              assert.equal(mintDimState.mintMode, 'on', `${vp.label}: Mint Land mode should activate`);
+              assert.equal(mintDimState.otherOpacityAttr, '0.25', `${vp.label}: other lands opacity attribute should be 0.25`);
+              assert.ok(
+                Math.abs(mintDimState.pinsOpacity - 0.25) < 0.02,
+                `${vp.label}: floating land labels should be 0.25 opacity (75% transparent), got ${mintDimState.pinsOpacity}`
+              );
+              assert.ok(
+                Math.abs(mintDimState.artOpacity - 0.25) < 0.02,
+                `${vp.label}: floating artwork labels should be 0.25 opacity (75% transparent), got ${mintDimState.artOpacity}`
+              );
+              // Audit EVERY InfoTip inside DesktopLandBuilderPanel ("On-Map 3D Controls", "3D Land Limits & Rules",
+              // "Shape Controls", "Proportional Scale", "Rotate Plot", "3D Height & Volume", "Share & Export Minted Lands")
+              await auditAllInfoTipsInScope(page, '.desktop-nearby-panel', `${vp.label}: Mint Land Sidebar`);
+              const addSquareBtn = page.getByRole('button', { name: /\+ Add Square/i }).first();
+              if (await addSquareBtn.isVisible().catch(() => false)) {
+                await addSquareBtn.click({ force: true });
+                await page.waitForTimeout(160);
+                const manualToggle = page
+                  .locator('.land-builder-panel button')
+                  .filter({ hasText: /Manual Sliders|Adjust Size/i })
+                  .first();
+                if (await manualToggle.isVisible().catch(() => false)) {
+                  await manualToggle.click({ force: true });
+                  await page.waitForTimeout(100);
+                }
+                await auditAllInfoTipsInScope(
+                  page,
+                  '.desktop-nearby-panel',
+                  `${vp.label}: Mint Land Sidebar (With Draft)`
+                );
+              }
+
+              // Exit Mint Land -> verify labels restore back to full opacity (1.0)
+              const listBtn = page.getByRole('button', { name: /List/i }).first();
+              await listBtn.click();
+              await page.locator('.map3d-stage[data-mint-land-mode="off"]').waitFor({ timeout: 5000 });
+              await page.waitForTimeout(180);
+              const restoredState = await page.evaluate(() => {
+                const pinsLayer = document.querySelector('[data-testid="map3d-floating-pins-layer"]');
+                const artLayer = document.querySelector('[data-testid="map3d-floating-artwork-layer"]');
+                return {
+                  pinsOpacity: pinsLayer ? Number(window.getComputedStyle(pinsLayer).opacity) : -1,
+                  artOpacity: artLayer ? Number(window.getComputedStyle(artLayer).opacity) : -1
+                };
+              });
+              assert.ok(
+                Math.abs(restoredState.pinsOpacity - 1) < 0.02,
+                `${vp.label}: floating land labels should restore to 1.0 opacity after exiting Mint Land, got ${restoredState.pinsOpacity}`
+              );
+              assert.ok(
+                Math.abs(restoredState.artOpacity - 1) < 0.02,
+                `${vp.label}: floating artwork labels should restore to 1.0 opacity after exiting Mint Land, got ${restoredState.artOpacity}`
+              );
+
+              // Confirm explorer map's focused land label pill stays expanded (never collapses to 0x0)
+              const explorerPillMetrics = await page.evaluate(() => {
+                const pills = [...document.querySelectorAll('.map3d-land-label-pill')].filter((el) => {
+                  const st = window.getComputedStyle(el);
+                  return st.display !== 'none' && st.visibility !== 'hidden';
+                });
+                if (!pills.length) return { count: 0, minW: 0, minH: 0 };
+                return {
+                  count: pills.length,
+                  minW: Math.round(Math.min(...pills.map((p) => p.getBoundingClientRect().width))),
+                  minH: Math.round(Math.min(...pills.map((p) => p.getBoundingClientRect().height)))
+                };
+              });
+              if (explorerPillMetrics.count > 0) {
+                assert.ok(
+                  explorerPillMetrics.minW >= 32 && explorerPillMetrics.minH >= 18,
+                  `${vp.label}: explorer map3d-land-label-pill collapsed (${explorerPillMetrics.minW}x${explorerPillMetrics.minH}px)`
+                );
+              }
+
+              // Open Masonry Gallery in desktop sidebar and assert NO card collapses to thin horizontal slivers (height >= 120px)
+              const galleryBtn = page
+                .locator('.desktop-nearby-panel')
+                .getByRole('button', { name: /Gallery/i })
+                .first();
+              if (await galleryBtn.isVisible().catch(() => false)) {
+                await galleryBtn.click();
+                await page.locator('[data-testid="desktop-gallery-grid"]').waitFor({ timeout: 6000 });
+                await page.locator('[data-gallery-item="true"]').first().waitFor({ timeout: 6000 });
+                await page.waitForTimeout(160);
+                const galMetrics = await page.evaluate(() => {
+                  const grid = document.querySelector('[data-testid="desktop-gallery-grid"]');
+                  const cards = [...document.querySelectorAll('[data-gallery-item="true"]')];
+                  return {
+                    layout: grid?.getAttribute('data-gallery-layout') || '',
+                    count: cards.length,
+                    minHeight: cards.length
+                      ? Math.round(Math.min(...cards.map((c) => c.getBoundingClientRect().height)))
+                      : 0,
+                    minWidth: cards.length
+                      ? Math.round(Math.min(...cards.map((c) => c.getBoundingClientRect().width)))
+                      : 0,
+                    overflowX: grid ? grid.scrollWidth - grid.clientWidth : 0
+                  };
+                });
+                assert.equal(galMetrics.layout, 'masonry');
+                assert.ok(galMetrics.count >= 1, `${vp.label}: expected >=1 gallery item`);
+                assert.ok(
+                  galMetrics.minHeight >= 120,
+                  `${vp.label}: gallery card collapsed vertically (minHeight=${galMetrics.minHeight}px)`
+                );
+                assert.ok(
+                  galMetrics.minWidth >= 80,
+                  `${vp.label}: gallery card collapsed horizontally (minWidth=${galMetrics.minWidth}px)`
+                );
+                assert.ok(
+                  galMetrics.overflowX <= 3,
+                  `${vp.label}: gallery horizontal overflow=${galMetrics.overflowX}px`
+                );
+              }
+            }
           }
 
           // 3) Open seeded Land Archive (?archive=1) and audit containment
           await gotoAndWaitVisible(page, `${baseUrl}/?archive=1`, '.modal-card', {
             label: `${vp.label}: LandArchiveModal`,
-            timeoutMs: 24000,
-            waitForSplash: true
+            timeoutMs: 18000,
+            waitForSplash: false
           });
           await auditViewportContainment(page, `${vp.label}: LandArchiveModal`);
           await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: LandArchiveModal`);
@@ -659,11 +815,11 @@ describe(
               '[data-testid="sculpture-modal"]',
               {
                 label: `${vp.label}: SculptureModal`,
-                timeoutMs: 24000,
-                waitForSplash: true
+                timeoutMs: 18000,
+                waitForSplash: false
               }
             );
-            await page.locator('[data-testid="viewer-ghost-siblings-bar"]').waitFor({ timeout: 20000 });
+            await page.locator('[data-testid="viewer-ghost-siblings-bar"]').waitFor({ timeout: 15000 });
             await auditViewportContainment(page, `${vp.label}: SculptureModal`);
             await auditAllInfoTipsInScope(page, '.modal-card', `${vp.label}: SculptureModal`);
 
@@ -751,158 +907,6 @@ describe(
             }
           }
 
-          // 4b) On Desktop, open "Mint Land" view and verify other lands & labels are 75% transparent (0.25 opacity)
-          if (vp.width >= 1024) {
-            await gotoAndWaitVisible(page, `${baseUrl}/`, '.map3d-stage', {
-              label: `${vp.label}: Desktop Map3D`,
-              timeoutMs: 24000,
-              waitForSplash: true
-            });
-            for (let attempt = 0; attempt < 3; attempt += 1) {
-              const backdrop = page.locator('.modal-backdrop').first();
-              if (!(await backdrop.isVisible().catch(() => false))) break;
-              const closeBtn = backdrop
-                .locator('button[aria-label*="Close"], button[aria-label*="close"], .modal-header button')
-                .last();
-              if (await closeBtn.isVisible().catch(() => false)) {
-                await closeBtn.click({ force: true });
-              } else {
-                await page.keyboard.press('Escape');
-              }
-              await page.waitForTimeout(220);
-            }
-            const mintBtn = page.getByRole('button', { name: /Mint Land/i }).first();
-            await mintBtn.waitFor({ timeout: 10000 });
-            await mintBtn.click();
-            await page.locator('.map3d-stage[data-mint-land-mode="on"]').waitFor({ timeout: 8000 });
-            await page.waitForTimeout(250);
-            const mintDimState = await page.evaluate(() => {
-              const stage = document.querySelector('.map3d-stage');
-              const pinsLayer = document.querySelector('[data-testid="map3d-floating-pins-layer"]');
-              const artLayer = document.querySelector('[data-testid="map3d-floating-artwork-layer"]');
-              return {
-                mintMode: stage?.getAttribute('data-mint-land-mode') || '',
-                otherOpacityAttr: stage?.getAttribute('data-other-lands-opacity') || '',
-                pinsOpacity: pinsLayer ? Number(window.getComputedStyle(pinsLayer).opacity) : -1,
-                artOpacity: artLayer ? Number(window.getComputedStyle(artLayer).opacity) : -1
-              };
-            });
-            assert.equal(mintDimState.mintMode, 'on', `${vp.label}: Mint Land mode should activate`);
-            assert.equal(mintDimState.otherOpacityAttr, '0.25', `${vp.label}: other lands opacity attribute should be 0.25`);
-            assert.ok(
-              Math.abs(mintDimState.pinsOpacity - 0.25) < 0.02,
-              `${vp.label}: floating land labels should be 0.25 opacity (75% transparent), got ${mintDimState.pinsOpacity}`
-            );
-            assert.ok(
-              Math.abs(mintDimState.artOpacity - 0.25) < 0.02,
-              `${vp.label}: floating artwork labels should be 0.25 opacity (75% transparent), got ${mintDimState.artOpacity}`
-            );
-            // Audit EVERY InfoTip inside DesktopLandBuilderPanel ("On-Map 3D Controls", "3D Land Limits & Rules",
-            // "Shape Controls", "Proportional Scale", "Rotate Plot", "3D Height & Volume", "Share & Export Minted Lands")
-            await auditAllInfoTipsInScope(page, '.desktop-nearby-panel', `${vp.label}: Mint Land Sidebar`);
-            const addSquareBtn = page.getByRole('button', { name: /\+ Add Square/i }).first();
-            if (await addSquareBtn.isVisible().catch(() => false)) {
-              await addSquareBtn.click({ force: true });
-              await page.waitForTimeout(180);
-              const manualToggle = page
-                .locator('.land-builder-panel button')
-                .filter({ hasText: /Manual Sliders|Adjust Size/i })
-                .first();
-              if (await manualToggle.isVisible().catch(() => false)) {
-                await manualToggle.click({ force: true });
-                await page.waitForTimeout(120);
-              }
-              await auditAllInfoTipsInScope(
-                page,
-                '.desktop-nearby-panel',
-                `${vp.label}: Mint Land Sidebar (With Draft)`
-              );
-            }
-
-            // Exit Mint Land -> verify labels restore back to full opacity (1.0)
-            const listBtn = page.getByRole('button', { name: /List/i }).first();
-            await listBtn.click();
-            await page.locator('.map3d-stage[data-mint-land-mode="off"]').waitFor({ timeout: 5000 });
-            await page.waitForTimeout(220);
-            const restoredState = await page.evaluate(() => {
-              const pinsLayer = document.querySelector('[data-testid="map3d-floating-pins-layer"]');
-              const artLayer = document.querySelector('[data-testid="map3d-floating-artwork-layer"]');
-              return {
-                pinsOpacity: pinsLayer ? Number(window.getComputedStyle(pinsLayer).opacity) : -1,
-                artOpacity: artLayer ? Number(window.getComputedStyle(artLayer).opacity) : -1
-              };
-            });
-            assert.ok(
-              Math.abs(restoredState.pinsOpacity - 1) < 0.02,
-              `${vp.label}: floating land labels should restore to 1.0 opacity after exiting Mint Land, got ${restoredState.pinsOpacity}`
-            );
-            assert.ok(
-              Math.abs(restoredState.artOpacity - 1) < 0.02,
-              `${vp.label}: floating artwork labels should restore to 1.0 opacity after exiting Mint Land, got ${restoredState.artOpacity}`
-            );
-
-            // Confirm explorer map's focused land label pill stays expanded (never collapses to 0x0)
-            const explorerPillMetrics = await page.evaluate(() => {
-              const pills = [...document.querySelectorAll('.map3d-land-label-pill')].filter((el) => {
-                const st = window.getComputedStyle(el);
-                return st.display !== 'none' && st.visibility !== 'hidden';
-              });
-              if (!pills.length) return { count: 0, minW: 0, minH: 0 };
-              return {
-                count: pills.length,
-                minW: Math.round(Math.min(...pills.map((p) => p.getBoundingClientRect().width))),
-                minH: Math.round(Math.min(...pills.map((p) => p.getBoundingClientRect().height)))
-              };
-            });
-            if (explorerPillMetrics.count > 0) {
-              assert.ok(
-                explorerPillMetrics.minW >= 32 && explorerPillMetrics.minH >= 18,
-                `${vp.label}: explorer map3d-land-label-pill collapsed (${explorerPillMetrics.minW}x${explorerPillMetrics.minH}px)`
-              );
-            }
-
-            // 4b) Open Masonry Gallery in desktop sidebar and assert NO card collapses to thin horizontal slivers (height >= 120px)
-            const galleryBtn = page
-              .locator('.desktop-nearby-panel')
-              .getByRole('button', { name: /Gallery/i })
-              .first();
-            if (await galleryBtn.isVisible().catch(() => false)) {
-              await galleryBtn.click();
-              await page.locator('[data-testid="desktop-gallery-grid"]').waitFor({ timeout: 6000 });
-              await page.locator('[data-gallery-item="true"]').first().waitFor({ timeout: 6000 });
-              await page.waitForTimeout(200);
-              const galMetrics = await page.evaluate(() => {
-                const grid = document.querySelector('[data-testid="desktop-gallery-grid"]');
-                const cards = [...document.querySelectorAll('[data-gallery-item="true"]')];
-                return {
-                  layout: grid?.getAttribute('data-gallery-layout') || '',
-                  count: cards.length,
-                  minHeight: cards.length
-                    ? Math.round(Math.min(...cards.map((c) => c.getBoundingClientRect().height)))
-                    : 0,
-                  minWidth: cards.length
-                    ? Math.round(Math.min(...cards.map((c) => c.getBoundingClientRect().width)))
-                    : 0,
-                  overflowX: grid ? grid.scrollWidth - grid.clientWidth : 0
-                };
-              });
-              assert.equal(galMetrics.layout, 'masonry');
-              assert.ok(galMetrics.count >= 1, `${vp.label}: expected >=1 gallery item`);
-              assert.ok(
-                galMetrics.minHeight >= 120,
-                `${vp.label}: gallery card collapsed vertically (minHeight=${galMetrics.minHeight}px)`
-              );
-              assert.ok(
-                galMetrics.minWidth >= 80,
-                `${vp.label}: gallery card collapsed horizontally (minWidth=${galMetrics.minWidth}px)`
-              );
-              assert.ok(
-                galMetrics.overflowX <= 3,
-                `${vp.label}: gallery horizontal overflow=${galMetrics.overflowX}px`
-              );
-            }
-          }
-
           // 5) Open seeded Plot / Land Visit (?parcel=...) and verify solo (+) pin visibility & zero stem gap
           if (seededParcelId) {
             await gotoAndWaitVisible(
@@ -911,8 +915,8 @@ describe(
               '.plot-iso-land-label-stack.is-solo-plus-pin [data-testid="plot-land-label-owner-add-btn"]',
               {
                 label: `${vp.label}: PlotVisitView solo (+) pin`,
-                timeoutMs: 24000,
-                waitForSplash: true
+                timeoutMs: 18000,
+                waitForSplash: false
               }
             );
             await page
