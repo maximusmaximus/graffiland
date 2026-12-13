@@ -55,6 +55,11 @@ import {
   unwrapOrbPackCacheEntry
 } from '../utils/orbMatcher.js';
 import { resolveStableArWorldAnchor } from '../utils/arWalkingApproach.js';
+import { VEHICLE_AR_LOOKAHEAD_METERS } from '../utils/vehicleArMode.js';
+import {
+  createOrbApproachScaleTracker,
+  stepOrbApproachScaleLock
+} from '../utils/orbApproachScaleLock.js';
 
 const AR_FLOOR_OFFSETS_STORAGE_KEY = 'sprayland_ar_floor_offsets_v1';
 const SUB_FLOOR_XRAY_TINT_HEX = 0x66a3e0;
@@ -143,9 +148,23 @@ export function useARPreview({
   atmosphericTintRef = null,
   orientationFusionRef = null,
   walkingApproachRef = null,
-  webxrActiveRef = null
+  webxrActiveRef = null,
+  vehicleArMode = false,
+  lastLocationTsRef = null
 }) {
+  const effectiveMaxVisibleMeters = vehicleArMode
+    ? VEHICLE_AR_LOOKAHEAD_METERS
+    : AR_MAX_VISIBLE_DISTANCE_METERS;
+  const effectiveMaxVisibleMetersRef = useRef(effectiveMaxVisibleMeters);
+  effectiveMaxVisibleMetersRef.current = effectiveMaxVisibleMeters;
   const hydratedSculptureMapRef = useRef(new Map());
+  const orbScaleTrackerRef = useRef(createOrbApproachScaleTracker());
+  const orbScaleLockRef = useRef({
+    locked: false,
+    parcelId: '',
+    scaleRatio: 1,
+    visualForwardPullMeters: 0
+  });
   const arSculptureEntriesRef = useRef(new Map());
   const arModelLoadQueueRef = useRef(null);
   if (!arModelLoadQueueRef.current) {
@@ -309,7 +328,7 @@ export function useARPreview({
           cached &&
           Number(cached.currentRev || 1) === Number(sc.currentRev || 1) &&
           (cached.modelType === 'custom-3d' || (cached.voxels && cached.voxels.length > 0));
-        return isWithinArCameraVisibilityRange(d) && !alreadyHydrated;
+        return isWithinArCameraVisibilityRange(d, effectiveMaxVisibleMetersRef.current) && !alreadyHydrated;
       })
       .slice(0, 16);
 
@@ -358,16 +377,28 @@ export function useARPreview({
 
   const cameraLands = useMemo(
     () =>
-      findNearbyCameraLands({
-        parcels: mergedCameraParcels,
-        sculptures: nearbySculptures,
-        location,
-        user,
-        ownedParcelIds,
-        maxDistanceMeters: AR_MAX_VISIBLE_DISTANCE_METERS,
-        nearThresholdMeters: 45
-      }),
-    [location, mergedCameraParcels, nearbySculptures, ownedParcelIds, user]
+      findNearbyCameraLands(
+        vehicleArMode
+          ? {
+              parcels: mergedCameraParcels,
+              sculptures: nearbySculptures,
+              location,
+              user,
+              ownedParcelIds,
+              maxDistanceMeters: VEHICLE_AR_LOOKAHEAD_METERS,
+              nearThresholdMeters: 120
+            }
+          : {
+              parcels: mergedCameraParcels,
+              sculptures: nearbySculptures,
+              location,
+              user,
+              ownedParcelIds,
+              maxDistanceMeters: AR_MAX_VISIBLE_DISTANCE_METERS,
+              nearThresholdMeters: 45
+            }
+      ),
+    [location, mergedCameraParcels, nearbySculptures, ownedParcelIds, user, vehicleArMode]
   );
 
   // Strict < 300 ft (91.44 m) visibility cutoff: never render lands >= 300 ft away in AR camera view
@@ -406,7 +437,8 @@ export function useARPreview({
         : Number.isFinite(Number(grouped.distanceMeters))
         ? Number(grouped.distanceMeters)
         : Number.POSITIVE_INFINITY;
-    const outOfArRange = Boolean(location) && !isWithinArCameraVisibilityRange(exactEdgeDist);
+    const outOfArRange =
+      Boolean(location) && !isWithinArCameraVisibilityRange(exactEdgeDist, effectiveMaxVisibleMeters);
     return {
       ...grouped,
       volume: resolvedVol,
@@ -423,6 +455,7 @@ export function useARPreview({
     ownedParcelIds,
     renderedCameraLands,
     selectedLandSnapshot,
+    effectiveMaxVisibleMeters,
     user
   ]);
 
@@ -753,15 +786,24 @@ export function useARPreview({
       const worldZ = -offset.north + worldOff.south;
       const dist = Math.hypot(worldX, worldZ);
 
-      // Strict < 300 ft (91.44 m) AR camera visibility cutoff: never render distant sculptures
-      if (!isWithinArCameraVisibilityRange(dist)) {
+      // Strict < 300 ft (91.44 m) walking AR cutoff; expands to 400 m only in Live Vehicle AR HD mode
+      if (!vehicleArMode) {
+        if (!isWithinArCameraVisibilityRange(dist)) {
+          continue;
+        }
+      } else if (!isWithinArCameraVisibilityRange(dist, VEHICLE_AR_LOOKAHEAD_METERS)) {
         continue;
       }
 
       nextSculptureIds.add(scId);
-      const sharpness = computeProximitySharpness(dist, { hazeTintHex });
+      const sharpness = computeProximitySharpness(dist, {
+        hazeTintHex,
+        maxVisibleMeters: effectiveMaxVisibleMeters,
+        farSoftMeters: effectiveMaxVisibleMeters
+      });
       const isCustom3d = Boolean(sc.modelType === 'custom-3d' && sc.customModel?.format);
       const useCoarseLod =
+        !vehicleArMode &&
         !isCustom3d &&
         !isOnSelectedLand &&
         Array.isArray(sc.voxels) &&
@@ -1222,7 +1264,7 @@ export function useARPreview({
     const nextPrisms = [];
     for (const land of landsToRender) {
       const landDistMeters = land.edgeDistanceMetersExact ?? land.edgeDistanceMeters ?? land.distanceMeters ?? 0;
-      if (!isWithinArCameraVisibilityRange(landDistMeters)) {
+      if (!isWithinArCameraVisibilityRange(landDistMeters, effectiveMaxVisibleMeters)) {
         continue;
       }
       const landFrame = landFrameByParcelId.get(land.parcelId) || null;
@@ -1429,7 +1471,9 @@ export function useARPreview({
     atmosphericTintRef,
     walkingApproachRef,
     webxrActiveRef,
-    manualFloorOffsetsByParcel
+    manualFloorOffsetsByParcel,
+    effectiveMaxVisibleMeters,
+    vehicleArMode
   ]);
 
   // Live off-thread ORB visual landmark relocalization & background calibration loop
@@ -1635,6 +1679,26 @@ export function useARPreview({
             }
           }
         }
+        // Phase 2 Visual ORB Scale-Lock on approach: locks smooth land growth to live
+        // camera landmarks when GPS stalls (>= 3s) or experiences multipath interference.
+        const matchedLandObj = renderedCameraLandsRef.current?.find(
+          (l) => l?.parcelId === activeParcelId
+        );
+        const nowTickMs = Date.now();
+        const gpsStaleMs =
+          lastLocationTsRef?.current > 0 ? Math.max(0, nowTickMs - lastLocationTsRef.current) : 0;
+        orbScaleLockRef.current = stepOrbApproachScaleLock(orbScaleTrackerRef.current, {
+          parcelId: activeParcelId,
+          estimatedScale: match.estimatedScale,
+          inlierCount: match.inlierCount,
+          reprojectionErrorPx: match.reprojectionErrorPx,
+          anchorDistanceMeters:
+            matchedLandObj?.edgeDistanceMetersExact ?? matchedLandObj?.distanceMeters ?? 16,
+          gpsStaleMs,
+          gpsInterference: Boolean(loc?.gpsInterference),
+          isWalking: Boolean(walkingApproachRef?.current?.isWalking),
+          nowMs: nowTickMs
+        });
         setOrbStatus((prev) => ({
           ...prev,
           relocalizedInliers: match.inlierCount || 0,
@@ -1660,6 +1724,7 @@ export function useARPreview({
     focusedLandId,
     hasVisibleNearbyLand,
     isArViewOnly,
+    lastLocationTsRef,
     latestOrbProofRef,
     location,
     locationRef,
@@ -1847,6 +1912,7 @@ export function useARPreview({
     nearbyParcels,
     setNearbyParcels,
     worldAnchorRef,
+    orbScaleLockRef,
     hydratedSculptureMapRef,
     hydrateNearbyList,
     visibleCameraLands: renderedCameraLands,

@@ -143,6 +143,7 @@ import SprayBrushIntroModal from './studio/SprayBrushIntroModal.jsx';
 import StudioDockDrawer from './studio/StudioDockDrawer.jsx';
 import StudioHudTopBar from './studio/StudioHudTopBar.jsx';
 import ToolCarouselBar from './studio/ToolCarouselBar.jsx';
+import VehicleArOverlay, { VehicleArPassengerModal } from './studio/VehicleArOverlay.jsx';
 import { evaluateMobileArToolAccess } from '../utils/arSensorPermissions.js';
 import {
   extractApprovalLandOutcome,
@@ -163,8 +164,22 @@ import {
   SPEED_NOTIFY_COOLDOWN_MS,
   stepWalkingSpeedTracker,
   upsertSpeedGuardNotification,
+  upsertVehicleArExitedNotification,
+  VEHICLE_AR_EXIT_NOTIF_ID,
   WALKING_SPEED_NOTIF_ID
 } from '../utils/walkingSpeedGuard.js';
+import {
+  activateVehicleArStopTracker,
+  buildVehicleArExitMessage,
+  createVehicleArStopTracker,
+  evaluateVehicleArStopTimer,
+  resetVehicleArStopTracker,
+  selectClosestVehicleArTarget,
+  stepVehicleArStopTracker,
+  VEHICLE_AR_LOOKAHEAD_METERS,
+  VEHICLE_AR_PASSENGER_SESSION_KEY
+} from '../utils/vehicleArMode.js';
+import { evaluateWebXrInterferencePrompt } from '../utils/webxrArSession.js';
 import {
   cancelRetryNotification,
   scheduleRetryNotification
@@ -371,6 +386,18 @@ export default function MobileStudio({
     hasUnsavedDraft: false,
     updatedAt: 0
   });
+  const [vehicleArMode, setVehicleArMode] = useState(false);
+  const vehicleArModeRef = useRef(false);
+  vehicleArModeRef.current = vehicleArMode;
+  const [vehiclePassengerPromptOpen, setVehiclePassengerPromptOpen] = useState(false);
+  const [vehiclePreferredParcelId, setVehiclePreferredParcelId] = useState('');
+  const [vehicleCaptureBusy, setVehicleCaptureBusy] = useState(false);
+  const [vehicleShutterFlash, setVehicleShutterFlash] = useState(false);
+  const [webxrInterferenceDismissedAt, setWebxrInterferenceDismissedAt] = useState(0);
+  const vehicleStopTrackerRef = useRef(createVehicleArStopTracker());
+  const vehicleTargetLandIdRef = useRef('');
+  const requestEnterVehicleArRef = useRef(null);
+  const exitVehicleArModeRef = useRef(null);
   // Defer camera startup while immediately displaying a shared land, 3D model, or profile direct link
   const cameraSuspendedRef = useRef(Boolean(initialDirectLink.isDirectLink));
   const editingSculptureIdRef = useRef('');
@@ -494,6 +521,7 @@ export default function MobileStudio({
     backgroundCalibrationActiveRef,
     overlayCalibrationActiveRef,
     walkingApproachRef,
+    vehicleArModeRef,
     calibrationPausedRef,
     sensorsDeferred: Boolean(isWelcomeOpen || pendingSkipToMap)
   });
@@ -1160,7 +1188,9 @@ export default function MobileStudio({
     stopBrushPainting: brush.stopBrushPainting,
     showTemporaryHint,
     focusedLandId: focusedArLandId,
-    isArViewOnly: Boolean(arViewSession || brush.mode === 'preview' || brush.mode === 'snapshot'),
+    isArViewOnly: Boolean(vehicleArMode || arViewSession || brush.mode === 'preview' || brush.mode === 'snapshot'),
+    vehicleArMode,
+    lastLocationTsRef: pol.lastLocationTsRef,
     editingSculptureId: editingSculptureIdState,
     fadeOtherItems: autoFadeDrawTool,
     isolatePublishArt: preIsolatePublishArt,
@@ -2409,24 +2439,24 @@ export default function MobileStudio({
         unitSystem: activeUnit,
         redirected: true,
         message: msg,
-        onOpenNearbyMap: openNearbyMapForSpeedGuard
+        vehicleArActive: Boolean(vehicleArModeRef.current),
+        onOpenNearbyMap: openNearbyMapForSpeedGuard,
+        onEnterVehicleAr: () => requestEnterVehicleArRef.current?.(),
+        onExitVehicleAr: () => exitVehicleArModeRef.current?.({ reason: 'manual' })
       });
+      if (vehicleArModeRef.current) {
+        return;
+      }
       const now = Date.now();
       const toastCooldownMs = reason === 'attempt' ? 3500 : SPEED_NOTIFY_COOLDOWN_MS;
       if (now - lastSpeedToastAtRef.current >= toastCooldownMs) {
         lastSpeedToastAtRef.current = now;
-        notifySettingsSaved(`🚶 ${msg}`, {
+        notifySettingsSaved(`🚗 ${msg}`, {
           tone: 'warning',
-          durationMs: 6500,
-          actionLabel: '🔔 Alerts',
+          durationMs: 7500,
+          actionLabel: '🚗 Live Vehicle AR',
           onAction: () => {
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new window.CustomEvent('sprayland:open-notifications', {
-                  detail: { tab: 'inbox' }
-                })
-              );
-            }
+            requestEnterVehicleArRef.current?.();
           }
         });
       }
@@ -2439,11 +2469,218 @@ export default function MobileStudio({
   const openNearbyMapForSpeedGuardRef = useRef(openNearbyMapForSpeedGuard);
   openNearbyMapForSpeedGuardRef.current = openNearbyMapForSpeedGuard;
 
+  const activateVehicleArMode = useCallback(() => {
+    try {
+      window.sessionStorage?.setItem(VEHICLE_AR_PASSENGER_SESSION_KEY, '1');
+    } catch {
+      // ignore storage restriction
+    }
+    setVehiclePassengerPromptOpen(false);
+    brush.stopBrushPainting?.();
+    if (brush.modeRef?.current !== 'preview') {
+      brush.setMode('preview');
+    }
+    setDockOpen(false);
+    setCatalogSearchOpen(false);
+    setAddItemParcelId('');
+    setCalibrationLowLightNotice(null);
+    setNightViewPlacementNotice(null);
+    setArViewSession(null);
+    setParcelVisit(null);
+    setArInspectorExpanded(false);
+    ar.setArSelectedLandId?.('');
+    ar.setMapOpen(false);
+    ar.setMapFallbackReason('');
+    dismissSpeedGuardNotification(VEHICLE_AR_EXIT_NOTIF_ID);
+    activateVehicleArStopTracker(vehicleStopTrackerRef.current, Date.now());
+    setVehicleArMode(true);
+    upsertSpeedGuardNotification({
+      speedMps: movingTooFastRef.current.speedMps || pol.locationRef.current?.rawSpeed || null,
+      unitSystem: unitSystemRef.current,
+      redirected: true,
+      vehicleArActive: true,
+      onOpenNearbyMap: () => openNearbyMapForSpeedGuardRef.current?.(),
+      onEnterVehicleAr: () => requestEnterVehicleArRef.current?.(),
+      onExitVehicleAr: () => exitVehicleArModeRef.current?.({ reason: 'manual' })
+    });
+    if (pol.needsGyroTap) {
+      pol.enableIosGyro?.();
+    }
+    pol.ensureCameraLive?.({ reason: 'vehicle_ar_mode' })?.catch?.(() => {});
+    pol.refreshLocationNow?.({ notifyNearby: true });
+    ar.loadPublicMapData?.();
+  }, [ar, brush, pol]);
+
+  const requestEnterVehicleAr = useCallback(() => {
+    let alreadyConfirmed = false;
+    try {
+      alreadyConfirmed = window.sessionStorage?.getItem(VEHICLE_AR_PASSENGER_SESSION_KEY) === '1';
+    } catch {
+      alreadyConfirmed = false;
+    }
+    if (alreadyConfirmed) {
+      activateVehicleArMode();
+    } else {
+      setVehiclePassengerPromptOpen(true);
+    }
+  }, [activateVehicleArMode]);
+  requestEnterVehicleArRef.current = requestEnterVehicleAr;
+
+  const exitVehicleArMode = useCallback(
+    ({ reason = 'manual', stoppedMinutes = 10 } = {}) => {
+      resetVehicleArStopTracker(vehicleStopTrackerRef.current);
+      setVehicleArMode(false);
+      setVehiclePreferredParcelId('');
+      setVehiclePassengerPromptOpen(false);
+      if (reason === 'stopped_timeout') {
+        const exitMsg = buildVehicleArExitMessage({ stoppedMinutes });
+        dismissSpeedGuardNotification(WALKING_SPEED_NOTIF_ID);
+        upsertVehicleArExitedNotification({
+          message: exitMsg,
+          stoppedMinutes,
+          onOpenNearbyMap: () => openNearbyMapForSpeedGuardRef.current?.()
+        });
+        notifySettingsSaved(`🚗 ${exitMsg}`, {
+          tone: 'info',
+          durationMs: 8000,
+          actionLabel: '🔔 Alerts',
+          onAction: () => {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new window.CustomEvent('sprayland:open-notifications', {
+                  detail: { tab: 'inbox' }
+                })
+              );
+            }
+          }
+        });
+      } else {
+        if (movingTooFastRef.current.isTooFast) {
+          upsertSpeedGuardNotification({
+            speedMps: movingTooFastRef.current.speedMps,
+            unitSystem: unitSystemRef.current,
+            redirected: true,
+            vehicleArActive: false,
+            onOpenNearbyMap: () => openNearbyMapForSpeedGuardRef.current?.(),
+            onEnterVehicleAr: () => requestEnterVehicleArRef.current?.(),
+            onExitVehicleAr: () => exitVehicleArModeRef.current?.({ reason: 'manual' })
+          });
+        } else {
+          dismissSpeedGuardNotification(WALKING_SPEED_NOTIF_ID);
+        }
+        showTemporaryHint('Exited Live Vehicle AR mode.');
+      }
+      if (brush.modeRef?.current === 'preview' && !arViewSessionRef.current) {
+        brush.setMode('draw');
+      }
+    },
+    [brush, showTemporaryHint]
+  );
+  exitVehicleArModeRef.current = exitVehicleArMode;
+
+  const vehicleClosestTarget = useMemo(() => {
+    if (!vehicleArMode) return null;
+    return selectClosestVehicleArTarget({
+      visibleLands: ar.visibleCameraLands,
+      nearbyParcels: [...(ar.nearbyParcels || []), ...(ar.mapParcels || [])],
+      nearbySculptures: [...(ar.nearbySculptures || []), ...(ar.mapSculptures || [])],
+      location: pol.location,
+      preferredParcelId: vehiclePreferredParcelId,
+      maxDistanceMeters: VEHICLE_AR_LOOKAHEAD_METERS
+    });
+  }, [
+    ar.mapParcels,
+    ar.mapSculptures,
+    ar.nearbyParcels,
+    ar.nearbySculptures,
+    ar.visibleCameraLands,
+    pol.location,
+    vehicleArMode,
+    vehiclePreferredParcelId
+  ]);
+  vehicleTargetLandIdRef.current = vehicleClosestTarget?.parcelId || '';
+
+  const handleOpenVehicleArMap = useCallback(() => {
+    pol.refreshLocationNow?.({ notifyNearby: true });
+    ar.loadPublicMapData?.();
+    ar.openAreaMap({
+      initialListTab: 'lands'
+    });
+  }, [ar, pol]);
+
+  const handleVehicleArScreenshot = useCallback(async () => {
+    if (vehicleCaptureBusy) return;
+    setVehicleCaptureBusy(true);
+    setVehicleShutterFlash(true);
+    window.setTimeout(() => setVehicleShutterFlash(false), 180);
+    try {
+      const targetOverride = vehicleClosestTarget
+        ? {
+            parcelId: vehicleClosestTarget.parcelId || '',
+            landName: vehicleClosestTarget.landDisplayName || vehicleClosestTarget.displayName || '',
+            sculptureId: vehicleClosestTarget.closestModelId || '',
+            modelName: vehicleClosestTarget.closestModelName || '',
+            targetType: vehicleClosestTarget.closestModelId ? 'sculpture' : 'land'
+          }
+        : null;
+      const captured = snapshotCaptureBridgeRef.current?.captureCleanNow?.(targetOverride) || null;
+      if (!captured?.imageDataUrl) {
+        showTemporaryHint('Camera is warming up — tap again to capture HD screenshot.');
+        return;
+      }
+      const target = captured.target || targetOverride || {};
+      const localSnap = {
+        id: `vehicle-snap-${Date.now()}`,
+        imageUrl: captured.imageDataUrl,
+        thumbUrl: captured.thumbDataUrl || captured.imageDataUrl,
+        parcelId: target.parcelId || '',
+        landName: target.landName || 'Live Vehicle AR',
+        sculptureId: target.sculptureId || '',
+        modelName: target.modelName || '',
+        createdAt: new Date().toISOString(),
+        isLocalVehicleSnapshot: true
+      };
+      setActiveNotifSnapshot(localSnap);
+
+      if (user?.id && typeof api.createSnapshot === 'function') {
+        const loc = pol.locationRef.current || pol.location || null;
+        api
+          .createSnapshot({
+            imageDataUrl: captured.imageDataUrl,
+            thumbDataUrl: captured.thumbDataUrl,
+            parcelId: target.parcelId || '',
+            landName: target.landName || '',
+            sculptureId: target.sculptureId || '',
+            modelName: target.modelName || '',
+            targetType: target.targetType || 'land',
+            lat: Number.isFinite(Number(loc?.lat)) ? Number(loc.lat) : undefined,
+            lng: Number.isFinite(Number(loc?.lng)) ? Number(loc.lng) : undefined,
+            heading: Number.isFinite(Number(loc?.heading)) ? Number(loc.heading) : undefined
+          })
+          .then((res) => {
+            if (res?.snapshotStatus) setSnapshotStatus(res.snapshotStatus);
+            if (res?.snapshot) {
+              setNotifRefreshBump((n) => n + 1);
+              setActiveNotifSnapshot((prev) =>
+                prev && prev.id === localSnap.id ? res.snapshot : prev
+              );
+            }
+          })
+          .catch(() => {
+            // Keep local HD preview intact even on flaky cellular handoffs
+          });
+      }
+    } finally {
+      setVehicleCaptureBusy(false);
+    }
+  }, [pol.location, pol.locationRef, showTemporaryHint, user?.id, vehicleCaptureBusy, vehicleClosestTarget]);
+
   // Step walking-speed tracker once per real location fix (never re-count on UI re-renders).
   useEffect(() => {
     const loc = pol.location;
     if (!loc) return;
-    const snap = stepWalkingSpeedTracker(walkingSpeedTrackerRef.current, loc, Date.now());
+    const nowMs = Date.now();
+    const snap = stepWalkingSpeedTracker(walkingSpeedTrackerRef.current, loc, nowMs);
     const activeUnit = unitSystemRef.current;
     const nextMsg = snap.isTooFast
       ? buildWalkingSpeedBlockMessage({
@@ -2459,6 +2696,31 @@ export default function MobileStudio({
         ? prev
         : { isTooFast: snap.isTooFast, speedMps: snap.speedMps, message: nextMsg }
     );
+
+    if (vehicleArModeRef.current) {
+      const stopSnap = stepVehicleArStopTracker(vehicleStopTrackerRef.current, {
+        speedMps: snap.speedMps,
+        lat: loc.lat,
+        lng: loc.lng,
+        isTooFast: snap.isTooFast,
+        nowMs
+      });
+      if (stopSnap.shouldAutoExit) {
+        exitVehicleArModeRef.current?.({ reason: 'stopped_timeout', stoppedMinutes: 10 });
+        return;
+      }
+      upsertSpeedGuardNotification({
+        speedMps: snap.speedMps,
+        unitSystem: activeUnit,
+        redirected: true,
+        vehicleArActive: true,
+        onOpenNearbyMap: () => openNearbyMapForSpeedGuardRef.current?.(),
+        onEnterVehicleAr: () => requestEnterVehicleArRef.current?.(),
+        onExitVehicleAr: () => exitVehicleArModeRef.current?.({ reason: 'manual' })
+      });
+      return;
+    }
+
     if (snap.justExceeded) {
       const ctx = speedRedirectContextRef.current;
       if (ctx.inActivePlacementOverlay || !ctx.inPassiveOverlay) {
@@ -2476,15 +2738,30 @@ export default function MobileStudio({
           speedMps: snap.speedMps,
           unitSystem: activeUnit,
           redirected: true,
-          onOpenNearbyMap: () => openNearbyMapForSpeedGuardRef.current?.()
+          vehicleArActive: false,
+          onOpenNearbyMap: () => openNearbyMapForSpeedGuardRef.current?.(),
+          onEnterVehicleAr: () => requestEnterVehicleArRef.current?.(),
+          onExitVehicleAr: () => exitVehicleArModeRef.current?.({ reason: 'manual' })
         });
       }
     } else if (snap.justCleared) {
-      dismissSpeedGuardNotification();
+      dismissSpeedGuardNotification(WALKING_SPEED_NOTIF_ID);
       ar.setMapFallbackReason((prev) => (prev === 'moving_too_fast' ? '' : prev));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pol.location]);
+
+  // Continuous 10-minute stop watchdog while Live Vehicle AR Mode is active (fires even if GPS goes silent).
+  useEffect(() => {
+    if (!vehicleArMode) return undefined;
+    const id = window.setInterval(() => {
+      const stopSnap = evaluateVehicleArStopTimer(vehicleStopTrackerRef.current, Date.now());
+      if (stopSnap.shouldAutoExit) {
+        exitVehicleArModeRef.current?.({ reason: 'stopped_timeout', stoppedMinutes: 10 });
+      }
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [vehicleArMode]);
 
   // Auto-release the speed lock if GPS goes silent after stopping (e.g. parking indoors).
   useEffect(() => {
@@ -2493,15 +2770,17 @@ export default function MobileStudio({
       const snap = evaluateStaleWalkingSpeed(walkingSpeedTrackerRef.current, Date.now());
       if (snap.justCleared) {
         setMovingTooFastState({ isTooFast: false, speedMps: 0, message: '' });
-        dismissSpeedGuardNotification();
-        ar.setMapFallbackReason((prev) => (prev === 'moving_too_fast' ? '' : prev));
+        if (!vehicleArModeRef.current) {
+          dismissSpeedGuardNotification(WALKING_SPEED_NOTIF_ID);
+          ar.setMapFallbackReason((prev) => (prev === 'moving_too_fast' ? '' : prev));
+        }
       }
     }, 4000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [movingTooFastState.isTooFast]);
 
-  useEffect(() => () => dismissSpeedGuardNotification(), []);
+  useEffect(() => () => dismissSpeedGuardNotification(WALKING_SPEED_NOTIF_ID), []);
 
   const activeInsideLandSculptures = useMemo(() => {
     if (!activeInsideLand?.parcelId) return [];
@@ -4913,6 +5192,18 @@ export default function MobileStudio({
       openNearbyMapForSpeedGuard();
       return;
     }
+    if (item.actionType === 'enter_vehicle_ar') {
+      requestEnterVehicleAr();
+      return;
+    }
+    if (item.actionType === 'exit_vehicle_ar') {
+      exitVehicleArMode({ reason: 'manual' });
+      return;
+    }
+    if (item.actionType === 'vehicle_ar_exited') {
+      openNearbyMapForSpeedGuard();
+      return;
+    }
     if (
       item.actionType === 'open_governance_proposal' ||
       item.actionType === 'open_governance_land'
@@ -5188,6 +5479,17 @@ export default function MobileStudio({
     onToast: (msg) => notifySettingsSaved(msg)
   });
 
+  const showWebXrInterferencePrompt = evaluateWebXrInterferencePrompt({
+    webxrSupported: pol.webxrSupported,
+    webxrActive: pol.webxrActive,
+    trackingInterferenceActive: Boolean(pol.sensorStatus?.trackingInterference?.active),
+    interferenceEventsCount: pol.sensorStatus?.trackingInterference?.eventsCount || 0,
+    interferenceSustainedMs: pol.sensorStatus?.trackingInterference?.sustainedMs || 0,
+    dismissedAtMs: webxrInterferenceDismissedAt,
+    vehicleArMode,
+    isPainting: Boolean(brush.painting)
+  });
+
   return (
     <NotificationProvider
       user={user}
@@ -5207,8 +5509,11 @@ export default function MobileStudio({
       onAction={handleMobileNotificationAction}
     >
     <div
-      className={`mobile-fullscreen${pol.webxrActive ? ' is-webxr-active' : ''}`}
+      className={`mobile-fullscreen${pol.webxrActive ? ' is-webxr-active' : ''}${
+        vehicleArMode ? ' is-vehicle-ar-mode' : ''
+      }`}
       data-webxr-active={pol.webxrActive ? 'true' : 'false'}
+      data-vehicle-ar-mode={vehicleArMode ? 'true' : 'false'}
     >
       <ARViewportCanvas
         videoRef={pol.videoRef}
@@ -5253,6 +5558,9 @@ export default function MobileStudio({
         wsRef={pairing.wsRef}
         locationRef={pol.locationRef}
         worldAnchorRef={ar.worldAnchorRef}
+        orbScaleLockRef={ar.orbScaleLockRef}
+        vehicleArModeRef={vehicleArModeRef}
+        vehicleTargetLandIdRef={vehicleTargetLandIdRef}
         arTargetedIdRef={ar.arTargetedIdRef}
         setArTargetedSculpture={ar.setArTargetedSculpture}
         arSelectedLandIdRef={ar.arSelectedLandIdRef}
@@ -5382,11 +5690,37 @@ export default function MobileStudio({
           catalogSearchOpen || drafts.agentOpen || brush.mode === 'publish'
             ? ' is-camera-hidden'
             : ''
-        }`}
+        }${vehicleArMode ? ' is-vehicle-ar-hud' : ''}`}
         aria-hidden={
           catalogSearchOpen || drafts.agentOpen || brush.mode === 'publish' || undefined
         }
       >
+        {vehicleArMode ? (
+          <>
+            {!hasFullscreenOverlay && vehicleClosestTarget && (
+              <ARLandGuidanceOverlay
+                land={vehicleClosestTarget}
+                guidance={ar.arLandGuidance}
+                loadState={ar.selectedLandLoadState}
+                hasBottomInspector={false}
+                vehicleArMode={true}
+                trackingInterference={pol.sensorStatus?.trackingInterference}
+              />
+            )}
+            {!hasFullscreenOverlay && (
+              <VehicleArOverlay
+                onOpenMap={handleOpenVehicleArMap}
+                onTakeScreenshot={handleVehicleArScreenshot}
+                capturing={vehicleCaptureBusy}
+                shutterFlash={vehicleShutterFlash}
+                nearbyCount={
+                  (ar.visibleCameraLands?.length || 0) || (ar.nearbyLandsSorted?.length || 0)
+                }
+              />
+            )}
+          </>
+        ) : (
+        <>
         {!hasFullscreenOverlay &&
           !catalogSearchOpen &&
           !drafts.agentOpen &&
@@ -5915,8 +6249,48 @@ export default function MobileStudio({
             loadState={ar.selectedLandLoadState}
             hasBottomInspector={arInspectorExpanded}
             trackingInterference={pol.sensorStatus?.trackingInterference}
+            showWebXrPrompt={showWebXrInterferencePrompt}
+            webxrStarting={webxrStarting}
+            onStartWebXr={handleStartWebxr}
+            onDismissWebXrPrompt={() => setWebxrInterferenceDismissedAt(Date.now())}
           />
         )}
+
+        {showWebXrInterferencePrompt &&
+          !isInteractingWithLand &&
+          !hasFullscreenOverlay &&
+          !catalogSearchOpen &&
+          !drafts.agentOpen &&
+          brush.mode !== 'publish' && (
+            <div
+              className="ar-floating-webxr-prompt hud-interactive"
+              data-testid="ar-floating-webxr-interference-prompt"
+              role="status"
+            >
+              <span className="ar-interference-hold-dot" aria-hidden="true" />
+              <span className="ar-floating-webxr-copy">
+                {pol.sensorStatus?.trackingInterference?.label || 'Signal interference'}
+              </span>
+              <button
+                type="button"
+                className="ar-interference-webxr-btn"
+                data-testid="ar-floating-webxr-btn"
+                disabled={webxrStarting}
+                onClick={() => handleStartWebxr()}
+              >
+                {webxrStarting ? 'Starting 6-DoF…' : '⚡ Lock 6-DoF ARCore'}
+              </button>
+              <button
+                type="button"
+                className="ar-interference-webxr-dismiss"
+                data-testid="ar-floating-webxr-dismiss"
+                aria-label="Dismiss 6-DoF ARCore prompt"
+                onClick={() => setWebxrInterferenceDismissedAt(Date.now())}
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
         {!hasFullscreenOverlay && ar.selectedLandLoadState?.status === 'loading' && (
           <div
@@ -6051,9 +6425,12 @@ export default function MobileStudio({
             onClose={handleExitArLand}
           />
         )}
+        </>
+        )}
       </div>
 
-      {brush.mode === 'preview' &&
+      {!vehicleArMode &&
+        brush.mode === 'preview' &&
         !isInteractingWithLand &&
         !ar.arTargetedSculpture &&
         !activeInsideLand && (
@@ -6567,6 +6944,12 @@ export default function MobileStudio({
           fallbackReason={ar.mapFallbackReason}
           onDismissFallbackBanner={() => ar.setMapFallbackReason('')}
           onRetryCalibration={handleRetryCalibrationFromFallback}
+          vehicleArMode={vehicleArMode}
+          onEnterVehicleAr={requestEnterVehicleAr}
+          onExitVehicleAr={() => {
+            exitVehicleArMode({ reason: 'manual' });
+            ar.setMapOpen(false);
+          }}
           onSelectParcel={ar.focusMapParcel}
           onOpenLandPreview={openMobileLandFullPreview}
           onSelectSculpture={ar.setMapSelectedSculpture}
@@ -6584,6 +6967,14 @@ export default function MobileStudio({
             brush.stopBrushPainting();
             setDockOpen(false);
             setArSelectHint('');
+            if (vehicleArModeRef.current) {
+              setVehiclePreferredParcelId(land.parcelId);
+              ar.setMapOpen(false);
+              brush.setMode('preview');
+              ar.selectArLand(land, land.sculptures || []);
+              ensureArCameraLive({ reason: 'vehicle_find_in_ar' }).catch(() => {});
+              return;
+            }
             setArViewSession({
               source: 'map',
               parcel: land,
@@ -7004,6 +7395,12 @@ export default function MobileStudio({
         }}
         onShowHint={showTemporaryHint}
         onClose={() => setActiveNotifSnapshot(null)}
+      />
+
+      <VehicleArPassengerModal
+        open={vehiclePassengerPromptOpen}
+        onConfirm={activateVehicleArMode}
+        onCancel={() => setVehiclePassengerPromptOpen(false)}
       />
 
       {infoOpen && (

@@ -87,6 +87,9 @@ export default function MobileMapSheet({
   fallbackReason = '',
   onDismissFallbackBanner = null,
   onRetryCalibration = null,
+  vehicleArMode = false,
+  onEnterVehicleAr = null,
+  onExitVehicleAr = null,
   onSelectParcel,
   onOpenLandPreview = null,
   onSelectSculpture,
@@ -394,10 +397,11 @@ export default function MobileMapSheet({
     unitSystem
   ]);
   const showFallbackBanner = Boolean(
-    !bannerDismissed &&
-      (fallbackReason === 'too_dark' ||
-        fallbackReason === 'calibration_stuck' ||
-        fallbackReason === 'moving_too_fast')
+    vehicleArMode ||
+      (!bannerDismissed &&
+        (fallbackReason === 'too_dark' ||
+          fallbackReason === 'calibration_stuck' ||
+          fallbackReason === 'moving_too_fast'))
   );
   const pendingPreviewSculptures = useMemo(
     () =>
@@ -1205,14 +1209,16 @@ export default function MobileMapSheet({
             <div
               className="mobile-map-calibration-banner"
               data-testid="mobile-map-calibration-banner"
-              data-reason={fallbackReason}
+              data-reason={vehicleArMode ? 'vehicle_ar_mode' : fallbackReason}
               role="status"
             >
               <div className="mobile-map-calibration-banner-copy">
                 <XeroIcon
                   emoji={
-                    fallbackReason === 'moving_too_fast'
-                      ? '🚶'
+                    vehicleArMode
+                      ? '🚗'
+                      : fallbackReason === 'moving_too_fast'
+                      ? '🚗'
                       : fallbackReason === 'too_dark'
                       ? '🌙'
                       : '📡'
@@ -1220,27 +1226,62 @@ export default function MobileMapSheet({
                   size={14}
                 />
                 <span>
-                  {fallbackReason === 'moving_too_fast'
-                    ? 'Moving faster than walking — art placement is paused. Browse nearby lands here and slow to a walk to place art.'
+                  {vehicleArMode
+                    ? 'Live Vehicle AR · Browse the latest nearby lands & items around you, or tap any land to visit in HD AR.'
+                    : fallbackReason === 'moving_too_fast'
+                    ? 'Moving in a vehicle — art placement is paused. Switch to Live Vehicle AR to spot lands in HD, or browse nearby below.'
                     : fallbackReason === 'too_dark'
                     ? 'Night view detected (too dark) — tap any available existing land to place 3D objects now. Making art as a new land waits until daytime when well lit.'
                     : 'Calibration paused here — browse nearby objects below, or retry calibration anytime.'}
                 </span>
               </div>
               <div className="mobile-map-calibration-banner-actions">
-                {fallbackReason === 'moving_too_fast' ? (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-primary"
-                    data-testid="mobile-map-speed-back-btn"
-                    onClick={() => {
-                      setBannerDismissed(true);
-                      onDismissFallbackBanner?.();
-                      onClose?.();
-                    }}
-                  >
-                    Back to AR
-                  </button>
+                {vehicleArMode ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      data-testid="mobile-map-return-vehicle-ar-btn"
+                      onClick={() => onClose?.()}
+                    >
+                      Back to Vehicle AR
+                    </button>
+                    {typeof onExitVehicleAr === 'function' && (
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        data-testid="mobile-map-exit-vehicle-ar-btn"
+                        onClick={() => onExitVehicleAr()}
+                      >
+                        Exit Vehicle Mode
+                      </button>
+                    )}
+                  </>
+                ) : fallbackReason === 'moving_too_fast' ? (
+                  <>
+                    {typeof onEnterVehicleAr === 'function' && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        data-testid="mobile-map-enter-vehicle-ar-btn"
+                        onClick={() => onEnterVehicleAr()}
+                      >
+                        <XeroIcon emoji="🚗" size={12} /> Live Vehicle AR
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={typeof onEnterVehicleAr === 'function' ? 'btn btn-xs' : 'btn btn-xs btn-primary'}
+                      data-testid="mobile-map-speed-back-btn"
+                      onClick={() => {
+                        setBannerDismissed(true);
+                        onDismissFallbackBanner?.();
+                        onClose?.();
+                      }}
+                    >
+                      Back to AR
+                    </button>
+                  </>
                 ) : (
                   onRetryCalibration && (
                     <button
@@ -1254,17 +1295,19 @@ export default function MobileMapSheet({
                     </button>
                   )
                 )}
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  aria-label="Dismiss calibration notice"
-                  onClick={() => {
-                    setBannerDismissed(true);
-                    onDismissFallbackBanner?.();
-                  }}
-                >
-                  <XeroIcon emoji="❌" size={11} />
-                </button>
+                {!vehicleArMode && (
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    aria-label="Dismiss calibration notice"
+                    onClick={() => {
+                      setBannerDismissed(true);
+                      onDismissFallbackBanner?.();
+                    }}
+                  >
+                    <XeroIcon emoji="❌" size={11} />
+                  </button>
+                )}
               </div>
             </div>
           )}

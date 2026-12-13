@@ -3431,6 +3431,9 @@ function useNotificationEngine({
         const isRetryReminder = Boolean(item.isRetryReminder || item.actionType === 'retry_scheduled_action');
         const isDriftWarning = Boolean(item.isDriftWarning || item.actionType === 'land_drift_warning');
         const isSpeedGuard = Boolean(item.isSpeedGuard || item.actionType === 'walking_speed_guard');
+        const isVehicleArExited = Boolean(
+          item.isVehicleArExited || item.actionType === 'vehicle_ar_exited'
+        );
         const isNearbyLandAlert = Boolean(item.category === 'nearby_land' || item.actionType === 'open_ar_land');
         const liveChatAvail = item.chatAvailability || {
           canChat: true,
@@ -3951,24 +3954,92 @@ function useNotificationEngine({
                       </button>
                     </>
                   ) : isSpeedGuard ? (
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-primary notif-action-btn"
-                      data-testid="notif-speed-guard-map-btn"
-                      title="Open Nearby Map"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        trackNotificationResponse(item.id, { popoverWillClose: true });
-                        closePopover();
-                        if (typeof item.onOpenNearbyMap === 'function') {
-                          item.onOpenNearbyMap();
-                        } else {
-                          handleNotificationAction(item, { actionType: 'walking_speed_guard' });
-                        }
-                      }}
-                    >
-                      <XeroIcon emoji="🗺️" size={16} /> Nearby Map
-                    </button>
+                    isVehicleArExited ? (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary notif-action-btn"
+                        data-testid="notif-vehicle-ar-exited-map-btn"
+                        title="Open Nearby Map"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          trackNotificationResponse(item.id, { popoverWillClose: true });
+                          closePopover();
+                          if (typeof item.onOpenNearbyMap === 'function') {
+                            item.onOpenNearbyMap();
+                          } else {
+                            handleNotificationAction(item, { actionType: 'walking_speed_guard' });
+                          }
+                        }}
+                      >
+                        <XeroIcon emoji="🗺️" size={16} /> Nearby Map
+                      </button>
+                    ) : (
+                      <>
+                        {item.vehicleArActive ? (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary notif-action-btn"
+                            data-testid="notif-vehicle-ar-exit-btn"
+                            title="Exit Live Vehicle AR mode"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              trackNotificationResponse(item.id, { popoverWillClose: true });
+                              closePopover();
+                              if (typeof item.onExitVehicleAr === 'function') {
+                                item.onExitVehicleAr();
+                              } else {
+                                handleNotificationAction(item, { actionType: 'exit_vehicle_ar' });
+                              }
+                            }}
+                          >
+                            <XeroIcon emoji="🛑" size={15} /> Exit Vehicle Mode
+                          </button>
+                        ) : (
+                          (typeof item.onEnterVehicleAr === 'function' || onAction) && (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary notif-action-btn"
+                              data-testid="notif-speed-guard-vehicle-ar-btn"
+                              title="Switch to HD Live Vehicle AR viewer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                trackNotificationResponse(item.id, { popoverWillClose: true });
+                                closePopover();
+                                if (typeof item.onEnterVehicleAr === 'function') {
+                                  item.onEnterVehicleAr();
+                                } else {
+                                  handleNotificationAction(item, {
+                                    actionType: 'enter_vehicle_ar'
+                                  });
+                                }
+                              }}
+                            >
+                              <XeroIcon emoji="🚗" size={15} /> Live Vehicle AR
+                            </button>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-xs notif-action-btn"
+                          data-testid="notif-speed-guard-map-btn"
+                          title="Open Nearby Map"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            trackNotificationResponse(item.id, { popoverWillClose: true });
+                            closePopover();
+                            if (typeof item.onOpenNearbyMap === 'function') {
+                              item.onOpenNearbyMap();
+                            } else {
+                              handleNotificationAction(item, {
+                                actionType: 'walking_speed_guard'
+                              });
+                            }
+                          }}
+                        >
+                          <XeroIcon emoji="🗺️" size={16} /> Nearby Map
+                        </button>
+                      </>
+                    )
                   ) : isNearbyLandAlert ? (
                     <>
                       <button
