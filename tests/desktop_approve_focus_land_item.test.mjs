@@ -189,12 +189,14 @@ describe('Desktop Full-Screen Single-Approval Land & Item Focus Logic', () => {
     assert.match(desktopSrc, /focusSculptureId:\s*outcome\.sculptureId \|\| ''/);
     assert.match(desktopSrc, /setExpandedDesktopWin\('plot',\s*true\)/);
     assert.match(desktopSrc, /onApprovalResolved=\{handleDesktopApprovalResolved\}/);
+    assert.match(desktopSrc, /item\.focusApprovedItem \|\| item\.meta\?\.focusApprovedItem/);
+    assert.match(desktopSrc, /onJumpToApprovedItem=/);
     assert.match(landManageSrc, /onApprovalResolved\?\.\(\{/);
     assert.match(isoMapSrc, /const lastHandledSculptureFocusTickRef = useRef\(0\)/);
   });
 });
 
-describe('PlotVisitView Full-Screen Desktop Approved Item Focus UI (React + jsdom)', () => {
+describe('PlotVisitView & NotificationCenter Approved Item Focus & Jump UI (React + jsdom)', () => {
   let dom;
   let React;
   let RTL;
@@ -202,11 +204,11 @@ describe('PlotVisitView Full-Screen Desktop Approved Item Focus UI (React + jsdo
   let outTmpDir;
   let origFetch;
 
-  async function loadPlotVisitView() {
-    const outfile = path.join(outTmpDir, 'PlotVisitView.mjs');
+  async function loadBundledComponent(relPath, outName) {
+    const outfile = path.join(outTmpDir, outName);
     if (!fs.existsSync(outfile)) {
       await esbuild.build({
-        entryPoints: [path.join(ROOT, 'client/src/components/PlotVisitView.jsx')],
+        entryPoints: [path.join(ROOT, relPath)],
         bundle: true,
         format: 'esm',
         platform: 'browser',
@@ -264,9 +266,19 @@ describe('PlotVisitView Full-Screen Desktop Approved Item Focus UI (React + jsdo
     return mod.default;
   }
 
+  async function loadPlotVisitView() {
+    return loadBundledComponent('client/src/components/PlotVisitView.jsx', 'PlotVisitView.mjs');
+  }
+
+  async function loadNotificationCenter() {
+    return loadBundledComponent(
+      'client/src/components/NotificationCenter.jsx',
+      'NotificationCenter.mjs'
+    );
+  }
+
   before(async () => {
-    outTmpDir = path.join(ROOT, 'node_modules', '.cache', 'test-desktop-approve-focus');
-    fs.mkdirSync(outTmpDir, { recursive: true });
+    outTmpDir = fs.mkdtempSync(path.join(ROOT, '.desktop-approve-focus-test-cache-'));
     origFetch = globalThis.fetch;
 
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -300,6 +312,9 @@ describe('PlotVisitView Full-Screen Desktop Approved Item Focus UI (React + jsdo
   after(() => {
     globalThis.fetch = origFetch;
     dom?.window?.close?.();
+    if (outTmpDir) {
+      fs.rmSync(outTmpDir, { recursive: true, force: true });
+    }
   });
 
   test('Switching from Land A to Land B with focusSculptureId focuses directly on the approved item ("Happy Birthday Banner")', async () => {
@@ -396,6 +411,201 @@ describe('PlotVisitView Full-Screen Desktop Approved Item Focus UI (React + jsdo
     const banner = view.getByTestId('plot-approval-confirmed-banner');
     assert.match(banner.textContent, /Happy Birthday Banner/);
     assert.match(banner.textContent, /KEEPITSIMP tm/);
+    // Single remaining item was already auto-focused, so Jump to item button is not redundant
+    assert.equal(view.queryByTestId('plot-approval-jump-item-btn'), null);
+    cleanup();
+  });
+
+  test('PlotVisitView banner shows 1-click "Jump to item" when multiple approvals remain and focuses the item on click', async () => {
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ ok: true, requests: [], pairings: [], notifications: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+
+    const PlotVisitView = await loadPlotVisitView();
+    const land = {
+      parcelId: 'GLAND-MULTI2',
+      customName: 'Multi Queue Plaza',
+      ownerSub: 'u-owner',
+      centerLat: 36.06,
+      centerLng: -115.06,
+      volume: { centerLat: 36.06, centerLng: -115.06, widthMeters: 12, depthMeters: 12, heightMeters: 8 }
+    };
+    const approvedItem = {
+      id: 'sc-multi-1',
+      parcelId: 'GLAND-MULTI2',
+      title: 'Neon Spray Totem',
+      lat: 36.06001,
+      lng: -115.06001
+    };
+
+    const view = RTL.render(
+      React.createElement(PlotVisitView, {
+        variant: 'desktop',
+        parcel: land,
+        sculptures: [approvedItem],
+        user: { id: 'u-owner', username: 'owner' },
+        ownedParcelIds: ['GLAND-MULTI2'],
+        isWindowFullscreen: true,
+        approvalNotice: {
+          id: 'approved:multi:1',
+          parcelId: 'GLAND-MULTI2',
+          title: 'Neon Spray Totem',
+          landTitle: 'Multi Queue Plaza',
+          sculptureId: 'sc-multi-1',
+          remainingPendingCount: 2,
+          message: 'Approved "Neon Spray Totem" — now live on "Multi Queue Plaza".',
+          ts: Date.now()
+        },
+        onClose: () => {}
+      })
+    );
+
+    const stage = view.getByTestId('stub-iso-map');
+    assert.equal(stage.getAttribute('data-selected-sculpture-id'), '');
+    const jumpBtn = view.getByTestId('plot-approval-jump-item-btn');
+    assert.match(jumpBtn.textContent, /Jump to item/i);
+
+    await RTL.act(async () => {
+      RTL.fireEvent.click(jumpBtn);
+    });
+
+    await RTL.waitFor(() => {
+      assert.equal(stage.getAttribute('data-selected-sculpture-id'), 'sc-multi-1');
+      assert.equal(stage.getAttribute('data-land-selected'), 'false');
+      assert.ok(Number(stage.getAttribute('data-focus-sculpture-tick')) >= 1);
+      // Once focused on that item, Jump to item button hides automatically
+      assert.equal(view.queryByTestId('plot-approval-jump-item-btn'), null);
+    });
+    cleanup();
+  });
+
+  test('NotificationCenter banner shows 1-click "Jump to item" when other pending approvals remain and emits focusApprovedItem', async () => {
+    const req1 = {
+      id: 'req-jump-1',
+      action: 'place_sculpture',
+      parcelId: 'GLAND-JUMP77',
+      landName: 'Neon Rooftop',
+      summaryTitle: 'Place "Chrome Crane"',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      payload: { title: 'Chrome Crane', parcelId: 'GLAND-JUMP77' }
+    };
+    const req2 = {
+      id: 'req-jump-2',
+      action: 'place_sculpture',
+      parcelId: 'GLAND-JUMP88',
+      landName: 'Skyline Alley',
+      summaryTitle: 'Place "Laser Koi"',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      payload: { title: 'Laser Koi', parcelId: 'GLAND-JUMP88' }
+    };
+
+    let pendingList = [req1, req2];
+    globalThis.fetch = async (url, init = {}) => {
+      const u = String(url);
+      if (u.includes('/api/signatures/pending')) {
+        return new Response(JSON.stringify({ ok: true, requests: pendingList }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (u.includes('/api/signatures/requests/req-jump-1/mobile-sign') && init.method === 'POST') {
+        pendingList = [req2];
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: 'executed',
+            request: { ...req1, status: 'executed' },
+            result: {
+              parcel: { parcelId: 'GLAND-JUMP77', customName: 'Neon Rooftop' },
+              sculpture: { id: 'sc-chrome-crane', parcelId: 'GLAND-JUMP77', title: 'Chrome Crane' }
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (u.includes('/api/signatures/requests/req-jump-2/mobile-sign') && init.method === 'POST') {
+        pendingList = [];
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: 'executed',
+            request: { ...req2, status: 'executed' },
+            result: {
+              parcel: { parcelId: 'GLAND-JUMP88', customName: 'Skyline Alley' },
+              sculpture: { id: 'sc-laser-koi', parcelId: 'GLAND-JUMP88', title: 'Laser Koi' }
+            }
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ ok: true, notifications: [], unreadCount: 0, pairings: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const NotificationCenter = await loadNotificationCenter();
+    const actions = [];
+    const view = RTL.render(
+      React.createElement(NotificationCenter, {
+        user: { id: 'u-owner', username: 'owner', email: 'owner@test.dev' },
+        pendingApprovals: [req1, req2],
+        onAction: (item) => actions.push(item)
+      })
+    );
+
+    await RTL.act(async () => {
+      RTL.fireEvent.click(view.getByRole('button', { name: /Notifications/i }));
+    });
+    await RTL.waitFor(() => {
+      assert.equal(view.getAllByTestId('notif-inline-approve-btn').length, 2);
+    });
+
+    // Approve first of 2 pending approvals -> 1 still remains -> banner MUST show "Jump to item"
+    await RTL.act(async () => {
+      RTL.fireEvent.click(view.getAllByTestId('notif-inline-approve-btn')[0]);
+    });
+    await RTL.waitFor(() => {
+      assert.ok(view.getByTestId('notif-approval-status'));
+      assert.ok(view.getByTestId('notif-approved-jump-item-btn'));
+    });
+
+    const jumpBtn = view.getByTestId('notif-approved-jump-item-btn');
+    assert.match(jumpBtn.textContent, /Jump to item/i);
+    await RTL.act(async () => {
+      RTL.fireEvent.click(jumpBtn);
+    });
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].actionType, 'open_land');
+    assert.equal(actions[0].parcelId, 'GLAND-JUMP77');
+    assert.equal(actions[0].sculptureId, 'sc-chrome-crane');
+    assert.equal(actions[0].focusApprovedItem, true);
+
+    // Reopen and approve the LAST remaining item -> 0 remain -> Jump to item button is NOT shown
+    view.rerender(
+      React.createElement(NotificationCenter, {
+        user: { id: 'u-owner', username: 'owner', email: 'owner@test.dev' },
+        pendingApprovals: [req2],
+        onAction: (item) => actions.push(item)
+      })
+    );
+    await RTL.act(async () => {
+      RTL.fireEvent.click(view.getByRole('button', { name: /Notifications/i }));
+    });
+    await RTL.waitFor(() => {
+      assert.equal(view.getAllByTestId('notif-inline-approve-btn').length, 1);
+    });
+    await RTL.act(async () => {
+      RTL.fireEvent.click(view.getByTestId('notif-inline-approve-btn'));
+    });
+    await RTL.waitFor(() => {
+      assert.match(view.getByTestId('notif-approval-status').textContent, /Laser Koi/);
+    });
+    assert.equal(view.queryByTestId('notif-approved-jump-item-btn'), null);
     cleanup();
   });
 });

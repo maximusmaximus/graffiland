@@ -181,6 +181,7 @@ export default function PlotVisitView({
   onModifyInCanvas = null,
   onRequestLogin = null,
   onPlotUpdated = null,
+  onJumpToApprovedItem = null,
   onActiveTargetChange = null,
   onClose
 }) {
@@ -726,6 +727,29 @@ export default function PlotVisitView({
     }
   }, [selectedArtwork, selectedSculptureId, selectedTarget]);
 
+  const focusApprovedSculptureInView = useCallback((targetSculpture, parcelOverride = null) => {
+    if (!targetSculpture?.id) return;
+    setSelectedTarget('artwork');
+    setSelectedSculptureId(targetSculpture.id);
+    setEditingLand(false);
+    setEditingArtworkId('');
+    setConfirmRemoveId('');
+    setIsMapFull(false);
+    setFocusSculptureTick((t) => t + 1);
+    const map = mapRef.current;
+    if (map) {
+      const volSource = parcelOverride || activeParcelRef.current;
+      const vol = volSource ? resolveParcelVolume(volSource) : null;
+      const target = resolveSculptureWorldTarget(targetSculpture, vol);
+      if (target && Number.isFinite(target.lat) && Number.isFinite(target.lng)) {
+        map.setView([target.lat, target.lng], Math.max(20, map.getZoom?.() || 20), {
+          animate: true
+        });
+        map2dUserMovedRef.current = false;
+      }
+    }
+  }, []);
+
   // Focus directly on a newly approved artwork when Desktop full-screen view moves here after a single approval
   const lastAppliedFocusKeyRef = useRef('');
   useEffect(() => {
@@ -738,25 +762,14 @@ export default function PlotVisitView({
     const matched = (activeSculptures || []).find((sc) => sc && String(sc.id) === targetId);
     if (!matched) return;
     lastAppliedFocusKeyRef.current = resolvedFocusKey;
-    setSelectedTarget('artwork');
-    setSelectedSculptureId(matched.id);
-    setEditingLand(false);
-    setEditingArtworkId('');
-    setConfirmRemoveId('');
-    setIsMapFull(false);
-    setFocusSculptureTick((t) => t + 1);
-    const map = mapRef.current;
-    if (map) {
-      const vol = activeParcelRef.current ? resolveParcelVolume(activeParcelRef.current) : null;
-      const target = resolveSculptureWorldTarget(matched, vol);
-      if (target && Number.isFinite(target.lat) && Number.isFinite(target.lng)) {
-        map.setView([target.lat, target.lng], Math.max(20, map.getZoom?.() || 20), {
-          animate: true
-        });
-        map2dUserMovedRef.current = false;
-      }
-    }
-  }, [activeParcel?.parcelId, activeSculptures, focusSculptureId, focusSculptureKey]);
+    focusApprovedSculptureInView(matched);
+  }, [
+    activeParcel?.parcelId,
+    activeSculptures,
+    focusApprovedSculptureInView,
+    focusSculptureId,
+    focusSculptureKey
+  ]);
 
   const centerLat = Number(
     activeParcel?.volume?.centerLat ?? activeParcel?.centerLat ?? activeParcel?.bounds?.center?.[0]
@@ -1074,6 +1087,15 @@ export default function PlotVisitView({
         notificationId: String(signRes?.notification?.id || '').trim(),
         result: signRes
       });
+      const remainingLocalPending = (pendingApprovals || []).filter(
+        (r) => r?.id && r.id !== item.id
+      ).length;
+      const remainingTotalPending =
+        globalPendingApprovalCount !== null &&
+        globalPendingApprovalCount !== undefined &&
+        Number.isFinite(Number(globalPendingApprovalCount))
+          ? Math.max(remainingLocalPending, Math.max(0, Number(globalPendingApprovalCount) - 1))
+          : remainingLocalPending;
       flashStatus(msg);
       showApprovalBanner({
         id: `plot-approved:${item.id}:${Date.now()}`,
@@ -1081,6 +1103,7 @@ export default function PlotVisitView({
         title,
         landTitle: landDisplayName,
         sculptureId: approvedSculptureId,
+        remainingPendingCount: remainingTotalPending,
         fitSuffix,
         message: msg,
         ts: Date.now()
@@ -1100,15 +1123,6 @@ export default function PlotVisitView({
         durationMs: 7000,
         ...(plotCopyActions.length > 0 ? { extraActions: plotCopyActions } : {})
       });
-      const remainingLocalPending = (pendingApprovals || []).filter(
-        (r) => r?.id && r.id !== item.id
-      ).length;
-      const remainingTotalPending =
-        globalPendingApprovalCount !== null &&
-        globalPendingApprovalCount !== undefined &&
-        Number.isFinite(Number(globalPendingApprovalCount))
-          ? Math.max(remainingLocalPending, Math.max(0, Number(globalPendingApprovalCount) - 1))
-          : remainingLocalPending;
       const shouldFocusApprovedItem = Boolean(
         isDesktop && isWindowFullscreen && remainingTotalPending === 0 && approvedSculptureId
       );
@@ -1124,21 +1138,7 @@ export default function PlotVisitView({
       if (approvedSculpture?.id) {
         setLocalSculptures(nextSculptures);
         if (shouldFocusApprovedItem) {
-          setSelectedTarget('artwork');
-          setSelectedSculptureId(approvedSculptureId);
-          setIsMapFull(false);
-          setFocusSculptureTick((t) => t + 1);
-          const map = mapRef.current;
-          if (map) {
-            const vol = nextParcel ? resolveParcelVolume(nextParcel) : null;
-            const target = resolveSculptureWorldTarget(approvedSculpture, vol);
-            if (target && Number.isFinite(target.lat) && Number.isFinite(target.lng)) {
-              map.setView([target.lat, target.lng], Math.max(20, map.getZoom?.() || 20), {
-                animate: true
-              });
-              map2dUserMovedRef.current = false;
-            }
-          }
+          focusApprovedSculptureInView(approvedSculpture, nextParcel);
         } else {
           setFocusParcelTick((t) => t + 1);
         }
@@ -3218,16 +3218,56 @@ export default function PlotVisitView({
                 const matchedApproved = (activeSculptures || []).find(
                   (sc) => sc?.id === approvalBanner.sculptureId
                 );
-                if (!matchedApproved || typeof onSelectSculpture !== 'function') return null;
+                const hasMorePending = Number(approvalBanner.remainingPendingCount || 0) > 0;
+                const alreadyFocusedOnItem =
+                  selectedTarget === 'artwork' &&
+                  String(selectedSculptureId || '') === String(approvalBanner.sculptureId);
+                const canJumpToOtherLand = Boolean(
+                  !matchedApproved &&
+                    approvalBanner.parcelId &&
+                    typeof onJumpToApprovedItem === 'function'
+                );
+                const showJumpBtn = Boolean(
+                  hasMorePending &&
+                    ((matchedApproved && !alreadyFocusedOnItem) || canJumpToOtherLand)
+                );
+                const showInspectBtn = Boolean(
+                  matchedApproved && typeof onSelectSculpture === 'function'
+                );
+                if (!showJumpBtn && !showInspectBtn) return null;
                 return (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-primary"
-                    data-testid="plot-approval-inspect-model-btn"
-                    onClick={() => onSelectSculpture(matchedApproved)}
-                  >
-                    <XeroIcon emoji="👀" size={14} /> Inspect Model
-                  </button>
+                  <>
+                    {showJumpBtn && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary plot-approval-jump-item-btn"
+                        data-testid="plot-approval-jump-item-btn"
+                        onClick={() => {
+                          if (matchedApproved) {
+                            focusApprovedSculptureInView(matchedApproved, activeParcel);
+                          } else if (canJumpToOtherLand) {
+                            onJumpToApprovedItem({
+                              parcelId: approvalBanner.parcelId,
+                              sculptureId: approvalBanner.sculptureId,
+                              landTitle: approvalBanner.landTitle || ''
+                            });
+                          }
+                        }}
+                      >
+                        <XeroIcon emoji="🎯" size={14} alt="" /> Jump to item
+                      </button>
+                    )}
+                    {showInspectBtn && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        data-testid="plot-approval-inspect-model-btn"
+                        onClick={() => onSelectSculpture(matchedApproved)}
+                      >
+                        <XeroIcon emoji="👀" size={14} /> Inspect Model
+                      </button>
+                    )}
+                  </>
                 );
               })()}
             <button

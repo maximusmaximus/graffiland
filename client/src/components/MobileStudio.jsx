@@ -3358,7 +3358,13 @@ export default function MobileStudio({
     async (parcelId, options = {}) => {
       const cleanId = String(parcelId || '').trim();
       if (!cleanId) return;
-      const { approvalNotice = null, initialSculpture = null, initialParcel = null } = options || {};
+      const {
+        approvalNotice = null,
+        initialSculpture = null,
+        initialParcel = null,
+        focusSculptureId = '',
+        focusSculptureKey = ''
+      } = options || {};
       const cleanUpper = cleanId.toUpperCase();
       const localMatch =
         (ar.mapParcels || []).find(
@@ -3383,6 +3389,8 @@ export default function MobileStudio({
         parcel: seedParcel,
         sculptures: seedSculptures,
         approvalNotice: approvalNotice || null,
+        focusSculptureId: String(focusSculptureId || '').trim(),
+        focusSculptureKey: String(focusSculptureKey || '').trim(),
         error: ''
       });
       try {
@@ -3401,6 +3409,18 @@ export default function MobileStudio({
             String(prev.parcel.parcelId).toUpperCase() === cleanUpper
               ? prev.approvalNotice || null
               : null),
+          focusSculptureId:
+            String(focusSculptureId || '').trim() ||
+            (prev?.parcel?.parcelId &&
+            String(prev.parcel.parcelId).toUpperCase() === cleanUpper
+              ? prev.focusSculptureId || ''
+              : ''),
+          focusSculptureKey:
+            String(focusSculptureKey || '').trim() ||
+            (prev?.parcel?.parcelId &&
+            String(prev.parcel.parcelId).toUpperCase() === cleanUpper
+              ? prev.focusSculptureKey || ''
+              : ''),
           error: res?.parcel || seedParcel ? '' : 'Land parcel not found.'
         }));
       } catch (err) {
@@ -5424,7 +5444,17 @@ export default function MobileStudio({
       await openNearbyLandInAr(item.parcelId);
     } else if (item.actionType === 'open_land' && item.parcelId) {
       dismissMobileOverlaysForNotification();
-      await navigateToLandById(item.parcelId);
+      const jumpScId = String(item.sculptureId || item.meta?.sculptureId || '').trim();
+      const wantsFocus = Boolean(jumpScId && (item.focusApprovedItem || item.meta?.focusApprovedItem));
+      await navigateToLandById(
+        item.parcelId,
+        wantsFocus
+          ? {
+              focusSculptureId: jumpScId,
+              focusSculptureKey: `jump-approved:${jumpScId}:${Date.now()}`
+            }
+          : {}
+      );
     }
   };
 
@@ -6705,6 +6735,8 @@ export default function MobileStudio({
           loading={parcelVisit.loading}
           error={parcelVisit.error}
           approvalNotice={parcelVisit.approvalNotice || null}
+          focusSculptureId={parcelVisit.focusSculptureId || ''}
+          focusSculptureKey={parcelVisit.focusSculptureKey || ''}
           highlightedShareParcelId={shareHighlightParcelId}
           onSelectNeighborParcel={async (neighborParcel) => {
             if (!neighborParcel?.parcelId) return;

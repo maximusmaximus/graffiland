@@ -23846,6 +23846,8 @@ button.user-handle-badge:hover .user-handle-text {
 }
 
 .notif-approved-go-land-btn,
+.notif-approved-jump-item-btn,
+.plot-approval-jump-item-btn,
 .notif-go-land-btn {
   flex-shrink: 0;
   white-space: nowrap;
@@ -23853,6 +23855,13 @@ button.user-handle-badge:hover .user-handle-text {
   align-items: center;
   gap: 4px;
   font-weight: 700;
+}
+
+.notif-approved-jump-item-btn,
+.plot-approval-jump-item-btn {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  line-height: 1.2;
 }
 
 .notif-land-pill-link {
