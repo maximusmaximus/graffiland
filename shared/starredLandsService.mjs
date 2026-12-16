@@ -8,6 +8,7 @@
  */
 
 import { buildParcelShareUrl, resolveLandDisplayName } from './landVolume.mjs';
+import { notifyLandStarred } from './notificationService.mjs';
 import { normalizeUsername } from './profileRules.mjs';
 import { resolveActorAttribution } from './userDisplay.mjs';
 
@@ -311,11 +312,13 @@ export async function starUserLand(
   const cleanSource = normalizeStarredSource(source);
   const ts = Number.isFinite(Number(nowMs)) ? Math.round(Number(nowMs)) : Date.now();
 
+  let wasAlreadyStarred = false;
   try {
     const existing = await db.get(
       'SELECT parcel_id FROM user_starred_lands WHERE user_sub = ? AND parcel_id = ? LIMIT 1',
       [sub, cleanId]
     );
+    wasAlreadyStarred = Boolean(existing);
     if (!existing) {
       const cntRow = await db.get(
         'SELECT COUNT(*) AS cnt FROM user_starred_lands WHERE user_sub = ?',
@@ -343,6 +346,13 @@ export async function starUserLand(
       throw makeError('Starred lands storage is initializing. Please try again shortly.', 503);
     }
     throw err;
+  }
+
+  if (!wasAlreadyStarred) {
+    await notifyLandStarred(db, {
+      parcelId: cleanId,
+      actorSub: sub
+    }).catch(() => null);
   }
 
   const items = await listUserStarredLands(db, sub, { origin });

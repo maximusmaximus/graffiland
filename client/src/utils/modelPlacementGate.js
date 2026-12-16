@@ -377,7 +377,7 @@ export function formatModelPlacementError(
   }
 
   if (
-    /exceed|out of bounds|outside.*(land|parcel|boundary|volume)|too large for|too big|maxSafeScale|fit inside/i.test(
+    /anchoroffset|landmark bounds|exceed|out of bounds|outside.*(land|parcel|boundary|volume)|too large for|too big|maxSafeScale|fit inside/i.test(
       raw
     ) ||
     (Number.isFinite(maxSafeScale) && maxSafeScale > 0)
@@ -434,4 +434,101 @@ export function formatModelPlacementError(
   }
 
   return `Could not place ${itemLabel}${cleanLand ? ` on "${cleanLand}"` : ''}. Check your connection and try again, or pick another 3D model.`;
+}
+
+/**
+ * Formats a concise, plain-English placement banner summary paired with fuller
+ * explanatory details meant to live inside an adjacent `(i)` InfoTip popover.
+ * Keeps the main Save panel compact and jargon-free while preserving details on demand.
+ *
+ * @param {{
+ *   livePlacement?: any,
+ *   propError?: string,
+ *   detailedMessage?: string,
+ *   editScale?: number,
+ *   maxSafeScale?: number,
+ *   artworkDimsLabel?: string,
+ *   landDimsLabel?: string
+ * }} params
+ * @returns {{ summary: string, detailTitle: string, detailText: string }}
+ */
+export function buildConcisePlacementIssue({
+  livePlacement = null,
+  propError = '',
+  detailedMessage = '',
+  editScale = 1,
+  maxSafeScale = 0,
+  artworkDimsLabel = '',
+  landDimsLabel = ''
+} = {}) {
+  const reason = String(livePlacement?.reason || '').trim().toLowerCase();
+  const raw = String(detailedMessage || livePlacement?.message || propError || '').trim();
+  const lower = raw.toLowerCase();
+
+  // 1. Oversize / exceeds land bounds
+  if (reason === 'exceeds_land_bounds' || /exceeds|too large|too big/i.test(lower)) {
+    const scaleNum = Number(editScale || 1);
+    const maxNum = Number(livePlacement?.maxScaleForLand || maxSafeScale || 0);
+    const detailParts = [];
+    if (artworkDimsLabel && landDimsLabel) {
+      detailParts.push(
+        `At ${scaleNum.toFixed(2)}× (${artworkDimsLabel}), this artwork is larger than the ${landDimsLabel} land space.`
+      );
+    } else if (raw) {
+      detailParts.push(raw);
+    }
+    if (Number.isFinite(maxNum) && maxNum > 0) {
+      detailParts.push(`Largest scale that fits here is ${maxNum.toFixed(2)}×.`);
+    }
+    return {
+      summary: 'Too big to fit this land.',
+      detailTitle: 'Why it won’t fit',
+      detailText:
+        detailParts.join(' ') ||
+        'This artwork is larger than the land bounds. Auto Resolve will scale it to fit cleanly.'
+    };
+  }
+
+  // 2. Overlapping / colliding with another artwork
+  if (
+    reason === 'collision_out_of_bounds' ||
+    reason === 'intersects_existing_item' ||
+    reason === 'land_full' ||
+    reason === 'no_open_land_space' ||
+    /intersect|overlap|collision|crowd|no open space|land_full/i.test(lower)
+  ) {
+    const quotedNames = Array.from(raw.matchAll(/"([^"]+)"/g))
+      .map((m) => String(m[1] || '').trim())
+      .filter(Boolean)
+      .slice(0, 2);
+    const summary =
+      quotedNames.length > 0
+        ? `Overlaps ${quotedNames.map((n) => `"${n}"`).join(', ')}.`
+        : 'Overlaps another artwork here.';
+    return {
+      summary,
+      detailTitle: 'Artwork overlap',
+      detailText:
+        raw ||
+        'Artworks cannot overlap each other or extend past the land edges. Auto Resolve will move or resize it to a clear spot.'
+    };
+  }
+
+  // 3. Anchor offset / outside parcel landmark bounds (avoid raw |dx|,|dz| <= 20m jargon in banner)
+  if (/anchoroffset|landmark bounds|outside/i.test(lower)) {
+    return {
+      summary: 'Outside this land’s placement area.',
+      detailTitle: 'Placement bounds',
+      detailText:
+        'This artwork’s saved position sits outside the allowed area for this land. Auto Resolve will recenter and fit it cleanly inside the land bounds.'
+    };
+  }
+
+  return {
+    summary: 'Needs adjustment to fit here.',
+    detailTitle: 'Placement details',
+    detailText:
+      raw ||
+      'Adjust the artwork’s size or position so it stays cleanly inside this land.'
+  };
 }

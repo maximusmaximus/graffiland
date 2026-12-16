@@ -1,6 +1,7 @@
 import { decodeGeohashBounds } from '../server/services/pol.mjs';
 import { haversineMeters } from './chatPolicy.mjs';
 import { McpServiceError, normalizeParcelId } from './mcp/helpers.mjs';
+import { notifyLandInPersonVisit } from './notificationService.mjs';
 
 export const LAND_VIEW_DEDUP_WINDOW_MS = 15 * 60 * 1000;
 export const MAX_IN_PERSON_VIEW_DISTANCE_M = 95;
@@ -146,6 +147,7 @@ export async function recordLandView(
     lat = null,
     lng = null,
     verifiedInPerson = false,
+    notifyOwner = true,
     dedupWindowMs = LAND_VIEW_DEDUP_WINDOW_MS,
     nowMs = Date.now()
   } = {}
@@ -241,6 +243,14 @@ export async function recordLandView(
   }
 
   if (cleanType === 'in_person' && safeViewerKey.startsWith('u:')) {
+    const visitorSub = safeViewerKey.slice(2).trim();
+    if (notifyOwner !== false && visitorSub) {
+      await notifyLandInPersonVisit(db, {
+        parcelId: cleanId,
+        visitorSub,
+        nowMs
+      }).catch(() => null);
+    }
     // Idempotent check: notify Landholder if this signed-in in-person visitor crossed a DAO threshold
     await import('./daoService.mjs')
       .then((mod) => mod.syncLandDaoEligibilityNotification?.(db, { parcelId: cleanId, nowMs }))

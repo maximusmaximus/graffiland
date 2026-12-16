@@ -2,6 +2,7 @@ import { ethers } from 'ethers';
 import { CAMERA_SNAPSHOT_POLICY, TRANSACTION_FEES } from './constants.mjs';
 import { buildParcelShareUrl, resolveLandDisplayName } from './landVolume.mjs';
 import {
+  notifyLandSnapshotCaptured,
   notifySnapshotOptInRequired,
   notifySnapshotReady
 } from './notificationService.mjs';
@@ -817,6 +818,16 @@ export async function createCameraSnapshot(
   );
 
   let savedRow = await db.get('SELECT * FROM camera_snapshots WHERE id = ?', [snapshotId]);
+
+  if (cleanParcel && user?.id) {
+    await notifyLandSnapshotCaptured(db, {
+      parcelId: cleanParcel,
+      sculptureId: cleanSculptureId,
+      snapshotId,
+      actorSub: user.id,
+      actorName: username ? `@${username}` : ''
+    }).catch(() => null);
+  }
 
   if (!isOptedIn) {
     const serialized = serializeSnapshotRow(savedRow, { publicUrl });

@@ -741,7 +741,7 @@ export function inspectCustomModelStats(format, bytes) {
   return { stats, error: null };
 }
 
-export function validateAnchorOffset(raw = {}, { parcelVolume = null } = {}) {
+export function validateAnchorOffset(raw = {}, { parcelVolume = null, baseOffset = null } = {}) {
   const src = /** @type {Record<string, any>} */ (raw && typeof raw === 'object' ? raw : {});
   const dx = Number(src.dx ?? 0);
   const dy = Number(src.dy ?? 0);
@@ -786,12 +786,28 @@ export function validateAnchorOffset(raw = {}, { parcelVolume = null } = {}) {
   const maxVert = parcelVolume
     ? Math.max(30, Number(parcelVolume.heightMeters || 0) + 2)
     : 30;
-  if (Math.abs(dx) > maxHoriz || Math.abs(dz) > maxHoriz || dy < -5 || dy > maxVert) {
+  const baseX =
+    baseOffset && Number.isFinite(Number(baseOffset.baseX)) ? Number(baseOffset.baseX) : 0;
+  const baseZ =
+    baseOffset && Number.isFinite(Number(baseOffset.baseZ)) ? Number(baseOffset.baseZ) : 0;
+  const effX = dx + baseX;
+  const effZ = dz + baseZ;
+  const maxRawSpan = Math.max(5000, maxHoriz);
+  if (
+    Math.abs(effX) > maxHoriz ||
+    Math.abs(effZ) > maxHoriz ||
+    Math.abs(dx) > maxRawSpan ||
+    Math.abs(dz) > maxRawSpan ||
+    dy < -5 ||
+    dy > maxVert
+  ) {
     return {
       error: `anchorOffset out of parcel landmark bounds (|dx|,|dz| <= ${Math.round(
         maxHoriz
       )}m, -5m <= dy <= ${Math.round(maxVert)}m).`,
-      offset: null
+      offset: null,
+      maxHoriz: Math.round(maxHoriz),
+      maxVert: Math.round(maxVert)
     };
   }
   return {

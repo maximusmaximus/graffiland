@@ -27,8 +27,59 @@ export function setStoredToken(token) {
 export const FRIENDLY_RETRY_SHORTLY_NOTICE =
   'Please try again shortly (about 30 seconds). We’ll notify you when it’s ready.';
 
+export const FRIENDLY_DB_BUSY_FALLBACK_NOTICE =
+  'Still busy — please try again in a moment.';
+
 export const FRIENDLY_SESSION_EXPIRED_NOTICE =
   'Your session expired — please sign in again to continue.';
+
+const DEFAULT_DB_BUSY_RETRY_DELAYS_MS = [2000, 3000, 4000, 5000];
+let dbBusyRetryDelaysMs = DEFAULT_DB_BUSY_RETRY_DELAYS_MS;
+
+export function configureDbBusyRetryDelaysForTest(delays = null) {
+  dbBusyRetryDelaysMs = Array.isArray(delays) ? delays : DEFAULT_DB_BUSY_RETRY_DELAYS_MS;
+}
+
+export function isTransientDbBusyResponse(status = 0, data = null) {
+  if (Number(status) !== 503) return false;
+  const code = String(data?.code || '').trim().toUpperCase();
+  if (code === 'DB_BUSY') return true;
+  if (
+    data?.retryable === true &&
+    /database|busy|3d placements|temporarily/i.test(String(data?.error || ''))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function waitWithAbort(ms, signal = null) {
+  const delayMs = Math.max(0, Number(ms || 0));
+  if (delayMs <= 0) return Promise.resolve();
+  return /** @type {Promise<void>} */ (
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        const abortErr = new Error('Request aborted');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+        return;
+      }
+      const timer = setTimeout(() => {
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, delayMs);
+      const onAbort = () => {
+        clearTimeout(timer);
+        const abortErr = new Error('Request aborted');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      };
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    })
+  );
+}
 
 export function isAuthRequiredError(errOrMessage, statusOverride = 0, codeOverride = '') {
   const isObj = Boolean(errOrMessage && typeof errOrMessage === 'object');
@@ -103,7 +154,7 @@ export function isTemporaryRetryableError(err) {
   const status = Number(err?.status || err?.statusCode || 0);
   const code = String(err?.data?.code || err?.code || '').trim().toLowerCase();
   const msg = String(err?.message || err || '');
-  if (code === 'publish_in_progress') return true;
+  if (code === 'publish_in_progress' || code === 'db_busy') return true;
   if (isBlockchainOrBusyTechnicalError(msg, status, code)) return true;
   if (status === 503 || status === 502 || status === 504) return true;
   if (
@@ -117,6 +168,10 @@ export function isTemporaryRetryableError(err) {
 }
 
 export function sanitizeApiErrorMessage(rawMessage, status = 0, code = '') {
+  const codeLower = String(code || '').trim().toLowerCase();
+  if (codeLower === 'db_busy') {
+    return FRIENDLY_DB_BUSY_FALLBACK_NOTICE;
+  }
   const msg = String(rawMessage || '').trim();
   if (!msg) {
     return status === 503 || status === 502 || status === 504
@@ -129,15 +184,46 @@ export function sanitizeApiErrorMessage(rawMessage, status = 0, code = '') {
   return msg.length > 260 ? `${msg.slice(0, 257)}…` : msg;
 }
 
-async function request(url, options = {}, _powAttempted = false) {
+/**
+ * @param {string} url
+ * @param {Record<string, any>} [options]
+ * @param {boolean} [_powAttempted]
+ * @param {number} [_busyAttempt]
+ */
+async function request(url, options = {}, _powAttempted = false, _busyAttempt = 0) {
+  const { disableBusyAutoRetry = false, ...fetchOpts } = /** @type {Record<string, any>} */ (
+    options || {}
+  );
   const token = getStoredToken();
   const headers = {
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(fetchOpts.body ? { 'Content-Type': 'application/json' } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {})
+    ...(fetchOpts.headers || {})
   };
-  const res = await fetch(resolveApiUrl(url), { cache: 'no-store', ...options, headers });
+  const res = await fetch(resolveApiUrl(url), { cache: 'no-store', ...fetchOpts, headers });
   const data = await res.json().catch(() => ({}));
+
+  // Silent automatic retry on transient D1 / database busy responses (HTTP 503 DB_BUSY):
+  // keep the pending Promise active so the caller's spray-can loader animation stays visible
+  // without flashing any error banner or toast notification.
+  if (
+    !res.ok &&
+    !disableBusyAutoRetry &&
+    isTransientDbBusyResponse(res.status, data) &&
+    _busyAttempt < dbBusyRetryDelaysMs.length
+  ) {
+    const baseWaitMs = Number(dbBusyRetryDelaysMs[_busyAttempt] ?? 2500);
+    const headerRetrySec = Number(res.headers?.get?.('Retry-After') || 0);
+    const waitMs =
+      dbBusyRetryDelaysMs === DEFAULT_DB_BUSY_RETRY_DELAYS_MS &&
+      Number.isFinite(headerRetrySec) &&
+      headerRetrySec >= 1 &&
+      headerRetrySec <= 8
+        ? Math.round(headerRetrySec * 1000)
+        : baseWaitMs;
+    await waitWithAbort(waitMs, fetchOpts.signal || null);
+    return request(url, options, _powAttempted, _busyAttempt + 1);
+  }
 
   // Layer 3 Level 2+: Transparent client-side SHA-256 micro-PoW step-up on HTTP 428
   if (
@@ -163,12 +249,13 @@ async function request(url, options = {}, _powAttempted = false) {
         {
           ...options,
           headers: {
-            ...(options.headers || {}),
+            ...(fetchOpts.headers || {}),
             'X-Abuse-Pow-Token': solved.token,
             'X-Abuse-Pow-Nonce': solved.nonce
           }
         },
-        true
+        true,
+        _busyAttempt
       );
     } catch (powErr) {
       emitSecurityNotice({

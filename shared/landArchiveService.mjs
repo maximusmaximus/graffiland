@@ -393,7 +393,8 @@ export async function checkInToLandInPerson(
     parcelId: cleanParcel,
     viewType: 'in_person',
     viewerKey: buildViewerDedupKey({ userId: user.id }),
-    verifiedInPerson: true
+    verifiedInPerson: true,
+    notifyOwner: false
   }).catch(() => null);
 
   return {
