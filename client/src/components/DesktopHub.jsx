@@ -83,8 +83,10 @@ import {
 } from '../utils/pendingApprovalPreview.js';
 import {
   extractApprovalLandOutcome,
+  isDesktopInFullscreenView,
   isRealGeoCoord,
-  mergeApprovedSculptureIntoList
+  mergeApprovedSculptureIntoList,
+  shouldFocusApprovedItemOnDesktop
 } from '../utils/approvalNavigation.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
@@ -610,6 +612,8 @@ export default function DesktopHub({
   const [desktopWinState, setDesktopWinState] = useState(() => createInitialDesktopWindowState());
   const desktopWinStateRef = useRef(desktopWinState);
   desktopWinStateRef.current = desktopWinState;
+  const desktopOpenWindowsRef = useRef([]);
+  const pendingApprovalsRef = useRef([]);
   const [notifWinState, setNotifWinState] = useState({ open: false, badgeCount: 0 });
   const closeNotifWindowRef = useRef(null);
   const handleNotifWindowStateChange = useCallback(({ open, badgeCount, close }) => {
@@ -1872,9 +1876,38 @@ export default function DesktopHub({
     [sculpturesSorted, pendingPreviewSculptures]
   );
 
+  function isDesktopCurrentlyFullscreen() {
+    const winState = desktopWinStateRef.current;
+    return isDesktopInFullscreenView({
+      desktopWinState: winState,
+      openWindows: desktopOpenWindowsRef.current,
+      isWindowMinimizedFn: isWindowMinimized,
+      isWindowExpandedFn: isWindowExpanded,
+      sidebarMinimized: isWindowMinimized(winState, SIDEBAR_WINDOW_ID)
+    });
+  }
+
+  function dismissBlockingOverlaysForApprovedLandFocus() {
+    setLandManageOpen(false);
+    setLandManageSingleOnly(false);
+    setLandManageHideWallet(false);
+    setAddItemParcelId('');
+    setGovernanceOpen(false);
+    setProfileHandle('');
+    setArchiveOpen(false);
+    setSnapshotHubOpen(false);
+    setActivitiesOpen(false);
+    setActivityBuilderOpen(false);
+    setAdminOpen(false);
+    setInfoOpen(false);
+    setPairOpen(false);
+    setSelected(null);
+  }
+
   function handleDesktopApprovalResolved({
     type = '',
     requestId = '',
+    supersededRequestIds = [],
     parcelId = '',
     result = null,
     isBatch = false,
@@ -1886,59 +1919,138 @@ export default function DesktopHub({
     remainingPendingCount = null,
     skipLandNavigate = false
   } = {}) {
-    if (requestId) {
-      setPendingApprovals((prev) => prev.filter((r) => r.id !== requestId));
+    const clearedIds = new Set(
+      [requestId, ...(Array.isArray(supersededRequestIds) ? supersededRequestIds : [])]
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    );
+    const computedRemaining = (pendingApprovalsRef.current || []).filter(
+      (r) => r?.id && !clearedIds.has(String(r.id))
+    ).length;
+    const effectiveRemaining =
+      remainingPendingCount !== null &&
+      remainingPendingCount !== undefined &&
+      Number.isFinite(Number(remainingPendingCount))
+        ? Math.max(0, Number(remainingPendingCount))
+        : computedRemaining;
+
+    if (clearedIds.size > 0) {
+      setPendingApprovals((prev) => prev.filter((r) => !clearedIds.has(String(r?.id || ''))));
       setSelected((prev) =>
-        prev?.isPendingPreview && prev.pendingRequestId === requestId ? null : prev
+        prev?.isPendingPreview && clearedIds.has(String(prev.pendingRequestId || '')) ? null : prev
       );
     }
-    const shouldOpenApprovedLand =
-      !skipLandNavigate && type === 'approved' && (!isBatch || batchComplete);
-    if (shouldOpenApprovedLand) {
-      const outcome = extractApprovalLandOutcome({
-        signRes: result,
-        parcelId,
-        title,
-        landTitle,
-        sculptureId,
-        parcels,
-        myParcels: myLands?.parcels,
-        getLiveLandName
+
+    const inFullscreenView = isDesktopCurrentlyFullscreen();
+    const decision = shouldFocusApprovedItemOnDesktop({
+      type,
+      isBatch,
+      batchCount,
+      remainingPendingCount: effectiveRemaining,
+      inFullscreenView,
+      skipLandNavigate
+    });
+
+    const outcome =
+      type === 'approved'
+        ? extractApprovalLandOutcome({
+            signRes: result,
+            parcelId,
+            title,
+            landTitle,
+            sculptureId,
+            parcels,
+            myParcels: myLands?.parcels,
+            getLiveLandName
+          })
+        : null;
+
+    if (decision.shouldMoveToLandAndItem && outcome?.parcel) {
+      const approvalNotice =
+        batchComplete && batchCount > 1
+          ? {
+              ...(outcome.notice || {}),
+              id: `batch-approved:${outcome.parcelId}:${Date.now()}`,
+              message: `Approved & placed ${batchCount} items — now live on "${outcome.landTitle}".`,
+              ts: Date.now()
+            }
+          : outcome.notice;
+      const focusKey = outcome.sculptureId
+        ? `approved:${requestId || outcome.sculptureId}:${Date.now()}`
+        : '';
+      dismissBlockingOverlaysForApprovedLandFocus();
+      setExpandedDesktopWin('plot', true);
+      triggerLandShareHighlight(outcome.parcelId || outcome.parcel?.parcelId || '');
+      openLandShowcase(outcome.parcel, {
+        approvalNotice: approvalNotice,
+        initialSculpture: outcome.sculpture,
+        focusSculptureId: outcome.sculptureId || '',
+        focusSculptureKey: focusKey
       });
-      if (outcome.parcel) {
-        const approvalNotice =
-          batchComplete && batchCount > 1
+    } else if (!skipLandNavigate && type === 'approved' && outcome?.parcel) {
+      triggerLandShareHighlight(outcome.parcelId || outcome.parcel?.parcelId || '');
+      if (effectiveRemaining === 0 && !inFullscreenView) {
+        focusLandOnMap(outcome.parcel);
+      }
+      const targetPidUpper = String(outcome.parcelId || outcome.parcel?.parcelId || '').toUpperCase();
+      if (
+        targetPidUpper &&
+        visitedParcel?.parcel?.parcelId &&
+        String(visitedParcel.parcel.parcelId).toUpperCase() === targetPidUpper
+      ) {
+        setVisitedParcel((prev) =>
+          prev
             ? {
-                ...(outcome.notice || {}),
-                id: `batch-approved:${outcome.parcelId}:${Date.now()}`,
-                message: `Approved & placed ${batchCount} items — now live on "${outcome.landTitle}".`,
-                ts: Date.now()
+                ...prev,
+                sculptures: mergeApprovedSculptureIntoList(prev.sculptures || [], outcome.sculpture),
+                approvalNotice: outcome.notice || prev.approvalNotice
               }
-            : outcome.notice;
-        setLandManageOpen(false);
-        setAddItemParcelId('');
-        setGovernanceOpen(false);
-        triggerLandShareHighlight(outcome.parcelId || outcome.parcel?.parcelId || '');
-        openLandShowcase(outcome.parcel, {
-          approvalNotice,
-          initialSculpture: outcome.sculpture
-        });
-        if (remainingPendingCount === 0 && typeof window !== 'undefined') {
-          try {
-            window.dispatchEvent(new window.CustomEvent('sprayland:close-notifications'));
-          } catch {
-            // ignore
-          }
-        }
+            : prev
+        );
+      }
+    }
+
+    if (decision.shouldCloseNotifications && typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new window.CustomEvent('sprayland:close-notifications'));
+      } catch {
+        // ignore
       }
     }
     refreshData();
     refreshMyLands();
     refreshPairingAndApprovals();
-    if (!shouldOpenApprovedLand) {
+    if (!decision.shouldMoveToLandAndItem) {
       refreshVisitedParcelDetail();
     }
     setNotifRefreshSignal((n) => n + 1);
+  }
+
+  function applyPreviewApprovalNavigation(outcome, requestId = '') {
+    if (!outcome?.parcel) return;
+    triggerLandShareHighlight(outcome.parcelId || outcome.parcel?.parcelId || '');
+    const remainingAfterPreview = (pendingApprovalsRef.current || []).filter(
+      (r) => r?.id && String(r.id) !== String(requestId)
+    ).length;
+    const moveToItem = shouldFocusApprovedItemOnDesktop({
+      type: 'approved',
+      remainingPendingCount: remainingAfterPreview,
+      inFullscreenView: isDesktopCurrentlyFullscreen()
+    }).shouldMoveToLandAndItem;
+    if (moveToItem) {
+      dismissBlockingOverlaysForApprovedLandFocus();
+      setExpandedDesktopWin('plot', true);
+      openLandShowcase(outcome.parcel, {
+        approvalNotice: outcome.notice,
+        initialSculpture: outcome.sculpture,
+        focusSculptureId: outcome.sculptureId || '',
+        focusSculptureKey: outcome.sculptureId
+          ? `approved-preview:${requestId || outcome.sculptureId}:${Date.now()}`
+          : ''
+      });
+    } else {
+      focusLandOnMap(outcome.parcel);
+    }
   }
 
   async function handleApprovePendingFromPreview(reqItem, options = {}) {
@@ -2004,14 +2116,7 @@ export default function DesktopHub({
         linkLabel: 'Land'
       });
       if (outcome.parcel) {
-        setLandManageOpen(false);
-        setAddItemParcelId('');
-        setGovernanceOpen(false);
-        triggerLandShareHighlight(outcome.parcelId || reqItem.parcelId || '');
-        openLandShowcase(outcome.parcel, {
-          approvalNotice: outcome.notice,
-          initialSculpture: outcome.sculpture
-        });
+        applyPreviewApprovalNavigation(outcome, reqItem.id);
       }
       const previewCopyActions = buildApprovalToastCopyActions([
         {
@@ -2036,7 +2141,8 @@ export default function DesktopHub({
               onAction: () => {
                 openLandShowcase(outcome.parcel, {
                   approvalNotice: outcome.notice,
-                  initialSculpture: outcome.sculpture
+                  initialSculpture: outcome.sculpture,
+                  focusSculptureId: outcome.sculptureId || ''
                 });
               }
             }
@@ -2280,7 +2386,19 @@ export default function DesktopHub({
 
   function openLandShowcase(land, options = {}) {
     if (!land?.parcelId) return;
-    const { approvalNotice = null, initialSculpture = null } = options || {};
+    const {
+      approvalNotice = null,
+      initialSculpture = null,
+      focusSculptureId = '',
+      focusSculptureKey = ''
+    } = options || {};
+    const resolvedFocusId = String(focusSculptureId || '').trim();
+    const resolvedFocusKey =
+      resolvedFocusId && focusSculptureKey
+        ? String(focusSculptureKey)
+        : resolvedFocusId
+        ? `${land.parcelId}:${resolvedFocusId}:${Date.now()}`
+        : '';
     const targetPidUpper = String(land.parcelId).toUpperCase();
     const matchedKnown = allKnownParcels.find(
       (p) => String(p?.parcelId || '').toUpperCase() === targetPidUpper
@@ -2311,6 +2429,8 @@ export default function DesktopHub({
       parcel: resolvedLand,
       sculptures: initialSculptures,
       approvalNotice: approvalNotice || null,
+      focusSculptureId: resolvedFocusId,
+      focusSculptureKey: resolvedFocusKey,
       error: ''
     });
     api
@@ -2334,6 +2454,18 @@ export default function DesktopHub({
               String(prev.parcel.parcelId).toUpperCase() === targetPidUpper
                 ? prev.approvalNotice || null
                 : null),
+            focusSculptureId:
+              resolvedFocusId ||
+              (prev?.parcel?.parcelId &&
+              String(prev.parcel.parcelId).toUpperCase() === targetPidUpper
+                ? prev.focusSculptureId || ''
+                : ''),
+            focusSculptureKey:
+              resolvedFocusKey ||
+              (prev?.parcel?.parcelId &&
+              String(prev.parcel.parcelId).toUpperCase() === targetPidUpper
+                ? prev.focusSculptureKey || ''
+                : ''),
             error: ''
           }));
         }
@@ -4410,6 +4542,8 @@ export default function DesktopHub({
         ]
       : [])
   ];
+  desktopOpenWindowsRef.current = desktopOpenWindows;
+  pendingApprovalsRef.current = pendingApprovals;
 
   const desktopOpenWindowKey = desktopOpenWindows.map((w) => w.id).join(',');
   const prevOpenWindowIdsRef = useRef([]);
@@ -5985,6 +6119,13 @@ export default function DesktopHub({
           loading={Boolean(visitedParcel.loading)}
           error={visitedParcel.error || ''}
           approvalNotice={visitedParcel.approvalNotice || null}
+          focusSculptureId={visitedParcel.focusSculptureId || ''}
+          focusSculptureKey={visitedParcel.focusSculptureKey || ''}
+          globalPendingApprovalCount={pendingApprovals.length}
+          isWindowFullscreen={
+            isWindowExpanded(desktopWinState, 'plot', true) &&
+            !isWindowMinimized(desktopWinState, 'plot')
+          }
           highlightedShareParcelId={shareHighlightParcelId}
           onSelectNeighborParcel={async (neighborParcel) => {
             if (!neighborParcel?.parcelId) return;
@@ -6271,6 +6412,7 @@ export default function DesktopHub({
             setLandManageHideWallet(false);
           }}
           onOpenGovernance={(pid, tab) => openDesktopGovernance(pid, tab || 'manage')}
+          onApprovalResolved={handleDesktopApprovalResolved}
           onWorkspaceChanged={() => {
             refreshData();
             refreshMyLands();

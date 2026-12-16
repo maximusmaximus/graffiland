@@ -1130,7 +1130,7 @@ export default function MobileIsometricMap({
   const initialViewRef = useRef(initialView);
   const onViewportChangeRef = useRef(onViewportChange);
   const lastHandledFocusTickRef = useRef(focusParcelTick);
-  const lastHandledSculptureFocusTickRef = useRef(focusSculptureTick);
+  const lastHandledSculptureFocusTickRef = useRef(0);
   const hasInitialSavedView = Boolean(
     initialView &&
       Number.isFinite(Number(initialView.lat)) &&
@@ -3736,9 +3736,14 @@ export default function MobileIsometricMap({
     const parcelId = primaryEntry.parcel?.parcelId || '';
     const parcelChanged = Boolean(parcelId && parcelId !== lastFittedParcelIdRef.current);
 
-    // While single-object scroll spotlight is actively framing a sculpture (possibly on a neighboring parcel),
+    // While single-object scroll spotlight or an explicit sculpture focus request is active,
     // don't override the tight sculpture camera with a zoomed-out Land frame unless focusParcelTick explicitly advanced.
-    if (isolateFocusedSculptureRef.current && selectedSculptureIdRef.current && !tickAdvanced) {
+    if (
+      selectedSculptureIdRef.current &&
+      !tickAdvanced &&
+      (isolateFocusedSculptureRef.current ||
+        focusSculptureTick > lastHandledSculptureFocusTickRef.current)
+    ) {
       lastFittedParcelIdRef.current = parcelId;
       return;
     }
@@ -3759,24 +3764,29 @@ export default function MobileIsometricMap({
         animate: tickAdvanced || explicitSelectionChanged || parcelChanged
       });
     }
-  }, [focusParcelTick, selectedParcelId, primaryEntry, fitCameraToTarget]);
+  }, [focusParcelTick, focusSculptureTick, selectedParcelId, primaryEntry, fitCameraToTarget]);
 
   // Smoothly center a selected 3D artwork/object isometrically whenever an object tag is clicked
+  // or a single approved item is focused automatically on desktop full-screen views.
   useEffect(() => {
     const tickAdvanced = focusSculptureTick > lastHandledSculptureFocusTickRef.current;
     if (!tickAdvanced) return;
-    lastHandledSculptureFocusTickRef.current = focusSculptureTick;
-    if (!selectedSculptureId) return;
+    if (!selectedSculptureId) {
+      lastHandledSculptureFocusTickRef.current = focusSculptureTick;
+      return;
+    }
+    if (webglAvailable && !mapReady) return;
     const targetSc =
       (hydratedSculptures || []).find((s) => s?.id === selectedSculptureId) ||
       (sculptures || []).find((s) => s?.id === selectedSculptureId) ||
       null;
     if (!targetSc) return;
+    lastHandledSculptureFocusTickRef.current = focusSculptureTick;
     userMovedRef.current = false;
     userDraggedRef.current = false;
     userMovePendingRef.current = false;
     fitCameraToSculpture(targetSc, { animate: true });
-  }, [focusSculptureTick, selectedSculptureId, hydratedSculptures, sculptures, fitCameraToSculpture]);
+  }, [focusSculptureTick, selectedSculptureId, webglAvailable, mapReady, hydratedSculptures, sculptures, fitCameraToSculpture]);
 
   // Fly directly to a Google Maps / location search target selected from MobileMapSheet
   useEffect(() => {

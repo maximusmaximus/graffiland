@@ -100,6 +100,7 @@ export default function LandManagementModal({
   onOpenAddLandItem = null,
   onFocusParcel = null,
   onOpenGovernance = null,
+  onApprovalResolved = null,
   onWorkspaceChanged,
   onClose
 }) {
@@ -579,6 +580,15 @@ export default function LandManagementModal({
           durationMs: 7000,
           ...(copyActions.length > 0 ? { extraActions: copyActions } : {})
         });
+        onApprovalResolved?.({
+          type: 'approved',
+          requestId: reqId,
+          parcelId,
+          landTitle: landTitle === 'your land' ? '' : landTitle,
+          sculptureId,
+          title,
+          result: signRes
+        });
         onWorkspaceChanged?.();
       } catch (err) {
         if (isStaleResolvedSignatureError(err)) {
@@ -608,6 +618,7 @@ export default function LandManagementModal({
       activeParcel?.displayName,
       activeParcel?.parcelId,
       customName,
+      onApprovalResolved,
       onWorkspaceChanged,
       pendingApprovals,
       previewActionBusyId,

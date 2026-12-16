@@ -164,6 +164,10 @@ export default function PlotVisitView({
   loading = false,
   error = '',
   approvalNotice = null,
+  focusSculptureId = '',
+  focusSculptureKey = '',
+  globalPendingApprovalCount = null,
+  isWindowFullscreen = true,
   highlightedShareParcelId = '',
   onViewInAR = null,
   onMakeArt = null,
@@ -393,8 +397,11 @@ export default function PlotVisitView({
     const nextPid = activeParcel?.parcelId || '';
     if (!nextPid || nextPid === lastActiveParcelIdRef.current) return;
     lastActiveParcelIdRef.current = nextPid;
-    setSelectedTarget('land');
-    setSelectedSculptureId('');
+    const hasPendingItemFocus = Boolean(String(focusSculptureId || '').trim());
+    if (!hasPendingItemFocus) {
+      setSelectedTarget('land');
+      setSelectedSculptureId('');
+    }
     setEditingLand(false);
     setEditingArtworkId('');
     setConfirmRemoveId('');
@@ -412,8 +419,10 @@ export default function PlotVisitView({
       if (!cur) return '';
       return cur !== nextPid.toUpperCase() ? '' : cur;
     });
-    setFocusParcelTick((t) => t + 1);
-  }, [activeParcel?.parcelId]);
+    if (!hasPendingItemFocus) {
+      setFocusParcelTick((t) => t + 1);
+    }
+  }, [activeParcel?.parcelId, focusSculptureId]);
 
   useEffect(() => {
     return () => {
@@ -716,6 +725,38 @@ export default function PlotVisitView({
       setSelectedSculptureId('');
     }
   }, [selectedArtwork, selectedSculptureId, selectedTarget]);
+
+  // Focus directly on a newly approved artwork when Desktop full-screen view moves here after a single approval
+  const lastAppliedFocusKeyRef = useRef('');
+  useEffect(() => {
+    const targetId = String(focusSculptureId || '').trim();
+    if (!targetId) return;
+    const resolvedFocusKey = String(
+      focusSculptureKey || `${activeParcel?.parcelId || ''}:${targetId}`
+    ).trim();
+    if (!resolvedFocusKey || lastAppliedFocusKeyRef.current === resolvedFocusKey) return;
+    const matched = (activeSculptures || []).find((sc) => sc && String(sc.id) === targetId);
+    if (!matched) return;
+    lastAppliedFocusKeyRef.current = resolvedFocusKey;
+    setSelectedTarget('artwork');
+    setSelectedSculptureId(matched.id);
+    setEditingLand(false);
+    setEditingArtworkId('');
+    setConfirmRemoveId('');
+    setIsMapFull(false);
+    setFocusSculptureTick((t) => t + 1);
+    const map = mapRef.current;
+    if (map) {
+      const vol = activeParcelRef.current ? resolveParcelVolume(activeParcelRef.current) : null;
+      const target = resolveSculptureWorldTarget(matched, vol);
+      if (target && Number.isFinite(target.lat) && Number.isFinite(target.lng)) {
+        map.setView([target.lat, target.lng], Math.max(20, map.getZoom?.() || 20), {
+          animate: true
+        });
+        map2dUserMovedRef.current = false;
+      }
+    }
+  }, [activeParcel?.parcelId, activeSculptures, focusSculptureId, focusSculptureKey]);
 
   const centerLat = Number(
     activeParcel?.volume?.centerLat ?? activeParcel?.centerLat ?? activeParcel?.bounds?.center?.[0]
@@ -1059,6 +1100,18 @@ export default function PlotVisitView({
         durationMs: 7000,
         ...(plotCopyActions.length > 0 ? { extraActions: plotCopyActions } : {})
       });
+      const remainingLocalPending = (pendingApprovals || []).filter(
+        (r) => r?.id && r.id !== item.id
+      ).length;
+      const remainingTotalPending =
+        globalPendingApprovalCount !== null &&
+        globalPendingApprovalCount !== undefined &&
+        Number.isFinite(Number(globalPendingApprovalCount))
+          ? Math.max(remainingLocalPending, Math.max(0, Number(globalPendingApprovalCount) - 1))
+          : remainingLocalPending;
+      const shouldFocusApprovedItem = Boolean(
+        isDesktop && isWindowFullscreen && remainingTotalPending === 0 && approvedSculptureId
+      );
       let nextParcel = signRes?.result?.parcel
         ? { ...(activeParcel || {}), ...signRes.result.parcel }
         : activeParcel;
@@ -1070,7 +1123,25 @@ export default function PlotVisitView({
         : activeSculptures;
       if (approvedSculpture?.id) {
         setLocalSculptures(nextSculptures);
-        setFocusParcelTick((t) => t + 1);
+        if (shouldFocusApprovedItem) {
+          setSelectedTarget('artwork');
+          setSelectedSculptureId(approvedSculptureId);
+          setIsMapFull(false);
+          setFocusSculptureTick((t) => t + 1);
+          const map = mapRef.current;
+          if (map) {
+            const vol = nextParcel ? resolveParcelVolume(nextParcel) : null;
+            const target = resolveSculptureWorldTarget(approvedSculpture, vol);
+            if (target && Number.isFinite(target.lat) && Number.isFinite(target.lng)) {
+              map.setView([target.lat, target.lng], Math.max(20, map.getZoom?.() || 20), {
+                animate: true
+              });
+              map2dUserMovedRef.current = false;
+            }
+          }
+        } else {
+          setFocusParcelTick((t) => t + 1);
+        }
       }
       if (activeParcel?.parcelId) {
         const refreshed = await api.getLandDetail(activeParcel.parcelId).catch(() => null);
@@ -1083,7 +1154,13 @@ export default function PlotVisitView({
               : serverList;
           setLocalParcel(nextParcel);
           setLocalSculptures(nextSculptures);
-          setFocusParcelTick((t) => t + 1);
+          if (shouldFocusApprovedItem) {
+            setSelectedTarget('artwork');
+            setSelectedSculptureId(approvedSculptureId);
+            setFocusSculptureTick((t) => t + 1);
+          } else {
+            setFocusParcelTick((t) => t + 1);
+          }
         }
       }
       onPlotUpdated?.({ parcel: nextParcel, sculptures: nextSculptures });
