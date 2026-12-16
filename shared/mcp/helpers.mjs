@@ -210,7 +210,10 @@ export async function checkSculptureOrLandOwnership(
   );
 }
 
-export async function checkParcelOwnership(db, { parcelId, user = null, signerAddress = '' }) {
+export async function checkParcelOwnership(
+  db,
+  { parcelId, user = null, signerAddress = '', allowAdminOverride = false }
+) {
   const cleanParcelId = normalizeParcelId(parcelId);
   if (!cleanParcelId) {
     throw new McpServiceError('Virtual Land parcelId is required.', 400);
@@ -228,11 +231,13 @@ export async function checkParcelOwnership(db, { parcelId, user = null, signerAd
     );
   }
 
-  const ownsParcelDirect = await isUserLandOwner(db, {
-    parcelId: cleanParcelId,
-    user,
-    signerAddress
-  });
+  const ownsParcelDirect =
+    Boolean(allowAdminOverride) ||
+    (await isUserLandOwner(db, {
+      parcelId: cleanParcelId,
+      user,
+      signerAddress
+    }));
 
   if (!ownsParcelDirect) {
     throw new McpServiceError(

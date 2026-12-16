@@ -81,6 +81,7 @@ Headers:
 | `update_land_volume` | `{ parcelId, widthMeters?, depthMeters?, heightMeters?, rotationDeg?, signature? }` | Adjusts parcel 3D cube footprint (`<= 5,000 m²`), height (`4–250m`), volume (`<= 500,000 m³`), and yaw orientation. |
 | `update_land_settings` | `{ parcelId, isFrozen?, requireApproval?, allowAgentErase?, chatAccessMode?, chatAllowAgents?, signature? }` | Controls freeze lock, community approval queue, agent erasure gate, and chat mode (`open` \| `contributors` \| `whitelist` \| `off`). |
 | `set_sculpture_visibility` | `{ sculptureId, hidden, reason?, signature? }` | Hides or unhides an artwork on a land you own. |
+| `manage_land_contributors` | `{ parcelId, action, query?, username?, userId?, email?, walletAddress? }` | Lists, searches public accounts (`action: "search"`), adds (with validation + automatic added-user notification), or removes Contributors on an owned land. |
 | `manage_land_chat_whitelist` | `{ parcelId, action, userSub?, username?, signature? }` | Adds, removes, or lists whitelisted accounts when `chatAccessMode === 'whitelist'`. |
 | `land_chat` | `{ parcelId, action, message?, limit? }` | Reads or posts in a land's chat when `chatAllowAgents` is enabled and the caller satisfies the land's chat access mode. |
 | `erase_land` | `{ parcelId, confirmParcelId, reason?, signature? }` | Erases an owned parcel **only** when `allowAgentErase` is enabled AND signed/approved by the owner. |

@@ -553,6 +553,56 @@ export async function createNotification(
   return serialized;
 }
 
+/**
+ * Notifies a user immediately when a Land Holder (or Admin) adds them as a Contributor
+ * on a Land, with a direct `open_land` action so they can jump straight to the Land.
+ */
+export async function notifyLandContributorAdded(
+  db,
+  {
+    contributorSub = '',
+    parcelId = '',
+    landName = '',
+    addedBySub = '',
+    addedByHandle = '',
+    addedByRole = 'owner',
+    canEditSculptures = true
+  } = {}
+) {
+  const cleanSub = String(contributorSub || '').trim();
+  const cleanParcelId = normalizeParcelId(parcelId);
+  if (!cleanSub || !cleanParcelId) return null;
+  if (addedBySub && cleanSub === String(addedBySub).trim()) return null;
+
+  const safeLand = resolveLandDisplayName({ customName: landName || '' });
+  const safeActor = String(addedByHandle || '').trim() || 'Land Holder';
+  const isAdmin = String(addedByRole || '').toLowerCase() === 'admin';
+  const title = `Added as Contributor on "${safeLand}"`;
+  const message = isAdmin
+    ? `An admin added you as a Contributor on "${safeLand}". Open the land to collaborate on artworks and join Land Chat.`
+    : `${safeActor} added you as a Contributor on "${safeLand}". Open the land to collaborate on artworks and join Land Chat.`;
+
+  return createNotification(db, {
+    userSub: cleanSub,
+    category: 'land_activity',
+    severity: 'success',
+    title,
+    message,
+    parcelId: cleanParcelId,
+    actionType: 'open_land',
+    actionLabel: 'Open Land',
+    meta: {
+      eventType: 'contributor_added',
+      parcelId: cleanParcelId,
+      landTitle: safeLand,
+      addedBySub: String(addedBySub || '').trim(),
+      addedByHandle: safeActor,
+      addedByRole: isAdmin ? 'admin' : 'owner',
+      canEditSculptures: Boolean(canEditSculptures)
+    }
+  });
+}
+
 function formatRemainingShort(diffMs) {
   const totalMins = Math.max(1, Math.round(diffMs / 60000));
   const hrs = Math.floor(totalMins / 60);

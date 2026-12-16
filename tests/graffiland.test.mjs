@@ -2187,7 +2187,14 @@ describe('SPRAY.LAND Full-Stack Verification', () => {
     assert.equal(glbSc.modelType, 'custom-3d');
     assert.equal(glbSc.customModel.format, 'glb');
 
-    // 3. Contributor gating: non-visitor stranger MUST be rejected (403); IRL chat visitor CAN be added
+    // 3. Contributor gating: private non-visitor stranger MUST be rejected (403); public/IRL visitor CAN be added and gets notified
+    const setStrangerPrivate = await apiJson('/api/profile', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${strangerToken}` },
+      body: JSON.stringify({ profilePublic: false })
+    });
+    assert.equal(setStrangerPrivate.status, 200);
+
     const rejectStranger = await apiJson(`/api/lands/${parcelId}/contributors`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${holderToken}` },
@@ -2302,6 +2309,19 @@ describe('SPRAY.LAND Full-Stack Verification', () => {
     });
     assert.equal(addContrib.status, 200);
     assert.equal(addContrib.body.contributors.length, 1);
+    assert.equal(addContrib.body.notified, true);
+    assert.equal(addContrib.body.alreadyContributor, false);
+
+    // Added contributor receives an immediate notification with direct open_land action
+    const visNotifs = await apiJson('/api/notifications', {
+      headers: { Authorization: `Bearer ${visitorToken}` }
+    });
+    assert.equal(visNotifs.status, 200);
+    const contribNotif = (visNotifs.body.notifications || []).find(
+      (n) => n.meta?.eventType === 'contributor_added' && n.parcelId === parcelId
+    );
+    assert.ok(contribNotif, 'Added contributor must receive a contributor_added notification');
+    assert.equal(contribNotif.actionType, 'open_land');
 
     // Contributor sees viewerCanContribute: true and modifies sculpture blocks & title; Stranger still blocked
     const scAsContrib = await apiJson(`/api/sculptures/${seedSc.id}`, {

@@ -148,6 +148,7 @@ import {
   checkUsernameAvailability,
   getPublicProfile,
   recordUserTriedFeatures,
+  searchPublicAccounts,
   updateUserProfile
 } from '../../shared/profileService.mjs';
 import {
@@ -441,11 +442,14 @@ import {
   verifyCloudflareAccessJwt
 } from '../../shared/adminSecurity.mjs';
 import {
+  adminAddLandContributor,
   adminCancelSignatureRequest,
+  adminRemoveLandContributor,
   adminSetLandFreeze,
   getAdminOverviewStats,
   getAdminUser360,
   grantAdminRole,
+  listAdminLandContributors,
   listAdminRolesAndAssignments,
   listAdminSignatureQueue,
   listSchemaTableInventory,
@@ -2970,6 +2974,26 @@ export default {
       } catch (err) {
         return jsonResponse(
           { error: err?.message || 'Failed to clear share history' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
+    if (pathname === '/api/profiles/search' && request.method === 'GET') {
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        const result = await searchPublicAccounts(d1Adapter, {
+          query: String(url.searchParams.get('q') || ''),
+          parcelId: String(url.searchParams.get('parcelId') || ''),
+          excludeUserId: url.searchParams.get('includeSelf') === '1' ? '' : user.id,
+          limit: Number(url.searchParams.get('limit') || 12)
+        });
+        return jsonResponse(result, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err?.message || 'Could not search public accounts' },
           err?.statusCode || 400,
           request
         );
@@ -7245,14 +7269,40 @@ export default {
             duplicatePayload: [
               parcelId,
               'add_contributor',
-              String(body?.contributorSub || body?.identifier || body?.walletAddress || '')
+              String(
+                body?.contributorUserId ||
+                  body?.userId ||
+                  body?.contributorSub ||
+                  body?.username ||
+                  body?.identifier ||
+                  body?.email ||
+                  body?.walletAddress ||
+                  ''
+              )
             ]
           });
-          return jsonResponse(
-            await addLandContributor(d1Adapter, { parcelId, user, body }),
-            200,
-            request
-          );
+          const out = await addLandContributor(d1Adapter, { parcelId, user, body });
+          if (out?.ok && !out.alreadyContributor && out.contributor?.contributorSub) {
+            ctx?.waitUntil?.(
+              recordUserActionEvent(d1Adapter, {
+                userId: user.id,
+                actorLabel: user.username ? `@${user.username}` : user.name || 'Creator',
+                actorType: 'user',
+                action: 'land.contributor_add',
+                category: 'land',
+                parcelId: out.parcelId || parcelId,
+                status: 'ok',
+                country: String(request.cf?.country || ''),
+                cfColo: String(request.cf?.colo || ''),
+                meta: {
+                  contributorSub: out.contributor.contributorSub,
+                  contributorHandle: out.contributor.name || '',
+                  notified: Boolean(out.notified)
+                }
+              })
+            );
+          }
+          return jsonResponse(out, 200, request);
         }
         return jsonResponse({ error: 'Method not allowed' }, 405, request);
       } catch (err) {
@@ -7266,12 +7316,30 @@ export default {
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
         const parcelId = decodeURIComponent(landContribDelMatch[1]);
+        const targetSub = decodeURIComponent(landContribDelMatch[2]);
         await guardWorkerWrite('social_write', { user, resourceKey: parcelId });
         const out = await removeLandContributor(d1Adapter, {
           parcelId,
-          contributorSub: decodeURIComponent(landContribDelMatch[2]),
+          contributorSub: targetSub,
           user
         });
+        ctx?.waitUntil?.(
+          recordUserActionEvent(d1Adapter, {
+            userId: user.id,
+            actorLabel: user.username ? `@${user.username}` : user.name || 'Creator',
+            actorType: 'user',
+            action: 'land.contributor_remove',
+            category: 'land',
+            parcelId: out.parcelId || parcelId,
+            status: 'ok',
+            country: String(request.cf?.country || ''),
+            cfColo: String(request.cf?.colo || ''),
+            meta: {
+              contributorSub: targetSub,
+              contributorHandle: out.removedContributor?.name || ''
+            }
+          })
+        );
         return jsonResponse(out, 200, request);
       } catch (err) {
         return workerWriteError(err, 'Remove contributor failed', { user, scope: 'social_write' });
@@ -9108,6 +9176,131 @@ export default {
           targetId: parcelId
         });
         return jsonResponse({ ok: true, parcelId, purgedAt: new Date().toISOString() }, 200, request);
+      }
+
+      const adminLandContribMatch = pathname.match(/^\/api\/admin\/v2\/lands\/([^/]+)\/contributors$/);
+      if (adminLandContribMatch) {
+        const parcelId = decodeURIComponent(adminLandContribMatch[1]);
+        if (request.method === 'GET') {
+          const adm = await requireAdminRequest('admin:lands:read');
+          if (adm.errorResponse) return adm.errorResponse;
+          try {
+            const out = await listAdminLandContributors(d1Adapter, { parcelId, adminUser: adm.user });
+            return jsonResponse(out, 200, request);
+          } catch (err) {
+            return jsonResponse(
+              { error: err?.message || 'Could not load land contributors' },
+              err?.statusCode || 400,
+              request
+            );
+          }
+        }
+        if (request.method === 'POST') {
+          const adm = await requireAdminRequest('admin:lands:write');
+          if (adm.errorResponse) return adm.errorResponse;
+          try {
+            const body = await request.json().catch(() => ({}));
+            const reason = String(body?.reason || '').trim().slice(0, 240);
+            const out = await adminAddLandContributor(d1Adapter, {
+              parcelId,
+              adminUser: adm.user,
+              body
+            });
+            await logAdminAudit(adm, {
+              action: 'land:contributor_add',
+              targetType: 'land',
+              targetId: out.parcelId || parcelId,
+              reason: reason || 'Added contributor via Admin Console',
+              after: {
+                contributorSub: out.contributor?.contributorSub || '',
+                contributorHandle: out.contributor?.name || '',
+                alreadyContributor: Boolean(out.alreadyContributor),
+                notified: Boolean(out.notified)
+              }
+            });
+            if (!out.alreadyContributor && out.contributor?.contributorSub) {
+              ctx?.waitUntil?.(
+                recordUserActionEvent(d1Adapter, {
+                  userId: adm.user.id,
+                  actorLabel: adm.user.email || adm.user.username || 'Admin',
+                  actorType: 'admin',
+                  action: 'land.contributor_add',
+                  category: 'land',
+                  parcelId: out.parcelId || parcelId,
+                  status: 'ok',
+                  country: String(request.cf?.country || ''),
+                  cfColo: String(request.cf?.colo || ''),
+                  meta: {
+                    contributorSub: out.contributor.contributorSub,
+                    contributorHandle: out.contributor.name || '',
+                    notified: Boolean(out.notified),
+                    viaAdmin: true
+                  }
+                })
+              );
+            }
+            return jsonResponse(out, 200, request);
+          } catch (err) {
+            return jsonResponse(
+              { error: err?.message || 'Could not add land contributor' },
+              err?.statusCode || 400,
+              request
+            );
+          }
+        }
+      }
+
+      const adminLandContribDelMatch = pathname.match(
+        /^\/api\/admin\/v2\/lands\/([^/]+)\/contributors\/([^/]+)$/
+      );
+      if (adminLandContribDelMatch && request.method === 'DELETE') {
+        const adm = await requireAdminRequest('admin:lands:write');
+        if (adm.errorResponse) return adm.errorResponse;
+        try {
+          const parcelId = decodeURIComponent(adminLandContribDelMatch[1]);
+          const contributorSub = decodeURIComponent(adminLandContribDelMatch[2]);
+          const reason = String(url.searchParams.get('reason') || '').trim().slice(0, 240);
+          const out = await adminRemoveLandContributor(d1Adapter, {
+            parcelId,
+            contributorSub,
+            adminUser: adm.user
+          });
+          await logAdminAudit(adm, {
+            action: 'land:contributor_remove',
+            targetType: 'land',
+            targetId: out.parcelId || parcelId,
+            reason: reason || 'Removed contributor via Admin Console',
+            before: {
+              contributorSub,
+              contributorHandle: out.removedContributor?.name || ''
+            }
+          });
+          ctx?.waitUntil?.(
+            recordUserActionEvent(d1Adapter, {
+              userId: adm.user.id,
+              actorLabel: adm.user.email || adm.user.username || 'Admin',
+              actorType: 'admin',
+              action: 'land.contributor_remove',
+              category: 'land',
+              parcelId: out.parcelId || parcelId,
+              status: 'ok',
+              country: String(request.cf?.country || ''),
+              cfColo: String(request.cf?.colo || ''),
+              meta: {
+                contributorSub,
+                contributorHandle: out.removedContributor?.name || '',
+                viaAdmin: true
+              }
+            })
+          );
+          return jsonResponse(out, 200, request);
+        } catch (err) {
+          return jsonResponse(
+            { error: err?.message || 'Could not remove land contributor' },
+            err?.statusCode || 400,
+            request
+          );
+        }
       }
 
       if (pathname === '/api/admin/v2/queue/signatures' && request.method === 'GET') {

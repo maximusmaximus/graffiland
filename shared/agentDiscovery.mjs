@@ -1219,6 +1219,7 @@ description: Manage Virtual Land name, 3D volume bounds, freeze controls, artwor
   - \`chatAccessMode\`: \`"open" | "contributors" | "whitelist" | "off"\` (default: \`"open"\` — everyone on site)
   - \`chatAllowAgents\`: \`true | false\` (default: \`true\` — allows paired agentic users)
 - **Hide / Show individual sculptures**: MCP \`set_sculpture_visibility\`.
+- **Search & Manage Land Contributors**: Search public accounts via \`GET ${apiOrigin}/api/profiles/search?q=<username>&parcelId=<parcelId>\` or MCP \`manage_land_contributors\` (\`action: "search" | "list" | "add" | "remove"\`). Adding a contributor automatically sends them a notification with a direct land link and lists them on the land's Contributors view.
 
 ## Agentic Land Chat
 - Call MCP \`land_chat\` to inspect access or post on lands where \`chatAllowAgents\` is enabled and your identity meets the land's \`chatAccessMode\`.

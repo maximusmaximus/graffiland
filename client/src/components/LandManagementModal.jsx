@@ -147,6 +147,12 @@ export default function LandManagementModal({
     });
   }, []);
   const [manualContribInput, setManualContribInput] = useState('');
+  const [contribSearchResults, setContribSearchResults] = useState([]);
+  const [contribSearchBusy, setContribSearchBusy] = useState(false);
+  const [contribSearchError, setContribSearchError] = useState('');
+  const [contribSearchOpen, setContribSearchOpen] = useState(false);
+  const [contribFeedback, setContribFeedback] = useState(null); // { tone: 'success'|'info'|'error', text: string }
+  const [recentAddedContribs, setRecentAddedContribs] = useState({}); // { [sub]: { notified: boolean } }
   const [whitelistInput, setWhitelistInput] = useState('');
   const [eraseConfirmInput, setEraseConfirmInput] = useState('');
   const [promptCopied, setPromptCopied] = useState(false);
@@ -908,14 +914,64 @@ export default function LandManagementModal({
     }
   }
 
+  // Reset contributor search & inline feedback when switching between lands
+  useEffect(() => {
+    setManualContribInput('');
+    setContribSearchResults([]);
+    setContribSearchBusy(false);
+    setContribSearchError('');
+    setContribSearchOpen(false);
+    setContribFeedback(null);
+    setRecentAddedContribs({});
+  }, [selectedParcelId]);
+
+  // Debounced live search over public accounts by @username when adding Contributors
+  useEffect(() => {
+    const parcelId = activeParcel?.parcelId || '';
+    const cleanQ = manualContribInput.trim().replace(/^@+/, '');
+    if (!parcelId || cleanQ.length < 1) {
+      setContribSearchResults([]);
+      setContribSearchBusy(false);
+      setContribSearchError('');
+      return undefined;
+    }
+    if (typeof api.searchPublicProfiles !== 'function') {
+      return undefined;
+    }
+    let cancelled = false;
+    setContribSearchBusy(true);
+    setContribSearchError('');
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.searchPublicProfiles(cleanQ, { parcelId, limit: 8 });
+        if (cancelled) return;
+        setContribSearchResults(Array.isArray(res?.accounts) ? res.accounts : []);
+      } catch (err) {
+        if (cancelled) return;
+        setContribSearchResults([]);
+        setContribSearchError(err?.message || 'Could not search public accounts.');
+      } finally {
+        if (!cancelled) setContribSearchBusy(false);
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeParcel?.parcelId, manualContribInput]);
+
   async function handleAddContributor(payload) {
     if (!activeParcel) return;
     setBusy('contrib');
     setNotice('');
     setErrorMsg('');
+    setContribFeedback(null);
     try {
       const res = await api.addLandContributor(activeParcel.parcelId, payload);
       setManualContribInput('');
+      setContribSearchResults([]);
+      setContribSearchOpen(false);
+      setContribSearchError('');
       if (Array.isArray(res?.contributors)) {
         setWorkspace((prev) =>
           prev
@@ -939,11 +995,40 @@ export default function LandManagementModal({
         await loadWorkspace();
       }
       onWorkspaceChanged?.();
-      setNotice(
-        `Added ${res?.contributor?.name || 'visitor'} as Contributor.`
-      );
+      const addedHandle =
+        res?.contributor?.name ||
+        (res?.contributor?.username ? `@${res.contributor.username}` : 'account');
+      const activeLandName =
+        res?.landName ||
+        resolveLandDisplayName(
+          { ...activeParcel, customName: customName || activeParcel.customName },
+          { defaultName: 'Land' }
+        );
+      if (res?.alreadyContributor) {
+        const msg = res?.message || `${addedHandle} is already a Contributor on "${activeLandName}".`;
+        setContribFeedback({ tone: 'info', text: msg });
+        setNotice(msg);
+      } else {
+        const addedSub = res?.contributor?.contributorSub || '';
+        if (addedSub) {
+          setRecentAddedContribs((prev) => ({
+            ...prev,
+            [addedSub]: { notified: Boolean(res?.notified) }
+          }));
+        }
+        const msg =
+          res?.message ||
+          (res?.notified
+            ? `Added ${addedHandle} as a Contributor on "${activeLandName}" — notification sent.`
+            : `Added ${addedHandle} as a Contributor on "${activeLandName}".`);
+        setContribFeedback({ tone: 'success', text: msg });
+        setNotice(msg);
+        notifySettingsSaved(msg);
+      }
     } catch (err) {
-      setErrorMsg(err.message || 'Could not add contributor');
+      const msg = err?.message || 'Could not add contributor';
+      setContribFeedback({ tone: 'error', text: msg });
+      setErrorMsg(msg);
     } finally {
       setBusy('');
     }
@@ -954,6 +1039,7 @@ export default function LandManagementModal({
     setBusy('contrib');
     setNotice('');
     setErrorMsg('');
+    setContribFeedback(null);
     try {
       const res = await api.removeLandContributor(activeParcel.parcelId, contributorSub);
       if (Array.isArray(res?.contributors)) {
@@ -978,14 +1064,26 @@ export default function LandManagementModal({
       } else {
         await loadWorkspace();
       }
+      setRecentAddedContribs((prev) => {
+        if (!prev[contributorSub]) return prev;
+        const copy = { ...prev };
+        delete copy[contributorSub];
+        return copy;
+      });
       onWorkspaceChanged?.();
-      const activeLandLabel = resolveLandDisplayName(
-        { ...activeParcel, customName: customName || activeParcel.customName },
-        { defaultName: 'Land' }
-      );
-      setNotice(`Removed contributor from "${activeLandLabel}".`);
+      const activeLandLabel =
+        res?.landName ||
+        resolveLandDisplayName(
+          { ...activeParcel, customName: customName || activeParcel.customName },
+          { defaultName: 'Land' }
+        );
+      const msg = res?.message || `Removed contributor from "${activeLandLabel}".`;
+      setContribFeedback({ tone: 'info', text: msg });
+      setNotice(msg);
     } catch (err) {
-      setErrorMsg(err.message || 'Could not remove contributor');
+      const msg = err?.message || 'Could not remove contributor';
+      setContribFeedback({ tone: 'error', text: msg });
+      setErrorMsg(msg);
     } finally {
       setBusy('');
     }
@@ -1672,8 +1770,7 @@ export default function LandManagementModal({
               <span>Contributor Edits</span>
             </label>
             <InfoTip title="Contributor Edits">
-              Allows verified IRL chat visitors you add in Contributors to edit and refine
-              artworks on this land.
+              Allows accounts you add in Contributors to edit and refine artworks on this land.
             </InfoTip>
           </div>
 
@@ -1992,6 +2089,33 @@ export default function LandManagementModal({
       </div>
     ) : null);
 
+  const contribSubSet = new Set(
+    (activeParcel?.contributors || []).map((c) => String(c?.contributorSub || ''))
+  );
+  const unaddedEligibleVisitors = (activeParcel?.eligibleVisitors || []).filter(
+    (vis) => vis?.userId && !contribSubSet.has(String(vis.userId))
+  );
+  const cleanContribQuery = manualContribInput.trim().replace(/^@+/, '');
+
+  function handleSubmitManualContributor() {
+    const trimmed = manualContribInput.trim();
+    if (!trimmed || busy !== '') return;
+    const lowerClean = trimmed.replace(/^@+/, '').toLowerCase();
+    const exactMatch = contribSearchResults.find(
+      (acc) =>
+        acc &&
+        !acc.isLandOwner &&
+        !acc.isAlreadyContributor &&
+        !contribSubSet.has(String(acc.id)) &&
+        String(acc.username || '').toLowerCase() === lowerClean
+    );
+    if (exactMatch) {
+      handleAddContributor({ contributorUserId: exactMatch.id, username: exactMatch.username });
+      return;
+    }
+    handleAddContributor({ identifier: trimmed });
+  }
+
   const contributorsNode = activeParcel && (
     <div className="card land-mgmt-section" data-testid="land-contributors-section">
       <div className="land-mgmt-section-head">
@@ -1999,119 +2123,291 @@ export default function LandManagementModal({
           <XeroIcon emoji="🤝" size={14} />
           <strong>Artwork Contributors ({activeParcel.contributors?.length || 0})</strong>
           <InfoTip title="How Contributors Work">
-            Anyone who places artwork on this land can also join {chatTitle} when set to{' '}
-            <strong>Contributors Only</strong> (by default,{' '}
-            <strong>Everyone On Site</strong> with Google login can chat). Add art
-            contributors or accounts that physically visited this parcel in person here
-            to grant artwork editing access (when <strong>Contributor Edits</strong> is
-            checked above).
+            Search any public account by <strong>@username</strong> (or quick-add accounts
+            that placed art or visited this land in person). Added contributors are{' '}
+            <strong>notified automatically</strong>, appear on this land&apos;s contributor list,
+            can join {chatTitle} when set to <strong>Contributors Only</strong>, and can edit
+            artworks when <strong>Contributor Edits</strong> is checked above.
           </InfoTip>
         </div>
       </div>
 
-      {activeParcel.eligibleVisitors?.length > 0 ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {activeParcel.eligibleVisitors.map((vis) => {
-            const alreadyAdded = activeParcel.contributors?.some(
-              (c) => c.contributorSub === vis.userId
-            );
+      {/* Live public account username search + manual fallback */}
+      <div className="land-contrib-search-wrap">
+        <div style={{ display: 'flex', gap: 6 }}>
+          <input
+            className="input"
+            data-testid="contributor-search-input"
+            value={manualContribInput}
+            onFocus={() => setContribSearchOpen(true)}
+            onChange={(e) => {
+              setManualContribInput(e.target.value);
+              setContribSearchOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSubmitManualContributor();
+              } else if (e.key === 'Escape') {
+                setContribSearchOpen(false);
+              }
+            }}
+            placeholder={
+              hideWalletInfo
+                ? 'Search public @username…'
+                : 'Search public @username, email, or 0x wallet…'
+            }
+            aria-label="Search public accounts by username to add contributor"
+          />
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            data-testid="contributor-add-btn"
+            disabled={busy !== '' || !manualContribInput.trim()}
+            onClick={handleSubmitManualContributor}
+          >
+            {busy === 'contrib' ? 'Adding…' : 'Add'}
+          </button>
+        </div>
+
+        {contribSearchOpen && cleanContribQuery.length >= 1 && (
+          <div
+            className="land-contrib-search-results"
+            data-testid="contributor-search-results"
+            role="listbox"
+            aria-label="Matching public accounts"
+          >
+            {contribSearchBusy ? (
+              <div className="land-contrib-search-status mono">
+                Searching public accounts for @{cleanContribQuery}…
+              </div>
+            ) : contribSearchError ? (
+              <div className="land-contrib-search-status is-err">{contribSearchError}</div>
+            ) : contribSearchResults.length === 0 ? (
+              <div className="land-contrib-search-status">
+                No public accounts found matching <strong>@{cleanContribQuery}</strong>. Only
+                public profiles appear in search.
+              </div>
+            ) : (
+              contribSearchResults.map((acc) => {
+                const alreadyAdded = Boolean(
+                  acc.isAlreadyContributor || contribSubSet.has(String(acc.id))
+                );
+                return (
+                  <div
+                    key={acc.id}
+                    className={`land-contrib-search-item${alreadyAdded || acc.isLandOwner ? ' is-disabled' : ''}`}
+                    data-testid={`contributor-search-item-${acc.username || acc.id}`}
+                    role="option"
+                    aria-selected={alreadyAdded}
+                  >
+                    <div className="land-contrib-search-item-meta">
+                      <UserHandleBadge
+                        user={{
+                          id: acc.id,
+                          username: acc.username,
+                          avatarImage: acc.avatarImage,
+                          name: acc.name,
+                          isAiPlaced: Boolean(acc.isAgent)
+                        }}
+                        isAiPlaced={Boolean(acc.isAgent)}
+                        fallback="Artist"
+                        size="xs"
+                      />
+                      {acc.isArtContributor && (
+                        <span className="badge" style={{ fontSize: 9.5 }}>
+                          🎨 Art
+                        </span>
+                      )}
+                      {!acc.isArtContributor && acc.isIrlVisitor && (
+                        <span className="badge" style={{ fontSize: 9.5 }}>
+                          📍 IRL
+                        </span>
+                      )}
+                    </div>
+                    {acc.isLandOwner ? (
+                      <span className="badge" style={{ fontSize: 10 }}>
+                        Owner
+                      </span>
+                    ) : alreadyAdded ? (
+                      <span className="badge teal" style={{ fontSize: 10 }}>
+                        ✓ Added
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        data-testid={`contributor-search-add-${acc.username || acc.id}`}
+                        disabled={busy !== ''}
+                        onClick={() =>
+                          handleAddContributor({
+                            contributorUserId: acc.id,
+                            username: acc.username
+                          })
+                        }
+                      >
+                        + Add
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Inline validation confirmation right inside Contributors card */}
+      {contribFeedback?.text && (
+        <div
+          className={`land-contrib-feedback is-${contribFeedback.tone || 'info'}`}
+          data-testid="land-contributor-feedback"
+          role={contribFeedback.tone === 'error' ? 'alert' : 'status'}
+        >
+          <span>
+            {contribFeedback.tone === 'success'
+              ? '✅ '
+              : contribFeedback.tone === 'error'
+                ? '⚠️ '
+                : 'ℹ️ '}
+            {contribFeedback.text}
+          </span>
+          <button
+            type="button"
+            className="land-contrib-feedback-close"
+            aria-label="Dismiss contributor status"
+            onClick={() => setContribFeedback(null)}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Clearly visible list of everyone currently added to this Land */}
+      {activeParcel.contributors?.length > 0 ? (
+        <div
+          className="land-contrib-added-list"
+          data-testid="land-contributors-list"
+          style={{ display: 'flex', flexDirection: 'column', gap: 5 }}
+        >
+          <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+            Added to this land ({activeParcel.contributors.length}):
+          </div>
+          {activeParcel.contributors.map((c) => {
+            const recent = recentAddedContribs[c.contributorSub];
+            const addedDate = c.createdAt
+              ? new Date(c.createdAt).toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric'
+                })
+              : '';
             return (
-              <div key={vis.userId} className="land-mgmt-row">
+              <div
+                key={c.contributorSub}
+                className={`land-mgmt-row is-active${recent ? ' is-just-added' : ''}`}
+                data-testid="land-contributor-row"
+                data-contributor-sub={c.contributorSub}
+              >
                 <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <UserHandleBadge
                     user={{
-                      id: vis.userId,
-                      username: vis.username,
-                      avatarImage: vis.avatarImage,
-                      name: vis.name
+                      id: c.contributorSub,
+                      username: c.username,
+                      avatarImage: c.avatarImage,
+                      name: c.name,
+                      isAiPlaced: Boolean(c.isAgent)
                     }}
-                    fallback="Visitor"
+                    isAiPlaced={Boolean(c.isAgent)}
+                    fallback="Artist"
                     size="xs"
                   />
-                  <span className="badge" style={{ fontSize: 9.5 }}>
-                    {vis.isArtContributor ? '🎨 Art' : '📍 IRL'}
+                  <span className="badge teal" style={{ fontSize: 9.5 }}>
+                    ✓ Contributor
                   </span>
-                  {!hideWalletInfo && vis.walletAddress && (
+                  {recent?.notified && (
+                    <span
+                      className="badge gold"
+                      data-testid="land-contributor-notified-badge"
+                      style={{ fontSize: 9.5 }}
+                    >
+                      🔔 Notified
+                    </span>
+                  )}
+                  {addedDate && (
+                    <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                      {addedDate}
+                    </span>
+                  )}
+                  {!hideWalletInfo && c.walletAddress && (
                     <EthAddressBadge
-                      address={vis.walletAddress}
+                      address={c.walletAddress}
                       style={{ fontSize: 10.5 }}
-                      testId="land-visitor-wallet"
-                      copyTestId="land-visitor-wallet-copy-btn"
+                      testId="land-contributor-wallet"
+                      copyTestId="land-contributor-wallet-copy-btn"
                     />
                   )}
                 </div>
-                {alreadyAdded ? (
-                  <span className="badge teal" style={{ fontSize: 10 }}>
-                    Active
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-primary"
-                    disabled={busy !== ''}
-                    onClick={() => handleAddContributor({ contributorUserId: vis.userId })}
-                  >
-                    + Add
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn btn-xs btn-danger"
+                  data-testid="land-contributor-remove-btn"
+                  disabled={busy !== ''}
+                  onClick={() => handleRemoveContributor(c.contributorSub)}
+                >
+                  Remove
+                </button>
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-          No art contributors or IRL visitors yet.
+        <div
+          className="mono"
+          data-testid="land-contributors-empty"
+          style={{ fontSize: 11, color: 'var(--muted)' }}
+        >
+          No contributors added yet — search a public @username above to invite someone.
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: 6 }}>
-        <input
-          className="input"
-          value={manualContribInput}
-          onChange={(e) => setManualContribInput(e.target.value)}
-          placeholder={hideWalletInfo ? '@username or email…' : '@username, email, or 0x wallet…'}
-        />
-        <button
-          type="button"
-          className="btn btn-sm"
-          disabled={busy !== '' || !manualContribInput.trim()}
-          onClick={() => handleAddContributor({ identifier: manualContribInput.trim() })}
-        >
-          Add
-        </button>
-      </div>
-
-      {activeParcel.contributors?.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {activeParcel.contributors.map((c) => (
-            <div key={c.contributorSub} className="land-mgmt-row is-active">
+      {/* Optional 1-click quick-add suggestions from accounts that already placed art or visited IRL */}
+      {unaddedEligibleVisitors.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 2 }}>
+          <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+            Quick-add from art &amp; IRL visitors:
+          </div>
+          {unaddedEligibleVisitors.map((vis) => (
+            <div key={vis.userId} className="land-mgmt-row">
               <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <UserHandleBadge
                   user={{
-                    id: c.contributorSub,
-                    username: c.username,
-                    avatarImage: c.avatarImage,
-                    name: c.name
+                    id: vis.userId,
+                    username: vis.username,
+                    avatarImage: vis.avatarImage,
+                    name: vis.name
                   }}
-                  fallback="Artist"
+                  fallback="Visitor"
                   size="xs"
                 />
-                {!hideWalletInfo && c.walletAddress && (
+                <span className="badge" style={{ fontSize: 9.5 }}>
+                  {vis.isArtContributor ? '🎨 Art' : '📍 IRL'}
+                </span>
+                {!hideWalletInfo && vis.walletAddress && (
                   <EthAddressBadge
-                    address={c.walletAddress}
+                    address={vis.walletAddress}
                     style={{ fontSize: 10.5 }}
-                    testId="land-contributor-wallet"
-                    copyTestId="land-contributor-wallet-copy-btn"
+                    testId="land-visitor-wallet"
+                    copyTestId="land-visitor-wallet-copy-btn"
                   />
                 )}
               </div>
               <button
                 type="button"
-                className="btn btn-xs btn-danger"
+                className="btn btn-xs btn-primary"
                 disabled={busy !== ''}
-                onClick={() => handleRemoveContributor(c.contributorSub)}
+                onClick={() => handleAddContributor({ contributorUserId: vis.userId })}
               >
-                Remove
+                + Add
               </button>
             </div>
           ))}

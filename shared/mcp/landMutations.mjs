@@ -46,6 +46,7 @@ import {
 import {
   getUserMintCapacityStatus,
   notifyAfterSculpturePublished,
+  notifyLandContributorAdded,
   notifyLandMinted
 } from '../notificationService.mjs';
 import { reapAndArchiveExpiredLands } from '../landArchiveService.mjs';
@@ -755,14 +756,34 @@ export async function listLandsWithCurations(db) {
         ogPreviewSig: String(settingsMap.get(parcelId)?.og_preview_sig || ''),
         ogPreviewUpdatedAt: String(settingsMap.get(parcelId)?.og_preview_updated_at || '')
       },
-      contributorSubs: [
-        ...new Set(
-          `${lp?.contributor_subs_csv || ''},${sc?.contributor_subs_csv || ''}`
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        )
-      ],
+      ...(() => {
+        const contributorSubsList = [
+          ...new Set(
+            `${lp?.contributor_subs_csv || ''},${sc?.contributor_subs_csv || ''}`
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          )
+        ];
+        return {
+          contributorSubs: contributorSubsList,
+          contributors: contributorSubsList.map((sub) => {
+            const info = userInfoMap.get(sub);
+            const username = String(info?.username || '').trim();
+            return {
+              id: sub,
+              contributorSub: sub,
+              username,
+              avatarImage: resolveSafeUserAvatar(info?.avatarImage || ''),
+              name: resolvePublicUserHandle(
+                { id: sub, username, userNumber: info?.userNumber || 0 },
+                { fallback: 'Artist', includeAt: true }
+              ),
+              isAgent: String(sub).startsWith('agent:')
+            };
+          })
+        };
+      })(),
       chatWhitelistSubs: [
         ...new Set(
           `${lp?.chat_whitelist_subs_csv || ''},${sc?.chat_whitelist_subs_csv || ''}`
@@ -1207,6 +1228,8 @@ function formatContributorRow(row) {
     ),
     walletAddress: row.contributor_address || '',
     canEditSculptures: Boolean(row.can_edit_sculptures),
+    addedBySub: row.added_by_sub || '',
+    isAgent: String(row.contributor_sub || '').startsWith('agent:'),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -5544,9 +5567,13 @@ export async function removeLandChatWhitelistMember(db, { parcelId, userSub, use
   return { ok: true, removedSub: cleanSub, ...listRes };
 }
 
-export async function listLandContributorsAndEligible(db, { parcelId, user }) {
-  if (!user) throw new McpServiceError('Google sign-in required.', 401);
-  const parcelCtx = await checkParcelOwnership(db, { parcelId, user });
+export async function listLandContributorsAndEligible(
+  db,
+  { parcelId, user, allowAdminOverride = false }
+) {
+  if (!user && !allowAdminOverride) throw new McpServiceError('Google sign-in required.', 401);
+  const parcelCtx = await checkParcelOwnership(db, { parcelId, user, allowAdminOverride });
+  const ownerSub = String(parcelCtx.parcelRow?.first_claimant_sub || user?.id || '').trim();
   const rows = await db.all(
     `SELECT lc.*, COALESCE(u.username, '') AS contributor_username, COALESCE(u.avatar_image, '') AS contributor_avatar
      FROM land_contributors lc
@@ -5557,43 +5584,100 @@ export async function listLandContributorsAndEligible(db, { parcelId, user }) {
   );
   const eligibleVisitors = await findEligibleParcelVisitors(db, {
     parcelId: parcelCtx.parcelId,
-    ownerSub: user.id
+    ownerSub
   });
   const settings = await getLandSettingsInternal(db, parcelCtx.parcelId);
+  const landName = await getLatestParcelDisplayName(db, parcelCtx.parcelId);
   return {
     parcelId: parcelCtx.parcelId,
+    landName,
     contributors: (rows || []).map(formatContributorRow),
     eligibleVisitors,
     settings
   };
 }
 
-export async function addLandContributor(db, { parcelId, user, body }) {
-  if (!user) throw new McpServiceError('Google sign-in required.', 401);
-  const parcelCtx = await checkParcelOwnership(db, { parcelId, user });
+export async function addLandContributor(
+  db,
+  { parcelId, user, body, allowAdminOverride = false, addedByAdmin = false }
+) {
+  if (!user && !allowAdminOverride) throw new McpServiceError('Google sign-in required.', 401);
+  const parcelCtx = await checkParcelOwnership(db, { parcelId, user, allowAdminOverride });
 
   const { candidate, missingInput } = await resolveUserAccountByIdentifier(db, body);
   if (missingInput) {
     throw new McpServiceError(
-      'Select an art contributor / IRL visitor or enter @username, email, or 0x wallet address.',
+      'Search and select a public account by @username (or pick an art contributor / IRL visitor).',
       400
     );
   }
-  if (!candidate) throw new McpServiceError('Target user account was not found.', 404);
-  if (candidate.id === user.id) {
-    throw new McpServiceError('Land holder already holds full ownership on this parcel.', 400);
+  if (!candidate) {
+    const rawIdent = String(
+      body?.identifier || body?.username || body?.handle || body?.email || body?.walletAddress || ''
+    ).trim();
+    throw new McpServiceError(
+      rawIdent
+        ? `No account found matching "${rawIdent}". Search by @username to select a public account.`
+        : 'Target user account was not found.',
+      404
+    );
   }
 
-  const eligibleVisitors = await findEligibleParcelVisitors(db, {
-    parcelId: parcelCtx.parcelId,
-    ownerSub: user.id
-  });
-  if (!eligibleVisitors.some((v) => v.userId === candidate.id)) {
-    const landLabel = await getLatestParcelDisplayName(db, parcelCtx.parcelId);
-    throw new McpServiceError(
-      `Only accounts that contributed art to or visited Virtual Land "${landLabel}" in person can be added as Contributors.`,
-      403
-    );
+  const parcelOwnerSub = String(parcelCtx.parcelRow?.first_claimant_sub || '').trim();
+  const isTargetOwner =
+    (!allowAdminOverride && user?.id && candidate.id === user.id) ||
+    (parcelOwnerSub && candidate.id === parcelOwnerSub);
+  if (isTargetOwner) {
+    throw new McpServiceError('Land holder already holds full ownership on this land.', 400);
+  }
+
+  const landLabel = await getLatestParcelDisplayName(db, parcelCtx.parcelId);
+  const isPublicProfile = Number(candidate.profile_public ?? 1) !== 0;
+  if (!allowAdminOverride && !isPublicProfile) {
+    const eligibleVisitors = await findEligibleParcelVisitors(db, {
+      parcelId: parcelCtx.parcelId,
+      ownerSub: parcelOwnerSub || user?.id || ''
+    });
+    if (!eligibleVisitors.some((v) => v.userId === candidate.id)) {
+      const targetHandle = resolvePublicUserHandle(candidate, {
+        fallback: 'This account',
+        includeAt: true
+      });
+      throw new McpServiceError(
+        `${targetHandle} has a private profile and can only be added after making their profile public or interacting with "${landLabel}".`,
+        403
+      );
+    }
+  }
+
+  const targetHandle = resolvePublicUserHandle(
+    { id: candidate.id, username: candidate.username, name: candidate.name, userNumber: candidate.user_number },
+    { fallback: 'Artist', includeAt: true }
+  );
+
+  const existingRow = await db
+    .get(
+      'SELECT id FROM land_contributors WHERE parcel_id = ? AND contributor_sub = ? LIMIT 1',
+      [parcelCtx.parcelId, candidate.id]
+    )
+    .catch(() => null);
+
+  if (existingRow) {
+    const listRes = await listLandContributorsAndEligible(db, {
+      parcelId: parcelCtx.parcelId,
+      user,
+      allowAdminOverride
+    });
+    return {
+      ok: true,
+      alreadyContributor: true,
+      notified: false,
+      notificationId: '',
+      landName: landLabel,
+      message: `${targetHandle} is already a Contributor on "${landLabel}".`,
+      contributor: listRes.contributors.find((c) => c.contributorSub === candidate.id) || null,
+      ...listRes
+    };
   }
 
   const now = new Date().toISOString();
@@ -5618,39 +5702,96 @@ export async function addLandContributor(db, { parcelId, user, body }) {
       candidate.email || '',
       candidate.name || 'Artist',
       candidateAddr,
-      user.id,
+      user?.id || parcelOwnerSub || 'admin',
       now,
       now
     ]
   );
 
+  const actorHandle = user
+    ? resolvePublicUserHandle(
+        { id: user.id, username: user.username, name: user.name, userNumber: user.user_number },
+        { fallback: addedByAdmin ? 'Admin' : 'Land Holder', includeAt: true }
+      )
+    : 'Admin';
+
+  let notification = null;
+  try {
+    notification = await notifyLandContributorAdded(db, {
+      contributorSub: candidate.id,
+      parcelId: parcelCtx.parcelId,
+      landName: landLabel,
+      addedBySub: user?.id || '',
+      addedByHandle: actorHandle,
+      addedByRole: addedByAdmin ? 'admin' : 'owner',
+      canEditSculptures: true
+    });
+  } catch {
+    notification = null;
+  }
+
   const listRes = await listLandContributorsAndEligible(db, {
     parcelId: parcelCtx.parcelId,
-    user
+    user,
+    allowAdminOverride
   });
+  const notified = Boolean(notification?.id);
   return {
     ok: true,
+    alreadyContributor: false,
+    notified,
+    notificationId: notification?.id || '',
+    landName: landLabel,
+    message: notified
+      ? `Added ${targetHandle} as a Contributor on "${landLabel}" — notification sent.`
+      : `Added ${targetHandle} as a Contributor on "${landLabel}".`,
     contributor: listRes.contributors.find((c) => c.contributorSub === candidate.id) || null,
     ...listRes
   };
 }
 
-export async function removeLandContributor(db, { parcelId, contributorSub, user }) {
-  if (!user) throw new McpServiceError('Google sign-in required.', 401);
-  const parcelCtx = await checkParcelOwnership(db, { parcelId, user });
+export async function removeLandContributor(
+  db,
+  { parcelId, contributorSub, user, allowAdminOverride = false }
+) {
+  if (!user && !allowAdminOverride) throw new McpServiceError('Google sign-in required.', 401);
+  const parcelCtx = await checkParcelOwnership(db, { parcelId, user, allowAdminOverride });
   const cleanSub = String(contributorSub || '').trim();
   if (!cleanSub) throw new McpServiceError('contributorSub is required.', 400);
+
+  const prevRow = await db
+    .get(
+      `SELECT lc.*, COALESCE(u.username, '') AS contributor_username, COALESCE(u.avatar_image, '') AS contributor_avatar
+       FROM land_contributors lc
+       LEFT JOIN users u ON u.id = lc.contributor_sub
+       WHERE lc.parcel_id = ? AND lc.contributor_sub = ?
+       LIMIT 1`,
+      [parcelCtx.parcelId, cleanSub]
+    )
+    .catch(() => null);
 
   await db.run('DELETE FROM land_contributors WHERE parcel_id = ? AND contributor_sub = ?', [
     parcelCtx.parcelId,
     cleanSub
   ]);
 
+  const landLabel = await getLatestParcelDisplayName(db, parcelCtx.parcelId);
+  const removedContributor = prevRow ? formatContributorRow(prevRow) : null;
+  const removedLabel = removedContributor?.name || 'contributor';
+
   const listRes = await listLandContributorsAndEligible(db, {
     parcelId: parcelCtx.parcelId,
-    user
+    user,
+    allowAdminOverride
   });
-  return { ok: true, removedSub: cleanSub, ...listRes };
+  return {
+    ok: true,
+    removedSub: cleanSub,
+    removedContributor,
+    landName: landLabel,
+    message: `Removed ${removedLabel} from "${landLabel}".`,
+    ...listRes
+  };
 }
 
 export async function directOwnerEraseLand(db, { parcelId, user, body }) {
