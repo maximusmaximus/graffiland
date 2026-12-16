@@ -173,3 +173,88 @@ export function mergeApprovedSculptureIntoList(existingList = [], approvedSculpt
   }
   return [approvedSculpture, ...base];
 }
+
+/**
+ * Determines whether the desktop user is currently inside a full-screen view
+ * (e.g., expanded Land showcase, expanded Manage Land, expanded Notifications,
+ * expanded Sculpture/Profile/Sidebar window, or minimized-sidebar full-screen map).
+ *
+ * @param {{
+ *   desktopWinState?: any,
+ *   openWindows?: Array<{ id: string, defaultExpanded?: boolean, blocksMap?: boolean }>,
+ *   isWindowMinimizedFn?: (state: any, id: string) => boolean,
+ *   isWindowExpandedFn?: (state: any, id: string, defaultExpanded?: boolean) => boolean,
+ *   sidebarMinimized?: boolean
+ * }} params
+ * @returns {boolean}
+ */
+export function isDesktopInFullscreenView({
+  desktopWinState = null,
+  openWindows = [],
+  isWindowMinimizedFn = null,
+  isWindowExpandedFn = null,
+  sidebarMinimized = false
+} = {}) {
+  const isMin = (id) =>
+    typeof isWindowMinimizedFn === 'function' ? Boolean(isWindowMinimizedFn(desktopWinState, id)) : false;
+  const isExp = (id, defExp = false) =>
+    typeof isWindowExpandedFn === 'function'
+      ? Boolean(isWindowExpandedFn(desktopWinState, id, defExp))
+      : Boolean(defExp);
+
+  const visibleWindows = (Array.isArray(openWindows) ? openWindows : []).filter(
+    (w) => w?.id && !isMin(w.id)
+  );
+  if (visibleWindows.some((w) => isExp(w.id, Boolean(w.defaultExpanded)))) {
+    return true;
+  }
+
+  // Full-screen main 3D desktop map when the Browse sidebar is docked/minimized
+  // and no non-expanded floating modal is blocking the map.
+  if (sidebarMinimized && !visibleWindows.some((w) => w.blocksMap)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Decides whether approving an item on Desktop should immediately move the full-screen
+ * view to the approved Land and focus directly on the approved item on that Land.
+ *
+ * Rule: Move to that land and focus the approved item when:
+ *  - The approval succeeded (`type === 'approved'`) and navigation isn't skipped,
+ *  - There is only one thing to approve (not a multi-item batch, and 0 pending approvals remain),
+ *  - The desktop user is currently in a full-screen view.
+ *
+ * @param {{
+ *   type?: string,
+ *   isBatch?: boolean,
+ *   batchCount?: number,
+ *   remainingPendingCount?: number | null,
+ *   inFullscreenView?: boolean,
+ *   skipLandNavigate?: boolean
+ * }} params
+ * @returns {{ shouldMoveToLandAndItem: boolean, shouldCloseNotifications: boolean }}
+ */
+export function shouldFocusApprovedItemOnDesktop({
+  type = '',
+  isBatch = false,
+  batchCount = 0,
+  remainingPendingCount = null,
+  inFullscreenView = false,
+  skipLandNavigate = false
+} = {}) {
+  const isApproved = type === 'approved';
+  const remaining =
+    remainingPendingCount === null || remainingPendingCount === undefined
+      ? null
+      : Math.max(0, Number(remainingPendingCount));
+  const isSingleApproval =
+    isApproved &&
+    (!isBatch || Number(batchCount || 0) <= 1) &&
+    remaining === 0;
+  return {
+    shouldMoveToLandAndItem: Boolean(!skipLandNavigate && isSingleApproval && inFullscreenView),
+    shouldCloseNotifications: Boolean(isApproved && remaining === 0)
+  };
+}
