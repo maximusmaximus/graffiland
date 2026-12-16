@@ -2103,9 +2103,11 @@ function useNotificationEngine({
       if (!suppressNotice) {
         setApprovalNotice({
           text: msg,
+          title,
           parcelId: targetParcelId,
           landTitle: targetLandTitle,
           sculptureId: targetSculptureId,
+          remainingPendingCount,
           isApproved: true
         });
         const goLandItem = targetParcelId
@@ -2114,13 +2116,15 @@ function useNotificationEngine({
               isSyntheticPending: !executedNotifId,
               parcelId: targetParcelId,
               sculptureId: targetSculptureId,
+              focusApprovedItem: Boolean(targetSculptureId),
               actionType: 'open_land',
               actionLabel: 'Land',
               meta: {
                 parcelId: targetParcelId,
                 parcelUrl: `?parcel=${encodeURIComponent(targetParcelId)}`,
                 sculptureId: targetSculptureId,
-                landTitle: targetLandTitle
+                landTitle: targetLandTitle,
+                focusApprovedItem: Boolean(targetSculptureId)
               }
             }
           : null;
@@ -5410,12 +5414,64 @@ function useNotificationEngine({
                       ? `Copied ${approvalNotice.batchShareCount} links!`
                       : 'Copied link!';
                     const showGoBtn = Boolean(approvalNotice.parcelId);
+                    const showJumpItemBtn = Boolean(
+                      !isMultiBatch &&
+                        approvalNotice.parcelId &&
+                        approvalNotice.sculptureId &&
+                        Number(approvalNotice.remainingPendingCount || 0) > 0
+                    );
                     const showCopyBtn = Boolean(copyPayload);
+                    const jumpToApprovedPayload = {
+                      id: '',
+                      isSyntheticPending: true,
+                      parcelId: approvalNotice.parcelId,
+                      sculptureId: approvalNotice.sculptureId || '',
+                      focusApprovedItem: Boolean(approvalNotice.sculptureId),
+                      actionType: 'open_land',
+                      actionLabel: showJumpItemBtn ? 'Jump to item' : 'Land',
+                      meta: {
+                        parcelId: approvalNotice.parcelId,
+                        parcelUrl: `?parcel=${encodeURIComponent(approvalNotice.parcelId)}`,
+                        sculptureId: approvalNotice.sculptureId || '',
+                        landTitle: approvalNotice.landTitle || '',
+                        focusApprovedItem: Boolean(approvalNotice.sculptureId)
+                      }
+                    };
                     return (
                       <span
-                        className={showGoBtn && showCopyBtn ? 'notif-action-pair' : undefined}
+                        className={
+                          showGoBtn || showJumpItemBtn || showCopyBtn
+                            ? 'notif-action-pair'
+                            : undefined
+                        }
                         data-testid="notif-approved-land-action-pair"
                       >
+                        {showJumpItemBtn && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary notif-approved-jump-item-btn"
+                            data-testid="notif-approved-jump-item-btn"
+                            aria-label={
+                              approvalNotice.title
+                                ? `Jump to approved item: ${approvalNotice.title}`
+                                : 'Jump to approved item'
+                            }
+                            title={
+                              approvalNotice.landTitle
+                                ? `Jump to item on ${approvalNotice.landTitle}`
+                                : 'Jump to item'
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleNotificationAction(jumpToApprovedPayload, {
+                                actionType: 'open_land',
+                                focusApprovedItem: true
+                              });
+                            }}
+                          >
+                            <XeroIcon emoji="🎯" size={13} alt="" /> Jump to item
+                          </button>
+                        )}
                         {showGoBtn && (
                           <button
                             type="button"
@@ -5433,23 +5489,9 @@ function useNotificationEngine({
                             }
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleNotificationAction(
-                                {
-                                  id: '',
-                                  isSyntheticPending: true,
-                                  parcelId: approvalNotice.parcelId,
-                                  sculptureId: approvalNotice.sculptureId || '',
-                                  actionType: 'open_land',
-                                  actionLabel: 'Land',
-                                  meta: {
-                                    parcelId: approvalNotice.parcelId,
-                                    parcelUrl: `?parcel=${encodeURIComponent(approvalNotice.parcelId)}`,
-                                    sculptureId: approvalNotice.sculptureId || '',
-                                    landTitle: approvalNotice.landTitle || ''
-                                  }
-                                },
-                                { actionType: 'open_land' }
-                              );
+                              handleNotificationAction(jumpToApprovedPayload, {
+                                actionType: 'open_land'
+                              });
                             }}
                           >
                             <XeroIcon emoji="🗺️" size={16} alt="Go to Land" />

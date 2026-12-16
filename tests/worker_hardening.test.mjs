@@ -85,7 +85,10 @@ describe('Worker hardening', () => {
     assert.match(res.headers.get('Content-Security-Policy'), /sandbox/);
   });
 
-  test('agent challenge endpoint is rate limited per IP', async () => {
+  test('agent challenge endpoint is rate limited per IP', async (t) => {
+    // Freeze Date.now() to a deterministic mid-minute timestamp so 102 sequential
+    // requests never straddle a 60s fixed-window bucket rollover in CI.
+    t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1, 12, 0, 15) });
     const env = makeEnv();
     let last;
     for (let i = 0; i < 102; i++) {
@@ -99,6 +102,18 @@ describe('Worker hardening', () => {
       );
     }
     assert.equal(last.status, 429);
+
+    // Advancing past the 60s window opens a fresh bucket cleanly.
+    t.mock.timers.tick(60_000);
+    const afterReset = await worker.fetch(
+      req('/api/agents/challenge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.9' },
+        body: JSON.stringify({ walletAddress: '0x000000000000000000000000000000000000dEaD' })
+      }),
+      env
+    );
+    assert.equal(afterReset.status, 200);
   });
 
   test('model URL host blocklist covers loopback, private, metadata and encoded forms', () => {

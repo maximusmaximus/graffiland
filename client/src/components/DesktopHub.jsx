@@ -2003,7 +2003,9 @@ export default function DesktopHub({
             ? {
                 ...prev,
                 sculptures: mergeApprovedSculptureIntoList(prev.sculptures || [], outcome.sculpture),
-                approvalNotice: outcome.notice || prev.approvalNotice
+                approvalNotice: outcome.notice
+                  ? { ...outcome.notice, remainingPendingCount: effectiveRemaining }
+                  : prev.approvalNotice
               }
             : prev
         );
@@ -2656,12 +2658,28 @@ export default function DesktopHub({
         openDesktopLandManagement(item.parcelId);
       }
     } else if (item.actionType === 'open_land' && item.parcelId) {
-      dismissOverlaysForNotification();
+      const targetSculptureId = String(item.sculptureId || item.meta?.sculptureId || '').trim();
+      const wantsItemFocus = Boolean(
+        targetSculptureId && (item.focusApprovedItem || item.meta?.focusApprovedItem)
+      );
       const localParcel =
         (parcels || []).find(
           (p) => String(p.parcelId || '').toUpperCase() === String(item.parcelId).toUpperCase()
-        ) || { parcelId: item.parcelId };
-      openLandShowcase(localParcel);
+        ) || {
+          parcelId: item.parcelId,
+          customName: item.meta?.landTitle || ''
+        };
+      if (wantsItemFocus) {
+        dismissBlockingOverlaysForApprovedLandFocus();
+        setExpandedDesktopWin('plot', true);
+        openLandShowcase(localParcel, {
+          focusSculptureId: targetSculptureId,
+          focusSculptureKey: `jump-approved:${targetSculptureId}:${Date.now()}`
+        });
+      } else {
+        dismissOverlaysForNotification();
+        openLandShowcase(localParcel);
+      }
     }
   }
 
@@ -6181,6 +6199,19 @@ export default function DesktopHub({
             refreshMyLands();
             refreshPairingAndApprovals();
             setNotifRefreshSignal((n) => n + 1);
+          }}
+          onJumpToApprovedItem={({ parcelId: jumpPid = '', sculptureId: jumpScId = '', landTitle = '' } = {}) => {
+            if (!jumpPid) return;
+            const localParcel =
+              (parcels || []).find(
+                (p) => String(p.parcelId || '').toUpperCase() === String(jumpPid).toUpperCase()
+              ) || { parcelId: jumpPid, customName: landTitle };
+            dismissBlockingOverlaysForApprovedLandFocus();
+            setExpandedDesktopWin('plot', true);
+            openLandShowcase(localParcel, {
+              focusSculptureId: jumpScId,
+              focusSculptureKey: jumpScId ? `jump-approved:${jumpScId}:${Date.now()}` : ''
+            });
           }}
           onActiveTargetChange={setPlotActiveTarget}
           onClose={() => {
