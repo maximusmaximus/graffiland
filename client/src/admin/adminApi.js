@@ -240,6 +240,20 @@ export const adminApi = {
     }),
   purgeLandOg: (parcelId) =>
     adminFetch(`/api/admin/v2/lands/${encodeURIComponent(parcelId)}/purge-og`, { method: 'POST' }),
+  listLandContributors: (parcelId) =>
+    adminFetch(`/api/admin/v2/lands/${encodeURIComponent(parcelId)}/contributors`),
+  addLandContributor: (parcelId, payload) =>
+    adminFetch(`/api/admin/v2/lands/${encodeURIComponent(parcelId)}/contributors`, {
+      method: 'POST',
+      body: payload
+    }),
+  removeLandContributor: (parcelId, contributorSub, reason = '') => {
+    const q = reason ? `?reason=${encodeURIComponent(reason)}` : '';
+    return adminFetch(
+      `/api/admin/v2/lands/${encodeURIComponent(parcelId)}/contributors/${encodeURIComponent(contributorSub)}${q}`,
+      { method: 'DELETE' }
+    );
+  },
   listSculptures: () => adminFetch('/api/admin/sculptures'),
   setSculptureVisibility: (id, hidden, reason = '') =>
     adminFetch(`/api/admin/sculptures/${encodeURIComponent(id)}/visibility`, {

@@ -429,11 +429,11 @@ test('PR5-SEC-4: Full-delegation DAO blocks original holder bypass, remote prese
   );
 });
 
-test('PR5-SPEC-5: /primitives.md Open Spec, Discovery, CLI & WebMCP bridge achieve full 68-tool parity', async () => {
+test('PR5-SPEC-5: /primitives.md Open Spec, Discovery, CLI & WebMCP bridge achieve full 69-tool parity', async () => {
   assert.equal(
     MCP_TOOLS.length,
-    68,
-    'Expected 68 total MCP tools (34 baseline + 22 framework + 4 public status + 4 starred lands + 4 land/object/activity intelligence)'
+    69,
+    'Expected 69 total MCP tools (34 baseline + 22 framework + 4 public status + 4 starred lands + 4 land/object/activity intelligence + 1 land contributors)'
   );
   assert.equal(ROLE_MATRIX.length, 4, 'Explicit 4-role matrix required');
 

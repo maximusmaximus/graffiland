@@ -96,7 +96,7 @@ SPRAY.LAND adapts automatically to your device and hardware capabilities:
 - **3D Artwork Inspector & Post-Mint `+` Modal**: Click any published artwork or land to open the interactive 3D viewer with **elbow leader-line callouts** pointing to each work on the parcel, metadata inspection, `.glb` export, and Land Deed / Marketplace actions. Minted parcels display a **`+`** button to copy an **AI Agent Prompt**, **Search to Add** from the 9,000+ 3D catalog, or **Add Manually** (`.glb`, `.gltf`, `.obj`, `.stl`, `.ply`).
 - **QR Pair Workbench, Land Management, Chat & Admin**:
   - **Pair (`🔗`)**: Scan a desktop QR code from mobile to stream live 3D brushstrokes over `PairCoordinator` WebSockets or generate robust `GLP-XXXX-XXXX-XXXX-XXXX` agent pairing codes.
-  - **Manage Land**: Edit Land name/description/OG share previews, set a custom **Chat Name** (defaults to `<Land Name> Chat`), toggle `❄️ Freeze Land`, configure **Encrypted Location Chat** (`open` / `contributors` / `whitelist` / `off` + `Paired Agentic Users`), manage IRL contributors, tune auto/custom ORB + WebAuthn Passkey security, or inspect revision history & 1-click rollback.
+  - **Manage Land**: Edit Land name/description/OG share previews, set a custom **Chat Name** (defaults to `<Land Name> Chat`), toggle `❄️ Freeze Land`, configure **Encrypted Location Chat** (`open` / `contributors` / `whitelist` / `off` + `Paired Agentic Users`), search public `@username` accounts to add/remove **Land Contributors** with inline validation & automatic added-user notifications (plus Land View & Profile visibility), tune auto/custom ORB + WebAuthn Passkey security, or inspect revision history & 1-click rollback.
   - **Profile ⚙️ Settings**: Manage `@username`, public/private profile toggle, measurement units (`ft`/`m`), 6-DoF WebXR setting, wallet/Passkey export, and **📊 Diagnostic Telemetry** opt-out.
   - **Admin Panel (`🛡️`)**: Moderation queue, operational quota health, R2 media offload, and the 14-day **Client Sensor & Activation Funnel** (calibration lock %, median lock time, drop-off by blocking sensor, and top `"i"` help-friction taps).
 
@@ -141,7 +141,7 @@ SPRAY.LAND is **agent-native** (full **IsItAgentReady** discovery, Markdown nego
 | **Scouting & Land Claims** | `scout_lands`, `claim_land`, `list_my_lands`, `get_land`, `get_land_telemetry`, `get_parcel_share_link` |
 | **3D Catalog & Models (13,000+ Assets)** | `search_3d_catalog` (`kenney`, `quaternius`, `nasa`, `khronos`, `pixels`, `xeroemoji`), `validate_3d_model_url`, `load_3d_model_on_land` |
 | **Voxel & Batch Building** | `generate_voxel_prefab` (`plinth`, `arch`, `totem`, `pyramid`, `beacon`), `put_sculpture_on_land`, `batch_build_land`, `update_land_sculpture`, `rollback_sculpture_revision`, `delete_land_sculpture` |
-| **Land Curation, Settings & Chat** | `update_land_parcel`, `update_land_volume`, `update_land_settings` (freeze, requireApproval, chatAccessMode, chatAllowAgents, allowAgentErase), `set_sculpture_visibility`, `manage_land_chat_whitelist`, `land_chat`, `erase_land` |
+| **Land Curation, Settings & Chat** | `update_land_parcel`, `update_land_volume`, `update_land_settings` (freeze, requireApproval, chatAccessMode, chatAllowAgents, allowAgentErase), `set_sculpture_visibility`, `manage_land_contributors`, `manage_land_chat_whitelist`, `land_chat`, `erase_land` |
 | **Quests, Deeds & Marketplace** | `create_art_quest`, `get_land_deed`, `transfer_land_deed`, `list_land_for_sale`, `buy_land_deed` |
 | **Two-Way Signing** | `list_pending_signatures`, `sign_and_execute_pending` |
 

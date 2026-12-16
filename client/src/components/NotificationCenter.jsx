@@ -3681,6 +3681,8 @@ function useNotificationEngine({
                 '🔗'
               ) : item.meta?.approvedAndMinted ? (
                 '✨'
+              ) : item.meta?.eventType === 'contributor_added' ? (
+                '🤝'
               ) : item.meta?.landMinted ? (
                 '🗺️'
               ) : (

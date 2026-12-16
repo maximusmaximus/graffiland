@@ -61,3 +61,10 @@ Follow **reusable policies** (`/access/policies` — avoid legacy inline app-sco
    npx wrangler secret put BASIN_PIPELINE_TOKEN --config worker/wrangler.toml
    ```
 3. The Worker will automatically stream unexported `user_action_events` in 500-row JSON batches, stamp `basin_exported_at`, and keep an extra 30-day buffer if the pipeline is temporarily unreachable. You can also trigger manual flushes from **Action Stream → 🌊 Flush to Basin**.
+
+## 7. Land Contributors Management & Audit Flow
+Operators with `admin:lands:read` and `admin:lands:write` can inspect and manage Contributors on any Virtual Land directly inside **Lands & Moderation → Lands**:
+- **Search & Filter**: Filter lands by `has_contributors` or search by contributor `@username` in the Lands table (`GET /api/admin/v2/lands?filter=has_contributors`).
+- **Contributors Slide-Over Drawer**: Click **🤝 N** or **Contributors** on any land row to view all added Contributors (`GET /api/admin/v2/lands/:parcelId/contributors`), search public accounts (`GET /api/admin/v2/users`), add a Contributor with immediate validation & automatic user notification (`POST /api/admin/v2/lands/:parcelId/contributors`), or remove a Contributor (`DELETE /api/admin/v2/lands/:parcelId/contributors/:contributorSub`).
+- **Users 360° Visibility**: Opening any user dossier (`GET /api/admin/v2/users/:id`) displays a **🤝 Contributor On** card listing every land that user has been added to.
+- **Tamper-Evident Audit & Action Stream**: Every contributor addition or removal records both a hash-chained `admin_audit_log` entry (`land:contributor_add` / `land:contributor_remove`) and a `user_action_events` event (`land.contributor_add` / `land.contributor_remove`) exportable via CSV.

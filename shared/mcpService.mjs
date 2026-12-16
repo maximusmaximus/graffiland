@@ -47,7 +47,11 @@ import {
 } from './catalogSearchService.mjs';
 import { buildParcelShareUrl, slugifyLandTitle } from './landVolume.mjs';
 import { buildPublicProfileUrl } from './profileRules.mjs';
-import { getPublicProfile, updateUserProfile } from './profileService.mjs';
+import {
+  getPublicProfile,
+  searchPublicAccounts,
+  updateUserProfile
+} from './profileService.mjs';
 import {
   McpServiceError,
   checkParcelOwnership,
@@ -431,6 +435,7 @@ export async function handleMcpJsonRpc(
       delete_land_sculpture: 'social_write',
       set_sculpture_visibility: 'social_write',
       manage_land_chat_whitelist: 'social_write',
+      manage_land_contributors: 'social_write',
       rollback_sculpture_revision: 'social_write',
       erase_land: 'social_write',
       sign_and_execute_pending: 'social_write',
@@ -1243,6 +1248,53 @@ export async function handleMcpJsonRpc(
         });
       } else {
         toolResult = await listLandChatWhitelist(db, {
+          parcelId: args.parcelId,
+          user: ownerUser
+        });
+      }
+    } else if (toolName === 'manage_land_contributors') {
+      const action = String(args.action || 'list').trim().toLowerCase();
+      if (action === 'search') {
+        toolResult = await searchPublicAccounts(db, {
+          query: String(args.query || args.username || ''),
+          parcelId: args.parcelId,
+          excludeUserId: ownerUser?.id || '',
+          limit: 12
+        });
+      } else if (action === 'add') {
+        toolResult = await addLandContributor(db, {
+          parcelId: args.parcelId,
+          user: ownerUser,
+          body: {
+            contributorUserId: args.userId,
+            username: args.username,
+            email: args.email,
+            walletAddress: args.walletAddress
+          }
+        });
+      } else if (action === 'remove') {
+        let removeSub = String(args.userId || '').trim();
+        if (!removeSub) {
+          const currentList = await listLandContributorsAndEligible(db, {
+            parcelId: args.parcelId,
+            user: ownerUser
+          });
+          const cleanHandle = String(args.username || '').replace(/^@+/, '').trim().toLowerCase();
+          const cleanWallet = String(args.walletAddress || '').trim().toLowerCase();
+          const match = (currentList.contributors || []).find(
+            (c) =>
+              (cleanHandle && c.username?.toLowerCase() === cleanHandle) ||
+              (cleanWallet && c.walletAddress?.toLowerCase() === cleanWallet)
+          );
+          removeSub = match?.contributorSub || '';
+        }
+        toolResult = await removeLandContributor(db, {
+          parcelId: args.parcelId,
+          contributorSub: removeSub,
+          user: ownerUser
+        });
+      } else {
+        toolResult = await listLandContributorsAndEligible(db, {
           parcelId: args.parcelId,
           user: ownerUser
         });

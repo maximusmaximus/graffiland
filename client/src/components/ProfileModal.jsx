@@ -255,6 +255,10 @@ export default function ProfileModal({
     [data?.stats]
   );
   const lands = useMemo(() => data?.lands || [], [data?.lands]);
+  const contributedLands = useMemo(
+    () => (Array.isArray(data?.contributedLands) ? data.contributedLands : []),
+    [data?.contributedLands]
+  );
   const starredLands = useMemo(
     () => (Array.isArray(data?.starredLands) ? data.starredLands : []),
     [data?.starredLands]
@@ -2961,118 +2965,189 @@ export default function ProfileModal({
             {/* Tab 1: Lands with Public Links */}
             {activeTab === 'lands' && (
               <div className="profile-section-list" data-testid="profile-lands-list">
-                {lands.length === 0 ? (
+                {lands.length === 0 && contributedLands.length === 0 ? (
                   <div className="profile-empty-box">No Lands created by this account yet.</div>
                 ) : (
-                  lands.map((land) => {
-                    const landUrl = resolveLandUrl(land);
-                    const dims = formatLandDimensions(land, unitSystem);
-                    const exp = formatLandExpiration(land);
-                    return (
-                      <div key={land.parcelId} className="profile-item-card" data-testid="profile-land-item">
-                        <div className="profile-item-head">
-                          <div style={{ minWidth: 0 }}>
-                            <div className="profile-item-title">
-                              {resolveLandDisplayName(land, { defaultName: 'Land' })}
+                  <>
+                    {lands.map((land) => {
+                      const landUrl = resolveLandUrl(land);
+                      const dims = formatLandDimensions(land, unitSystem);
+                      const exp = formatLandExpiration(land);
+                      return (
+                        <div key={land.parcelId} className="profile-item-card" data-testid="profile-land-item">
+                          <div className="profile-item-head">
+                            <div style={{ minWidth: 0 }}>
+                              <div className="profile-item-title">
+                                {resolveLandDisplayName(land, { defaultName: 'Land' })}
+                              </div>
                             </div>
-                          </div>
-                          {exp.state !== 'permanent' && (
-                            <span className="land-preview-timer-group">
-                              <span
-                                className={`badge ${exp.urgent ? 'danger' : 'is-needs-human-art'}`}
-                                style={{ fontSize: 10 }}
-                              >
-                                ⏱️ {exp.badgeText}
+                            {exp.state !== 'permanent' && (
+                              <span className="land-preview-timer-group">
+                                <span
+                                  className={`badge ${exp.urgent ? 'danger' : 'is-needs-human-art'}`}
+                                  style={{ fontSize: 10 }}
+                                >
+                                  ⏱️ {exp.badgeText}
+                                </span>
+                                <InfoTip title="What This Countdown Means" mode="popover" align="right">
+                                  {exp.detailText}. Visit this land in person on{' '}
+                                  <strong>Mobile AR</strong> and place 3D artwork to make it permanent
+                                  (turns from <strong>Amber</strong> to <strong>Neon Pink</strong>).
+                                </InfoTip>
                               </span>
-                              <InfoTip title="What This Countdown Means" mode="popover" align="right">
-                                {exp.detailText}. Visit this land in person on{' '}
-                                <strong>Mobile AR</strong> and place 3D artwork to make it permanent
-                                (turns from <strong>Amber</strong> to <strong>Neon Pink</strong>).
-                              </InfoTip>
-                            </span>
-                          )}
-                        </div>
-                        {land.description && (
-                          <div className="profile-item-desc">{land.description}</div>
-                        )}
-                        <div className="profile-item-chips">
-                          {land.landDeed?.tokenId ? (
-                            <span
-                              className="mobile-sc-chip"
-                              data-testid="profile-land-deed-badge"
-                            >
-                              🏷️ Deed #{land.landDeed.tokenId}
-                            </span>
-                          ) : null}
-                          {land.activeLandListing ? (
-                            <span
-                              className="badge gold"
-                              style={{ fontSize: 10 }}
-                              data-testid="profile-land-forsale-badge"
-                            >
-                              💎 For Sale · {land.activeLandListing.priceEth} ETH
-                            </span>
-                          ) : null}
-                          {dims && <span className="mobile-sc-chip">📐 {dims}</span>}
-                          <span className="mobile-sc-chip">
-                            🎨 {land.sculptureCount} sculpture{land.sculptureCount === 1 ? '' : 's'}
-                          </span>
-                          {land.frozen && <span className="mobile-sc-chip">❄️ Frozen</span>}
-                        </div>
-                        <div className="profile-item-actions">
-                          <a
-                            className="btn btn-xs profile-public-link-btn is-icon-only-link"
-                            href={landUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            data-testid="profile-land-public-link"
-                            aria-label="Open public land link"
-                            title="Open public land link"
-                          >
-                            ↗
-                          </a>
-                          <button
-                            type="button"
-                            className={`btn btn-xs notif-copy-link-btn ${
-                              copiedKey === `land-${land.parcelId}` ? 'is-copy-confirmed' : ''
-                            }`.trim()}
-                            data-testid="profile-land-copy-link-btn"
-                            aria-label="Copy land link"
-                            title={copiedKey === `land-${land.parcelId}` ? 'Copied!' : 'Copy land link'}
-                            onClick={() => handleCopyUrl(`land-${land.parcelId}`, landUrl, 'land link')}
-                          >
-                            {copiedKey === `land-${land.parcelId}` ? (
-                              '✓'
-                            ) : (
-                              <XeroIcon emoji="🔗" size={12} alt="Copy land link" />
                             )}
-                          </button>
-                          {land.googleMapsUrl && (
+                          </div>
+                          {land.description && (
+                            <div className="profile-item-desc">{land.description}</div>
+                          )}
+                          <div className="profile-item-chips">
+                            {land.landDeed?.tokenId ? (
+                              <span
+                                className="mobile-sc-chip"
+                                data-testid="profile-land-deed-badge"
+                              >
+                                🏷️ Deed #{land.landDeed.tokenId}
+                              </span>
+                            ) : null}
+                            {land.activeLandListing ? (
+                              <span
+                                className="badge gold"
+                                style={{ fontSize: 10 }}
+                                data-testid="profile-land-forsale-badge"
+                              >
+                                💎 For Sale · {land.activeLandListing.priceEth} ETH
+                              </span>
+                            ) : null}
+                            {dims && <span className="mobile-sc-chip">📐 {dims}</span>}
+                            <span className="mobile-sc-chip">
+                              🎨 {land.sculptureCount} sculpture{land.sculptureCount === 1 ? '' : 's'}
+                            </span>
+                            {land.frozen && <span className="mobile-sc-chip">❄️ Frozen</span>}
+                          </div>
+                          <div className="profile-item-actions">
                             <a
-                              className="btn btn-xs"
-                              href={land.googleMapsUrl}
+                              className="btn btn-xs profile-public-link-btn is-icon-only-link"
+                              href={landUrl}
                               target="_blank"
                               rel="noreferrer"
+                              data-testid="profile-land-public-link"
+                              aria-label="Open public land link"
+                              title="Open public land link"
                             >
-                              <XeroIcon emoji="🧭" size={11} /> Navigate
+                              ↗
                             </a>
-                          )}
-                          {onOpenLand && (
                             <button
                               type="button"
-                              className="btn btn-xs btn-primary"
-                              onClick={() => {
-                                onClose?.();
-                                onOpenLand(land);
-                              }}
+                              className={`btn btn-xs notif-copy-link-btn ${
+                                copiedKey === `land-${land.parcelId}` ? 'is-copy-confirmed' : ''
+                              }`.trim()}
+                              data-testid="profile-land-copy-link-btn"
+                              aria-label="Copy land link"
+                              title={copiedKey === `land-${land.parcelId}` ? 'Copied!' : 'Copy land link'}
+                              onClick={() => handleCopyUrl(`land-${land.parcelId}`, landUrl, 'land link')}
                             >
-                              <XeroIcon emoji="📍" size={11} /> View
+                              {copiedKey === `land-${land.parcelId}` ? (
+                                '✓'
+                              ) : (
+                                <XeroIcon emoji="🔗" size={12} alt="Copy land link" />
+                              )}
                             </button>
-                          )}
+                            {land.googleMapsUrl && (
+                              <a
+                                className="btn btn-xs"
+                                href={land.googleMapsUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                <XeroIcon emoji="🧭" size={11} /> Navigate
+                              </a>
+                            )}
+                            {onOpenLand && (
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-primary"
+                                onClick={() => {
+                                  onClose?.();
+                                  onOpenLand(land);
+                                }}
+                              >
+                                <XeroIcon emoji="📍" size={11} /> View
+                              </button>
+                            )}
+                          </div>
                         </div>
+                      );
+                    })}
+
+                    {contributedLands.length > 0 && (
+                      <div
+                        className="profile-contributed-section"
+                        data-testid="profile-contributed-lands-list"
+                      >
+                        <div className="profile-subsection-head">
+                          <XeroIcon emoji="🤝" size={13} />
+                          <strong>Contributor On ({contributedLands.length})</strong>
+                        </div>
+                        {contributedLands.map((land) => {
+                          const landUrl = resolveLandUrl(land);
+                          return (
+                            <div
+                              key={`contrib-${land.parcelId}`}
+                              className="profile-item-card is-contributed-land"
+                              data-testid="profile-contributed-land-item"
+                            >
+                              <div className="profile-item-head">
+                                <div style={{ minWidth: 0 }}>
+                                  <div className="profile-item-title">
+                                    {resolveLandDisplayName(land, { defaultName: 'Land' })}
+                                  </div>
+                                </div>
+                                <span className="badge teal" style={{ fontSize: 10 }}>
+                                  🤝 Contributor
+                                </span>
+                              </div>
+                              {land.description && (
+                                <div className="profile-item-desc">{land.description}</div>
+                              )}
+                              <div className="profile-item-chips">
+                                {land.ownerHandle && (
+                                  <span className="mobile-sc-chip">Owner: {land.ownerHandle}</span>
+                                )}
+                                <span className="mobile-sc-chip">
+                                  🎨 {land.sculptureCount} sculpture{land.sculptureCount === 1 ? '' : 's'}
+                                </span>
+                                {land.frozen && <span className="mobile-sc-chip">❄️ Frozen</span>}
+                              </div>
+                              <div className="profile-item-actions">
+                                <a
+                                  className="btn btn-xs profile-public-link-btn is-icon-only-link"
+                                  href={landUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  aria-label="Open contributed land link"
+                                  title="Open contributed land link"
+                                >
+                                  ↗
+                                </a>
+                                {onOpenLand && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-xs btn-primary"
+                                    onClick={() => {
+                                      onClose?.();
+                                      onOpenLand(land);
+                                    }}
+                                  >
+                                    <XeroIcon emoji="📍" size={11} /> Visit Land
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })
+                    )}
+                  </>
                 )}
               </div>
             )}

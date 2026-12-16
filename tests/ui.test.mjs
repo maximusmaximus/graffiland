@@ -1246,7 +1246,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       RTL.fireEvent.click(view.getByRole('button', { name: /Info: Freeze Land/i }));
       assert.ok(view.getByRole('tooltip').textContent.includes('Blocks all new sculptures'));
       RTL.fireEvent.click(view.getByRole('button', { name: /Info: How Contributors Work/i }));
-      assert.ok(view.getByRole('tooltip').textContent.includes('physically visited'));
+      assert.ok(view.getByRole('tooltip').textContent.includes('public account'));
+      assert.ok(view.getByRole('tooltip').textContent.includes('notified automatically'));
 
       // Type :fire: and :art: into Land Name & Land Description and save
       RTL.fireEvent.change(view.getByLabelText('Land Name'), {

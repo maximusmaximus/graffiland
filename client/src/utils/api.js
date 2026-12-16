@@ -759,6 +759,14 @@ export const api = {
     }),
   listLandContributors: (parcelId) =>
     request(`/api/lands/${encodeURIComponent(parcelId)}/contributors`),
+  searchPublicProfiles: (q, { parcelId = '', limit = 10, includeSelf = false } = {}) => {
+    const params = new URLSearchParams();
+    if (q) params.set('q', String(q));
+    if (parcelId) params.set('parcelId', String(parcelId));
+    if (limit) params.set('limit', String(limit));
+    if (includeSelf) params.set('includeSelf', '1');
+    return request(`/api/profiles/search?${params.toString()}`);
+  },
   addLandContributor: (parcelId, payload) =>
     request(`/api/lands/${encodeURIComponent(parcelId)}/contributors`, {
       method: 'POST',

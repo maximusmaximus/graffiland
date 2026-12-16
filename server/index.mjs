@@ -123,6 +123,7 @@ import {
   checkUsernameAvailability,
   getPublicProfile,
   recordUserTriedFeatures,
+  searchPublicAccounts,
   updateUserProfile
 } from '../shared/profileService.mjs';
 import {
@@ -1175,6 +1176,22 @@ export function createAppServer(serverOptions = {}) {
   app.post('/api/lands/:parcelId/star', requireAuth, handleStarParcelPost);
   app.patch('/api/lands/:parcelId/star', requireAuth, handleStarParcelPatch);
   app.delete('/api/lands/:parcelId/star', requireAuth, handleStarParcelDelete);
+
+  app.get('/api/profiles/search', requireAuth, async (req, res) => {
+    try {
+      const result = await searchPublicAccounts(chatDb, {
+        query: String(req.query?.q || ''),
+        parcelId: String(req.query?.parcelId || ''),
+        excludeUserId: req.query?.includeSelf === '1' ? '' : req.user.id,
+        limit: Number(req.query?.limit || 12)
+      });
+      res.json(result);
+    } catch (err) {
+      res
+        .status(err?.statusCode || 400)
+        .json({ error: err?.message || 'Could not search public accounts' });
+    }
+  });
 
   app.get('/api/profiles/:handle/starred-lands', async (req, res) => {
     try {
@@ -4516,7 +4533,16 @@ export function createAppServer(serverOptions = {}) {
         duplicatePayload: (req) => [
           req.params.parcelId,
           'add_contributor',
-          String(req.body?.contributorSub || req.body?.identifier || req.body?.walletAddress || '')
+          String(
+            req.body?.contributorUserId ||
+              req.body?.userId ||
+              req.body?.contributorSub ||
+              req.body?.username ||
+              req.body?.identifier ||
+              req.body?.email ||
+              req.body?.walletAddress ||
+              ''
+          )
         ]
       }
     )

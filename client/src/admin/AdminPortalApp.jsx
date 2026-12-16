@@ -71,6 +71,12 @@ export default function AdminPortalApp() {
   const [landsData, setLandsData] = useState({ total: 0, lands: [] });
   const [landQuery, setLandQuery] = useState('');
   const [landFilter, setLandFilter] = useState('all');
+  const [selectedLandContribs, setSelectedLandContribs] = useState(null);
+  const [landContribLoading, setLandContribLoading] = useState(false);
+  const [adminContribQuery, setAdminContribQuery] = useState('');
+  const [adminContribMatches, setAdminContribMatches] = useState([]);
+  const [adminContribSearchBusy, setAdminContribSearchBusy] = useState(false);
+  const [adminContribFeedback, setAdminContribFeedback] = useState(null);
   const [queueData, setQueueData] = useState({ requests: [] });
   const [queueStatus, setQueueStatus] = useState('pending');
   const [sculptures, setSculptures] = useState([]);
@@ -208,6 +214,7 @@ export default function AdminPortalApp() {
       } else if (ev.key === 'Escape') {
         setCmdOpen(false);
         setSelectedUser360(null);
+        setSelectedLandContribs(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -334,6 +341,132 @@ export default function AdminPortalApp() {
       flash(err?.message || 'Could not load user dossier', 'err');
     } finally {
       setUser360Loading(false);
+    }
+  }
+
+  async function openLandContributorsDrawer(land) {
+    if (!land?.parcelId) return;
+    setLandContribLoading(true);
+    setAdminContribQuery('');
+    setAdminContribMatches([]);
+    setAdminContribFeedback(null);
+    try {
+      const res = await adminApi.listLandContributors(land.parcelId);
+      setSelectedLandContribs({
+        parcelId: res.parcelId || land.parcelId,
+        landName: res.landName || land.displayName || land.parcelId,
+        ownerSub: land.ownerSub || '',
+        ownerHandle: land.ownerHandle || '',
+        contributors: Array.isArray(res.contributors) ? res.contributors : [],
+        eligibleVisitors: Array.isArray(res.eligibleVisitors) ? res.eligibleVisitors : []
+      });
+    } catch (err) {
+      flash(err?.message || 'Could not load land contributors', 'err');
+    } finally {
+      setLandContribLoading(false);
+    }
+  }
+
+  // Debounced account search inside the Admin Land Contributors drawer
+  useEffect(() => {
+    if (!selectedLandContribs?.parcelId) return undefined;
+    const q = adminContribQuery.trim().replace(/^@+/, '');
+    if (q.length < 1) {
+      setAdminContribMatches([]);
+      setAdminContribSearchBusy(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setAdminContribSearchBusy(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await adminApi.searchUsers({ q, limit: 8, redact: true });
+        if (cancelled) return;
+        setAdminContribMatches(Array.isArray(res?.users) ? res.users : []);
+      } catch {
+        if (!cancelled) setAdminContribMatches([]);
+      } finally {
+        if (!cancelled) setAdminContribSearchBusy(false);
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [selectedLandContribs?.parcelId, adminContribQuery]);
+
+  async function handleAdminAddContributor(payload) {
+    if (!selectedLandContribs?.parcelId) return;
+    setBusyKey(`adm-contrib-add:${selectedLandContribs.parcelId}`);
+    setAdminContribFeedback(null);
+    try {
+      const res = await adminApi.addLandContributor(selectedLandContribs.parcelId, {
+        ...payload,
+        reason: reasonDraft || 'Added contributor via Admin Console'
+      });
+      setSelectedLandContribs((prev) =>
+        prev
+          ? {
+              ...prev,
+              landName: res.landName || prev.landName,
+              contributors: Array.isArray(res.contributors) ? res.contributors : prev.contributors,
+              eligibleVisitors: Array.isArray(res.eligibleVisitors)
+                ? res.eligibleVisitors
+                : prev.eligibleVisitors
+            }
+          : prev
+      );
+      setAdminContribQuery('');
+      setAdminContribMatches([]);
+      const msg =
+        res?.message ||
+        `Added ${res?.contributor?.name || 'account'} as Contributor on "${selectedLandContribs.landName}".`;
+      setAdminContribFeedback({
+        tone: res?.alreadyContributor ? 'warn' : 'ok',
+        text: msg
+      });
+      flash(msg, res?.alreadyContributor ? 'warn' : 'ok');
+      await loadActiveTab();
+    } catch (err) {
+      const msg = err?.message || 'Could not add contributor';
+      setAdminContribFeedback({ tone: 'err', text: msg });
+      flash(msg, 'err');
+    } finally {
+      setBusyKey('');
+    }
+  }
+
+  async function handleAdminRemoveContributor(contributorSub) {
+    if (!selectedLandContribs?.parcelId) return;
+    setBusyKey(`adm-contrib-rm:${contributorSub}`);
+    setAdminContribFeedback(null);
+    try {
+      const res = await adminApi.removeLandContributor(
+        selectedLandContribs.parcelId,
+        contributorSub,
+        reasonDraft || 'Removed contributor via Admin Console'
+      );
+      setSelectedLandContribs((prev) =>
+        prev
+          ? {
+              ...prev,
+              contributors: Array.isArray(res.contributors) ? res.contributors : prev.contributors,
+              eligibleVisitors: Array.isArray(res.eligibleVisitors)
+                ? res.eligibleVisitors
+                : prev.eligibleVisitors
+            }
+          : prev
+      );
+      const msg = res?.message || 'Removed contributor.';
+      setAdminContribFeedback({ tone: 'ok', text: msg });
+      flash(msg, 'ok');
+      await loadActiveTab();
+    } catch (err) {
+      const msg = err?.message || 'Could not remove contributor';
+      setAdminContribFeedback({ tone: 'err', text: msg });
+      flash(msg, 'err');
+    } finally {
+      setBusyKey('');
     }
   }
 
@@ -1102,11 +1235,11 @@ export default function AdminPortalApp() {
                     <input
                       className="adm-input"
                       style={{ flex: 1, minWidth: 220 }}
-                      placeholder="Search GLAND-*, custom name, @owner, or geohash…"
+                      placeholder="Search GLAND-*, custom name, @owner, @contributor, or geohash…"
                       value={landQuery}
                       onChange={(e) => setLandQuery(e.target.value)}
                     />
-                    {['all', 'pending_queue', 'frozen', 'has_hidden'].map((f) => (
+                    {['all', 'has_contributors', 'pending_queue', 'frozen', 'has_hidden'].map((f) => (
                       <button
                         key={f}
                         type="button"
@@ -1123,6 +1256,7 @@ export default function AdminPortalApp() {
                         <tr>
                           <th>Land</th>
                           <th>Owner</th>
+                          <th>Contributors</th>
                           <th>Art (Live/Hidden)</th>
                           <th>Pending</th>
                           <th>Views / IRL</th>
@@ -1140,6 +1274,25 @@ export default function AdminPortalApp() {
                               </div>
                             </td>
                             <td className="mono">{l.ownerHandle}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="adm-btn sm"
+                                data-testid={`admin-land-contributors-btn-${l.parcelId}`}
+                                onClick={() => openLandContributorsDrawer(l)}
+                              >
+                                🤝 {fmtNum(l.contributorCount || l.contributors?.length || 0)}
+                              </button>
+                              {Array.isArray(l.contributors) && l.contributors.length > 0 && (
+                                <div className="mono" style={{ fontSize: 10, color: 'var(--muted)', marginTop: 2 }}>
+                                  {l.contributors
+                                    .slice(0, 2)
+                                    .map((c) => c.displayName || (c.username ? `@${c.username}` : 'Artist'))
+                                    .join(', ')}
+                                  {l.contributors.length > 2 ? ` +${l.contributors.length - 2}` : ''}
+                                </div>
+                              )}
+                            </td>
                             <td className="mono">
                               {l.liveSculptures} / {l.hiddenSculptures}
                             </td>
@@ -1162,6 +1315,13 @@ export default function AdminPortalApp() {
                             </td>
                             <td>
                               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  className="adm-btn sm"
+                                  onClick={() => openLandContributorsDrawer(l)}
+                                >
+                                  Contributors
+                                </button>
                                 {can('admin:lands:write') && (
                                   <>
                                     <button
@@ -2203,6 +2363,29 @@ export default function AdminPortalApp() {
                   </div>
                 </div>
 
+                <div className="adm-card" data-testid="admin-user360-contributed-lands">
+                  <h3 className="adm-card-title">
+                    🤝 Contributor On ({(selectedUser360.contributedLands || []).length})
+                  </h3>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {(selectedUser360.contributedLands || []).map((cl) => (
+                      <a
+                        key={cl.parcelId}
+                        className="adm-btn sm"
+                        href={`https://spray.land/?parcel=${encodeURIComponent(cl.parcelId)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`Owner: ${cl.ownerHandle} · Added ${fmtTime(cl.addedAt)}`}
+                      >
+                        🤝 {cl.name} ({cl.ownerHandle}) ↗
+                      </a>
+                    ))}
+                    {(selectedUser360.contributedLands || []).length === 0 && (
+                      <span style={{ color: 'var(--muted)', fontSize: 12 }}>None</span>
+                    )}
+                  </div>
+                </div>
+
                 <div className="adm-card">
                   <h3 className="adm-card-title">
                     📡 Recent Actions ({selectedUser360.recentActions.length})
@@ -2234,6 +2417,225 @@ export default function AdminPortalApp() {
                           <tr>
                             <td colSpan={4} style={{ color: 'var(--muted)' }}>
                               No recorded action events yet.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Land Contributors Slide-Over Drawer */}
+      {(selectedLandContribs || landContribLoading) && (
+        <div
+          className="adm-drawer-backdrop"
+          onClick={() => setSelectedLandContribs(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Land contributors drawer"
+          data-testid="admin-land-contributors-drawer"
+        >
+          <div className="adm-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="adm-card-head">
+              <div>
+                <h2 className="adm-card-title" style={{ fontSize: 16 }}>
+                  🤝 {landContribLoading ? 'Loading contributors…' : selectedLandContribs?.landName}
+                </h2>
+                {selectedLandContribs && (
+                  <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {selectedLandContribs.parcelId}
+                    {selectedLandContribs.ownerHandle
+                      ? ` · Owner: ${selectedLandContribs.ownerHandle}`
+                      : ''}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="adm-btn sm"
+                onClick={() => setSelectedLandContribs(null)}
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            {selectedLandContribs && (
+              <>
+                {can('admin:lands:write') && (
+                  <div className="adm-card">
+                    <h3 className="adm-card-title">🔍 Search &amp; Add Contributor (Notifies User)</h3>
+                    <div className="adm-toolbar">
+                      <input
+                        className="adm-input"
+                        data-testid="admin-contrib-search-input"
+                        style={{ flex: 1 }}
+                        placeholder="Search public @username, user ID, or email…"
+                        value={adminContribQuery}
+                        onChange={(e) => setAdminContribQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && adminContribQuery.trim()) {
+                            e.preventDefault();
+                            handleAdminAddContributor({ identifier: adminContribQuery.trim() });
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="adm-btn sm primary"
+                        data-testid="admin-contrib-add-btn"
+                        disabled={Boolean(busyKey) || !adminContribQuery.trim()}
+                        onClick={() =>
+                          handleAdminAddContributor({ identifier: adminContribQuery.trim() })
+                        }
+                      >
+                        + Add &amp; Notify
+                      </button>
+                    </div>
+                    {adminContribSearchBusy && (
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        Searching accounts…
+                      </div>
+                    )}
+                    {!adminContribSearchBusy && adminContribMatches.length > 0 && (
+                      <div
+                        data-testid="admin-contrib-search-results"
+                        style={{ display: 'flex', flexDirection: 'column', gap: 5 }}
+                      >
+                        {adminContribMatches.map((u) => {
+                          const alreadyAdded = (selectedLandContribs.contributors || []).some(
+                            (c) => c.contributorSub === u.id
+                          );
+                          const isOwner = Boolean(
+                            selectedLandContribs.ownerSub &&
+                              u.id === selectedLandContribs.ownerSub
+                          );
+                          return (
+                            <div
+                              key={u.id}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                padding: '6px 8px',
+                                borderRadius: 8,
+                                background: 'rgba(255,255,255,0.04)'
+                              }}
+                            >
+                              <div style={{ fontSize: 12 }}>
+                                <strong>{u.displayName}</strong>{' '}
+                                {!u.profilePublic && (
+                                  <span className="adm-pill gold">private</span>
+                                )}{' '}
+                                {u.isAgent && <span className="adm-pill blue">agent</span>}
+                                <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                                  {u.id}
+                                </div>
+                              </div>
+                              {isOwner ? (
+                                <span className="adm-pill">Owner</span>
+                              ) : alreadyAdded ? (
+                                <span className="adm-pill teal">✓ Added</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="adm-btn sm primary"
+                                  data-testid={`admin-contrib-pick-${u.username || u.id}`}
+                                  disabled={Boolean(busyKey)}
+                                  onClick={() =>
+                                    handleAdminAddContributor({
+                                      contributorUserId: u.id,
+                                      username: u.username
+                                    })
+                                  }
+                                >
+                                  + Add &amp; Notify
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {adminContribFeedback?.text && (
+                  <div
+                    className={`adm-banner ${adminContribFeedback.tone || 'ok'}`}
+                    data-testid="admin-contrib-feedback"
+                    role="status"
+                  >
+                    <span>{adminContribFeedback.text}</span>
+                    <button
+                      type="button"
+                      className="adm-btn sm"
+                      onClick={() => setAdminContribFeedback(null)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+
+                <div className="adm-card" data-testid="admin-land-contributors-list">
+                  <h3 className="adm-card-title">
+                    Added Contributors ({(selectedLandContribs.contributors || []).length})
+                  </h3>
+                  <div className="adm-table-wrap">
+                    <table className="adm-table">
+                      <thead>
+                        <tr>
+                          <th>Contributor</th>
+                          <th>Added (UTC)</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(selectedLandContribs.contributors || []).map((c) => (
+                          <tr key={c.contributorSub} data-testid="admin-land-contributor-row">
+                            <td>
+                              <strong>{c.name}</strong>
+                              <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                                {c.contributorSub}
+                              </div>
+                            </td>
+                            <td className="mono">{fmtTime(c.createdAt)}</td>
+                            <td>
+                              <div style={{ display: 'flex', gap: 5 }}>
+                                <button
+                                  type="button"
+                                  className="adm-btn sm"
+                                  onClick={() => {
+                                    setSelectedLandContribs(null);
+                                    openUser360(c.contributorSub);
+                                  }}
+                                >
+                                  360°
+                                </button>
+                                {can('admin:lands:write') && (
+                                  <button
+                                    type="button"
+                                    className="adm-btn sm danger"
+                                    data-testid={`admin-contrib-remove-${c.contributorSub}`}
+                                    disabled={busyKey === `adm-contrib-rm:${c.contributorSub}`}
+                                    onClick={() => handleAdminRemoveContributor(c.contributorSub)}
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                        {(selectedLandContribs.contributors || []).length === 0 && (
+                          <tr>
+                            <td colSpan={3} style={{ color: 'var(--muted)' }}>
+                              No contributors added to this land yet.
                             </td>
                           </tr>
                         )}

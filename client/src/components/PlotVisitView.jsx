@@ -756,6 +756,21 @@ export default function PlotVisitView({
     [activeParcel, ownedParcelIds, user]
   );
 
+  const landContributors = useMemo(() => {
+    if (!activeParcel) return [];
+    const list = Array.isArray(activeParcel.contributors) ? activeParcel.contributors : [];
+    return list.filter((c) => c && (c.contributorSub || c.id));
+  }, [activeParcel]);
+
+  const isLandContributor = useMemo(() => {
+    if (!user?.id || !activeParcel) return false;
+    const uid = String(user.id);
+    if (Array.isArray(activeParcel.contributorSubs) && activeParcel.contributorSubs.includes(uid)) {
+      return true;
+    }
+    return landContributors.some((c) => String(c.contributorSub || c.id || '') === uid);
+  }, [activeParcel, landContributors, user?.id]);
+
   const liveOgContentSig = useMemo(
     () =>
       activeParcel?.parcelId
@@ -5040,6 +5055,16 @@ export default function PlotVisitView({
                             </span>
                           </>
                         )}
+                        {isLandContributor && !isLandOwner && (
+                          <span
+                            className="badge teal"
+                            data-testid="plot-viewer-contributor-badge"
+                            style={{ fontSize: 10 }}
+                            title="You have been added as a Contributor on this Land"
+                          >
+                            🤝 Contributor
+                          </span>
+                        )}
                         {renderLandInfoTip()}
                         {!user && onRequestLogin && (
                           <button
@@ -5054,6 +5079,57 @@ export default function PlotVisitView({
                           </button>
                         )}
                       </div>
+
+                      {landContributors.length > 0 && (
+                        <div
+                          className="plot-land-contributors-row"
+                          data-testid="plot-land-contributors"
+                          aria-label="Contributors on this land"
+                        >
+                          <span className="plot-land-contributors-label">
+                            <XeroIcon emoji="🤝" size={12} /> Contributors ({landContributors.length})
+                          </span>
+                          <div className="plot-land-contributors-chips">
+                            {landContributors.map((c) => {
+                              const cid = String(c.contributorSub || c.id || '');
+                              const handleTarget = c.username || cid;
+                              const badgeEl = (
+                                <UserHandleBadge
+                                  user={{
+                                    id: cid,
+                                    username: c.username,
+                                    avatarImage: c.avatarImage,
+                                    name: c.name,
+                                    isAiPlaced: Boolean(c.isAgent)
+                                  }}
+                                  isAiPlaced={Boolean(c.isAgent)}
+                                  fallback="Artist"
+                                  size="xs"
+                                />
+                              );
+                              return onOpenProfile && handleTarget ? (
+                                <button
+                                  key={cid}
+                                  type="button"
+                                  className="plot-contributor-chip-btn"
+                                  data-testid="plot-land-contributor-chip"
+                                  onClick={() => onOpenProfile(handleTarget)}
+                                >
+                                  {badgeEl}
+                                </button>
+                              ) : (
+                                <span
+                                  key={cid}
+                                  className="plot-contributor-chip-btn"
+                                  data-testid="plot-land-contributor-chip"
+                                >
+                                  {badgeEl}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Transferable Land Deed Marketplace Purchase Card */}
                       {activeParcel.activeLandListing && !isLandOwner && (

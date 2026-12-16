@@ -19,6 +19,11 @@ import {
   VALID_ADMIN_ROLE_SLUGS,
   verifyAdminAuditChain
 } from './adminSecurity.mjs';
+import {
+  addLandContributor,
+  listLandContributorsAndEligible,
+  removeLandContributor
+} from './mcp/landMutations.mjs';
 
 /** @typedef {import('./types.d.ts').DbAdapter} DbAdapter */
 
@@ -363,19 +368,29 @@ export async function getAdminUser360(db, userId, { redactPii = false, cfg = {} 
   );
   if (!u) return null;
 
-  const [rbac, passkeys, lands, sculptures, pairings, pendingRequests, strikes, triedFeatures, actions] =
-    await Promise.all([
-      resolveUserAdminRoles(db, u, cfg),
-      db
-        .all(
-          `SELECT id, credential_id, rp_id, device_label, sign_count, created_at, last_used_at
+  const [
+    rbac,
+    passkeys,
+    lands,
+    contributedLands,
+    sculptures,
+    pairings,
+    pendingRequests,
+    strikes,
+    triedFeatures,
+    actions
+  ] = await Promise.all([
+    resolveUserAdminRoles(db, u, cfg),
+    db
+      .all(
+        `SELECT id, credential_id, rp_id, device_label, sign_count, created_at, last_used_at
            FROM user_passkeys WHERE user_id = ? ORDER BY created_at DESC`,
-          [id]
-        )
-        .catch(() => []),
-      db
-        .all(
-          `SELECT lp.parcel_id, lp.geohash, lp.sculpture_count, lp.updated_at,
+        [id]
+      )
+      .catch(() => []),
+    db
+      .all(
+        `SELECT lp.parcel_id, lp.geohash, lp.sculpture_count, lp.updated_at,
                   pc.custom_name, ls.freeze_placements, ls.require_approval, ls.og_image_mode,
                   COALESCE(lvs.page_views, 0) AS page_views, COALESCE(lvs.in_person_views, 0) AS in_person_views
            FROM land_parcels lp
@@ -384,9 +399,22 @@ export async function getAdminUser360(db, userId, { redactPii = false, cfg = {} 
            LEFT JOIN land_view_stats lvs ON lvs.parcel_id = lp.parcel_id
            WHERE lp.first_claimant_sub = ?
            ORDER BY lp.updated_at DESC LIMIT 50`,
-          [id]
-        )
-        .catch(() => []),
+        [id]
+      )
+      .catch(() => []),
+    db
+      .all(
+        `SELECT lc.parcel_id, lc.can_edit_sculptures, lc.added_by_sub, lc.created_at,
+                pc.custom_name, lp.first_claimant_sub, ou.username AS owner_username
+         FROM land_contributors lc
+         LEFT JOIN parcel_curations pc ON pc.parcel_id = lc.parcel_id
+         LEFT JOIN land_parcels lp ON lp.parcel_id = lc.parcel_id
+         LEFT JOIN users ou ON ou.id = lp.first_claimant_sub
+         WHERE lc.contributor_sub = ?
+         ORDER BY lc.created_at DESC LIMIT 50`,
+        [id]
+      )
+      .catch(() => []),
       db
         .all(
           `SELECT id, title, parcel_id, place_name, country, voxel_count, pol_score, hidden, hidden_reason, token_id, created_at
@@ -479,6 +507,14 @@ export async function getAdminUser360(db, userId, { redactPii = false, cfg = {} 
       inPersonViews: Number(l.in_person_views || 0),
       updatedAt: l.updated_at || ''
     })),
+    contributedLands: (contributedLands || []).map((cl) => ({
+      parcelId: cl.parcel_id,
+      name: cl.custom_name || cl.parcel_id,
+      ownerHandle: cl.owner_username ? `@${cl.owner_username}` : cl.first_claimant_sub || 'Land Holder',
+      canEditSculptures: Number(cl.can_edit_sculptures ?? 1) !== 0,
+      addedBySub: cl.added_by_sub || '',
+      addedAt: cl.created_at || ''
+    })),
     sculptures: (sculptures || []).map((s) => ({
       id: s.id,
       title: s.title || 'Untitled',
@@ -557,9 +593,9 @@ export async function searchAdminLands(
   if (q) {
     const like = `%${q}%`;
     where.push(
-      '(LOWER(lp.parcel_id) LIKE ? OR LOWER(COALESCE(pc.custom_name, \'\')) LIKE ? OR LOWER(COALESCE(u.username, \'\')) LIKE ? OR LOWER(lp.geohash) LIKE ?)'
+      `(LOWER(lp.parcel_id) LIKE ? OR LOWER(COALESCE(pc.custom_name, '')) LIKE ? OR LOWER(COALESCE(u.username, '')) LIKE ? OR LOWER(lp.geohash) LIKE ? OR EXISTS (SELECT 1 FROM land_contributors lc LEFT JOIN users cu ON cu.id = lc.contributor_sub WHERE lc.parcel_id = lp.parcel_id AND (LOWER(COALESCE(cu.username, '')) LIKE ? OR LOWER(COALESCE(lc.contributor_name, '')) LIKE ?)))`
     );
-    params.push(like, like, like, like);
+    params.push(like, like, like, like, like, like);
   }
   if (filter === 'frozen') {
     where.push('COALESCE(ls.freeze_placements, 0) = 1');
@@ -567,6 +603,8 @@ export async function searchAdminLands(
     where.push("EXISTS (SELECT 1 FROM land_signature_requests sr WHERE sr.parcel_id = lp.parcel_id AND sr.status = 'pending')");
   } else if (filter === 'has_hidden') {
     where.push('EXISTS (SELECT 1 FROM sculptures sc WHERE sc.parcel_id = lp.parcel_id AND sc.hidden = 1)');
+  } else if (filter === 'has_contributors') {
+    where.push('EXISTS (SELECT 1 FROM land_contributors lc WHERE lc.parcel_id = lp.parcel_id)');
   }
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -594,7 +632,8 @@ export async function searchAdminLands(
        COALESCE(lvs.in_person_views, 0) AS in_person_views,
        (SELECT COUNT(*) FROM sculptures sc WHERE sc.parcel_id = lp.parcel_id AND sc.hidden = 0) AS live_sculptures,
        (SELECT COUNT(*) FROM sculptures sc WHERE sc.parcel_id = lp.parcel_id AND sc.hidden = 1) AS hidden_sculptures,
-       (SELECT COUNT(*) FROM land_signature_requests sr WHERE sr.parcel_id = lp.parcel_id AND sr.status = 'pending') AS pending_requests
+       (SELECT COUNT(*) FROM land_signature_requests sr WHERE sr.parcel_id = lp.parcel_id AND sr.status = 'pending') AS pending_requests,
+       (SELECT COUNT(*) FROM land_contributors lc WHERE lc.parcel_id = lp.parcel_id) AS contributor_count
      FROM land_parcels lp
      LEFT JOIN parcel_curations pc ON pc.parcel_id = lp.parcel_id
      LEFT JOIN land_settings ls ON ls.parcel_id = lp.parcel_id
@@ -607,31 +646,68 @@ export async function searchAdminLands(
     [...params, safeLimit, safeOffset]
   );
 
+  // Batch-load contributors for returned lands in a single query
+  const parcelIds = (rows || []).map((r) => String(r.parcel_id || '')).filter(Boolean);
+  /** @type {Map<string, any[]>} */
+  const contributorsByParcel = new Map();
+  if (parcelIds.length > 0) {
+    try {
+      const ph = parcelIds.map(() => '?').join(', ');
+      const contribRows = await db.all(
+        `SELECT lc.parcel_id, lc.contributor_sub, lc.contributor_name, lc.added_by_sub, lc.created_at,
+                COALESCE(cu.username, '') AS username
+         FROM land_contributors lc
+         LEFT JOIN users cu ON cu.id = lc.contributor_sub
+         WHERE lc.parcel_id IN (${ph})
+         ORDER BY lc.created_at DESC`,
+        parcelIds
+      );
+      for (const cr of contribRows || []) {
+        const list = contributorsByParcel.get(cr.parcel_id) || [];
+        list.push({
+          contributorSub: cr.contributor_sub,
+          username: cr.username || '',
+          displayName: cr.username ? `@${cr.username}` : cr.contributor_name || 'Artist',
+          addedBySub: cr.added_by_sub || '',
+          createdAt: cr.created_at || ''
+        });
+        contributorsByParcel.set(cr.parcel_id, list);
+      }
+    } catch {
+      // ignore if table absent
+    }
+  }
+
   return {
     total: Number(countRow?.cnt || 0),
     limit: safeLimit,
     offset: safeOffset,
-    lands: (rows || []).map((r) => ({
-      parcelId: r.parcel_id,
-      customName: r.custom_name || '',
-      displayName: r.custom_name || r.parcel_id,
-      geohash: r.geohash || '',
-      centerLat: Number(r.center_lat || 0),
-      centerLng: Number(r.center_lng || 0),
-      ownerSub: r.first_claimant_sub || '',
-      ownerHandle: r.owner_username ? `@${r.owner_username}` : r.first_claimant_sub || 'Unknown',
-      liveSculptures: Number(r.live_sculptures || 0),
-      hiddenSculptures: Number(r.hidden_sculptures || 0),
-      pendingRequests: Number(r.pending_requests || 0),
-      frozen: Number(r.freeze_placements || 0) === 1,
-      requireApproval: Number(r.require_approval || 0) === 1,
-      ogImageMode: r.og_image_mode || 'auto',
-      ogPreviewSig: r.og_preview_sig || '',
-      stewardStatus: r.steward_status || '',
-      pageViews: Number(r.page_views || 0),
-      inPersonViews: Number(r.in_person_views || 0),
-      updatedAt: r.updated_at || ''
-    }))
+    lands: (rows || []).map((r) => {
+      const contribs = contributorsByParcel.get(r.parcel_id) || [];
+      return {
+        parcelId: r.parcel_id,
+        customName: r.custom_name || '',
+        displayName: r.custom_name || r.parcel_id,
+        geohash: r.geohash || '',
+        centerLat: Number(r.center_lat || 0),
+        centerLng: Number(r.center_lng || 0),
+        ownerSub: r.first_claimant_sub || '',
+        ownerHandle: r.owner_username ? `@${r.owner_username}` : r.first_claimant_sub || 'Unknown',
+        liveSculptures: Number(r.live_sculptures || 0),
+        hiddenSculptures: Number(r.hidden_sculptures || 0),
+        pendingRequests: Number(r.pending_requests || 0),
+        contributorCount: Math.max(Number(r.contributor_count || 0), contribs.length),
+        contributors: contribs,
+        frozen: Number(r.freeze_placements || 0) === 1,
+        requireApproval: Number(r.require_approval || 0) === 1,
+        ogImageMode: r.og_image_mode || 'auto',
+        ogPreviewSig: r.og_preview_sig || '',
+        stewardStatus: r.steward_status || '',
+        pageViews: Number(r.page_views || 0),
+        inPersonViews: Number(r.in_person_views || 0),
+        updatedAt: r.updated_at || ''
+      };
+    })
   };
 }
 
@@ -735,6 +811,54 @@ export async function adminSetLandFreeze(db, { parcelId, frozen }) {
     );
   }
   return { parcelId: parcel.parcel_id, beforeFrozen, frozen: Boolean(frozen), updatedAt: nowIso };
+}
+
+/**
+ * Lists all current Contributors (and eligible art/IRL visitors) on any Land parcel for Admin review.
+ * @param {DbAdapter} db
+ * @param {{ parcelId: string, adminUser?: any }} opts
+ */
+export async function listAdminLandContributors(db, { parcelId, adminUser = null }) {
+  const res = await listLandContributorsAndEligible(db, {
+    parcelId,
+    user: adminUser,
+    allowAdminOverride: true
+  });
+  return scrubForbiddenAdminFields(res);
+}
+
+/**
+ * Adds a Contributor to any Land parcel on behalf of an Admin operator and notifies the added user.
+ * @param {DbAdapter} db
+ * @param {{ parcelId: string, adminUser?: any, body?: any }} opts
+ */
+export async function adminAddLandContributor(db, { parcelId, adminUser = null, body = {} }) {
+  const res = await addLandContributor(db, {
+    parcelId,
+    user: adminUser,
+    body,
+    allowAdminOverride: true,
+    addedByAdmin: true
+  });
+  return scrubForbiddenAdminFields(res);
+}
+
+/**
+ * Removes a Contributor from any Land parcel on behalf of an Admin operator.
+ * @param {DbAdapter} db
+ * @param {{ parcelId: string, contributorSub: string, adminUser?: any }} opts
+ */
+export async function adminRemoveLandContributor(
+  db,
+  { parcelId, contributorSub, adminUser = null }
+) {
+  const res = await removeLandContributor(db, {
+    parcelId,
+    contributorSub,
+    user: adminUser,
+    allowAdminOverride: true
+  });
+  return scrubForbiddenAdminFields(res);
 }
 
 /**

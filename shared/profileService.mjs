@@ -18,8 +18,11 @@ import {
 } from './profileRules.mjs';
 import {
   resolveActorAttribution,
+  resolvePublicUserHandle,
+  resolveSafeUserAvatar,
   sanitizeAgentDisplayName
 } from './userDisplay.mjs';
+import { normalizeParcelId } from './mcp/helpers.mjs';
 import { listUserStarredLands } from './starredLandsService.mjs';
 
 const TRIED_FEATURE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
@@ -218,6 +221,165 @@ export async function checkUsernameAvailability(db, { username = '', excludeUser
     isCurrent: false,
     username: check.username,
     reason: `@${check.username} is available!`
+  };
+}
+
+/**
+ * Searches strictly public accounts by @username (or #userNumber) for social features
+ * such as adding Land Contributors. Never returns private profiles (`profile_public = 0`),
+ * accounts without a public handle, or private emails/wallets.
+ * @param {any} db
+ * @param {{ query?: string, parcelId?: string, excludeUserId?: string, limit?: number }} [params]
+ */
+export async function searchPublicAccounts(
+  db,
+  { query = '', parcelId = '', excludeUserId = '', limit = 12 } = {}
+) {
+  const raw = String(query || '').trim();
+  const cleanQ = raw.replace(/^[@#]+/, '').trim().toLowerCase();
+  const safeLimit = Math.max(1, Math.min(25, Number(limit) || 12));
+  if (!cleanQ) {
+    return { ok: true, query: '', accounts: [] };
+  }
+
+  const cleanExclude = String(excludeUserId || '').trim();
+  const prefixLike = `${cleanQ}%`;
+  const containsLike = `%${cleanQ}%`;
+  const numericQuery = /^\d+$/.test(cleanQ) ? Number(cleanQ) : -1;
+
+  const whereParts = [
+    'COALESCE(u.profile_public, 1) != 0',
+    "COALESCE(TRIM(u.username), '') != ''",
+    '(LOWER(u.username) LIKE ? OR (? > 0 AND u.user_number = ?))'
+  ];
+  const params = [containsLike, numericQuery, numericQuery];
+  if (cleanExclude) {
+    whereParts.push('u.id != ?');
+    params.push(cleanExclude);
+  }
+
+  let rows = [];
+  try {
+    rows = await db.all(
+      `SELECT u.id, u.username, u.avatar_image, u.bio, u.user_number, u.created_at
+       FROM users u
+       WHERE ${whereParts.join(' AND ')}
+       ORDER BY
+         CASE WHEN LOWER(u.username) = ? THEN 0
+              WHEN LOWER(u.username) LIKE ? THEN 1
+              ELSE 2 END,
+         LENGTH(u.username) ASC,
+         LOWER(u.username) ASC
+       LIMIT ?`,
+      [...params, cleanQ, prefixLike, safeLimit]
+    );
+  } catch {
+    rows = await db
+      .all(
+        `SELECT u.id, u.username, u.avatar_image, u.bio, u.user_number, u.created_at
+         FROM users u
+         WHERE COALESCE(TRIM(u.username), '') != ''
+           AND LOWER(u.username) LIKE ?
+           ${cleanExclude ? 'AND u.id != ?' : ''}
+         ORDER BY LOWER(u.username) ASC
+         LIMIT ?`,
+        cleanExclude ? [containsLike, cleanExclude, safeLimit] : [containsLike, safeLimit]
+      )
+      .catch(() => []);
+  }
+
+  const cleanParcelId = normalizeParcelId(parcelId);
+  const existingContribSubs = new Set();
+  const ownerSubSet = new Set();
+  const artContribSubs = new Set();
+  const irlVisitorSubs = new Set();
+
+  if (cleanParcelId && Array.isArray(rows) && rows.length > 0) {
+    const matchedIds = rows.map((r) => String(r.id || '')).filter(Boolean);
+    const ph = matchedIds.map(() => '?').join(', ');
+    const [contribRows, ownerRows, artRows, irlRows] = await Promise.all([
+      db
+        .all(
+          `SELECT contributor_sub FROM land_contributors
+           WHERE parcel_id = ? AND contributor_sub IN (${ph})`,
+          [cleanParcelId, ...matchedIds]
+        )
+        .catch(() => []),
+      db
+        .all(
+          `SELECT first_claimant_sub AS sub FROM land_parcels WHERE parcel_id = ?
+           UNION
+           SELECT owner_sub AS sub FROM parcel_curations WHERE parcel_id = ?
+           UNION
+           SELECT steward_sub AS sub FROM land_steward_state WHERE parcel_id = ?
+           UNION
+           SELECT owner_sub AS sub FROM land_deed_nfts WHERE parcel_id = ?`,
+          [cleanParcelId, cleanParcelId, cleanParcelId, cleanParcelId]
+        )
+        .catch(() => []),
+      db
+        .all(
+          `SELECT DISTINCT creator_sub AS sub FROM sculptures
+           WHERE parcel_id = ? AND hidden = 0 AND creator_sub IN (${ph})`,
+          [cleanParcelId, ...matchedIds]
+        )
+        .catch(() => []),
+      db
+        .all(
+          `SELECT DISTINCT user_id AS sub FROM parcel_presence_challenges
+           WHERE parcel_id = ? AND consumed = 1 AND user_id IN (${ph})
+           UNION
+           SELECT DISTINCT g.requester_sub AS sub
+           FROM sculpture_chat_grants g
+           LEFT JOIN sculptures s ON s.id = g.sculpture_id
+           WHERE (g.sculpture_id = ? OR s.parcel_id = ?) AND g.status = 'granted'
+             AND g.requester_sub IN (${ph})`,
+          [cleanParcelId, ...matchedIds, cleanParcelId, cleanParcelId, ...matchedIds]
+        )
+        .catch(() => [])
+    ]);
+    for (const r of contribRows || []) {
+      if (r?.contributor_sub) existingContribSubs.add(String(r.contributor_sub));
+    }
+    for (const r of ownerRows || []) {
+      if (r?.sub) ownerSubSet.add(String(r.sub));
+    }
+    for (const r of artRows || []) {
+      if (r?.sub) artContribSubs.add(String(r.sub));
+    }
+    for (const r of irlRows || []) {
+      if (r?.sub) irlVisitorSubs.add(String(r.sub));
+    }
+  }
+
+  const accounts = (rows || []).map((r) => {
+    const id = String(r.id || '');
+    const username = String(r.username || '').trim();
+    const userNumber = Number(r.user_number || 0);
+    return {
+      id,
+      userId: id,
+      username,
+      handle: `@${username}`,
+      name: resolvePublicUserHandle(
+        { id, username, userNumber },
+        { fallback: 'Artist', includeAt: true }
+      ),
+      avatarImage: resolveSafeUserAvatar(r.avatar_image || ''),
+      bio: String(r.bio || '').slice(0, 120),
+      userNumber,
+      isAgent: id.startsWith('agent:'),
+      isAlreadyContributor: existingContribSubs.has(id),
+      isLandOwner: ownerSubSet.has(id),
+      isArtContributor: artContribSubs.has(id),
+      isIrlVisitor: irlVisitorSubs.has(id)
+    };
+  });
+
+  return {
+    ok: true,
+    query: cleanQ,
+    accounts
   };
 }
 
@@ -582,6 +744,7 @@ export async function getPublicProfile(
         totalXp: 0
       },
       lands: [],
+      contributedLands: [],
       starredLands: [],
       sculptures: [],
       listings: [],
@@ -702,6 +865,43 @@ export async function getPublicProfile(
         landDeed: p.landDeed || null,
         landDeedEligible: Boolean(p.landDeedEligible),
         activeLandListing: p.activeLandListing || null,
+        volume: p.volume || null,
+        slug: p.slug || p.parcelId.toLowerCase(),
+        latestAt: p.latestAt || '',
+        shareUrl,
+        googleMapsUrl: buildGoogleMapsUrl(p.centerLat, p.centerLng)
+      };
+    });
+
+  const ownedParcelIdSet = new Set(ownedLands.map((l) => l.parcelId));
+  const contributedLands = allParcels
+    .filter((p) => {
+      if (ownedParcelIdSet.has(p.parcelId)) return false;
+      const subs = Array.isArray(p.contributorSubs) ? p.contributorSubs : [];
+      return subs.includes(userId);
+    })
+    .map((p) => {
+      const shareUrl = buildParcelShareUrl({
+        origin,
+        pathname,
+        parcelId: p.parcelId,
+        customName: p.customName || '',
+        compact: true
+      });
+      return {
+        parcelId: p.parcelId,
+        customName: p.customName || '',
+        displayName: resolveLandDisplayName(p),
+        description: p.description || p.curationNote || '',
+        ownerSub: p.ownerSub || '',
+        ownerHandle: p.stewardName || p.firstClaimantName || 'Land Holder',
+        ownerUsername: p.stewardUsername || p.firstClaimantUsername || '',
+        centerLat: p.centerLat,
+        centerLng: p.centerLng,
+        sculptureCount: Number(p.sculptureCount || 0),
+        stewardStatus: p.stewardStatus || 'awakened',
+        frozen: Boolean(p.frozen),
+        allowContributorEdits: p.settings?.allowContributorEdits !== false,
         volume: p.volume || null,
         slug: p.slug || p.parcelId.toLowerCase(),
         latestAt: p.latestAt || '',
@@ -1354,6 +1554,7 @@ export async function getPublicProfile(
     },
     stats: {
       landCount: ownedLands.length,
+      contributedLandCount: contributedLands.length,
       starredLandCount: starredLands.length,
       sculptureCount: sculptures.length,
       activeListingCount: listings.length,
@@ -1376,6 +1577,7 @@ export async function getPublicProfile(
     },
     triedFeatureIds: Array.isArray(triedFeatureIds) ? triedFeatureIds : [],
     lands: ownedLands,
+    contributedLands,
     starredLands,
     sculptures,
     listings,

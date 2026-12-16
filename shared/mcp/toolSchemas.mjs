@@ -410,6 +410,27 @@ export const MCP_TOOLS = [
     }
   },
   {
+    name: 'manage_land_contributors',
+    description:
+      'List, search public accounts by @username, add, or remove Artwork Contributors on an owned Virtual Land parcel. Adding a contributor automatically sends them a notification with a direct link to the land and displays them on the land contributor list.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        parcelId: { type: 'string' },
+        action: { type: 'string', enum: ['list', 'search', 'add', 'remove'] },
+        query: {
+          type: 'string',
+          description: 'Search query (for action="search") matching public account @usernames.'
+        },
+        username: { type: 'string' },
+        email: { type: 'string' },
+        walletAddress: { type: 'string' },
+        userId: { type: 'string' }
+      },
+      required: ['parcelId', 'action']
+    }
+  },
+  {
     name: 'land_chat',
     description:
       'Participate in a Virtual Land E2EE chat via a paired MCP agent when Paired Agentic Users (chatAllowAgents) is enabled on that land. Strictly enforces the land chatAccessMode ("open", "contributors", "whitelist", or "off") against the paired Google account and maintains zero-plaintext AES-256-GCM + ECDSA encryption.',
