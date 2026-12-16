@@ -17,6 +17,7 @@ import {
   resolveActorLandRole,
   sha256Hex
 } from './frameworkPermissions.mjs';
+import { notifyLandTriggerFired } from './notificationService.mjs';
 
 export const TRIGGER_TYPES = Object.freeze([
   'press_tap',
@@ -623,6 +624,15 @@ export async function fireTrigger(
   });
 
   const updated = await db.get('SELECT * FROM land_triggers WHERE id = ?', [row.id]);
+  await notifyLandTriggerFired(db, {
+    parcelId: row.parcel_id,
+    triggerId: row.id,
+    triggerName: row.name || row.title || row.trigger_type || 'Trigger',
+    triggerType: row.trigger_type || '',
+    isHidden: Boolean(row.is_hidden),
+    actorSub: roleCtx.actorSub || user?.id || '',
+    actorName: user?.username ? `@${user.username}` : ''
+  }).catch(() => null);
   return {
     fired: true,
     unlocked,

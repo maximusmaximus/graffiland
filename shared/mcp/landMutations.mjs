@@ -46,6 +46,7 @@ import {
 import {
   getUserMintCapacityStatus,
   notifyAfterSculpturePublished,
+  notifyLandArtworkUpdated,
   notifyLandContributorAdded,
   notifyLandMinted
 } from '../notificationService.mjs';
@@ -79,6 +80,7 @@ import {
   extractSculptureBaseDimensions,
   extractSculptureScale,
   findAutoFitPlacementInParcel,
+  latLngToParcelLocalMeters,
   normalizeBaseDimensions,
   parcelLocalOffsetToWorldLatLng,
   resolveParcelVolumeForPlacement,
@@ -2019,13 +2021,18 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload, edit
       ? payload.modelScale
       : undefined;
 
+  const baseOffset =
+    !movingToNewParcel && parcelVolume
+      ? latLngToParcelLocalMeters(effectiveLat, effectiveLng, parcelVolume)
+      : { baseX: 0, baseZ: 0 };
+
   if (payload.anchorOffset !== undefined) {
     const offRes = validateAnchorOffset(
       {
         ...payload.anchorOffset,
         ...(rawRequestedScale !== undefined ? { scale: rawRequestedScale } : {})
       },
-      { parcelVolume }
+      { parcelVolume, baseOffset }
     );
     if (offRes.error) throw new McpServiceError(offRes.error, 400);
     anchorOffset = {
@@ -2042,7 +2049,7 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload, edit
   } else if (rawRequestedScale !== undefined) {
     const offRes = validateAnchorOffset(
       { ...anchorOffset, scale: rawRequestedScale },
-      { parcelVolume }
+      { parcelVolume, baseOffset }
     );
     if (offRes.error) throw new McpServiceError(offRes.error, 400);
     targetScale = offRes.offset.scale;
@@ -2338,6 +2345,39 @@ export async function preflightUpdateSculpture(db, { sculptureRow, payload, edit
     );
     effectiveLat = Number.isFinite(movedGeo?.lat) ? movedGeo.lat : parcelVolume.centerLat;
     effectiveLng = Number.isFinite(movedGeo?.lng) ? movedGeo.lng : parcelVolume.centerLng;
+  } else if (
+    !movingToNewParcel &&
+    parcelVolume &&
+    Number.isFinite(Number(parcelVolume.centerLat)) &&
+    Number.isFinite(Number(parcelVolume.centerLng))
+  ) {
+    // Self-heal drifted/legacy off-origin sculpture coordinates (e.g. a sculpture whose stored
+    // lat/lng sat across a geohash seam ~25m from land_volumes.center, forcing huge compensating
+    // dx/dz > 20m). Re-anchoring to the parcel volume center preserves the exact 3D world spot
+    // while normalizing dx/dz cleanly inside the parcel footprint.
+    const maxHoriz = Math.max(
+      20,
+      Number(parcelVolume.widthMeters || 0) / 2 + 2,
+      Number(parcelVolume.depthMeters || 0) / 2 + 2
+    );
+    const halfVolW = Number(parcelVolume.widthMeters || 0) / 2;
+    const halfVolD = Number(parcelVolume.depthMeters || 0) / 2;
+    const originOutsideParcel =
+      Math.abs(baseOffset.baseX) > halfVolW + 1 || Math.abs(baseOffset.baseZ) > halfVolD + 1;
+    const largeRawOffset =
+      Math.abs(anchorOffset.dx) > maxHoriz * 0.75 || Math.abs(anchorOffset.dz) > maxHoriz * 0.75;
+    if (
+      (Math.abs(baseOffset.baseX) > 2 || Math.abs(baseOffset.baseZ) > 2) &&
+      (originOutsideParcel || largeRawOffset)
+    ) {
+      effectiveLat = Number(parcelVolume.centerLat);
+      effectiveLng = Number(parcelVolume.centerLng);
+      anchorOffset = {
+        ...anchorOffset,
+        dx: Math.round((baseOffset.baseX + Number(anchorOffset.dx || 0)) * 1000) / 1000,
+        dz: Math.round((baseOffset.baseZ + Number(anchorOffset.dz || 0)) * 1000) / 1000
+      };
+    }
   }
 
   return {
@@ -2656,6 +2696,17 @@ export async function applyUpdateSculpture(
   }
 
   const updated = await fetchSculptureWithModelRow(db, sculptureRow.id);
+  if (editorUser?.id && effectiveParcelId) {
+    await notifyLandArtworkUpdated(db, {
+      parcelId: effectiveParcelId,
+      sculptureId: sculptureRow.id,
+      sculptureTitle: title || sculptureRow.title || 'Artwork',
+      editorSub: editorUser.id,
+      editorName: resolveAuthorHandleForStorage(editorUser, ''),
+      sculptureCreatorSub: sculptureRow.creator_sub || '',
+      movedFromParcelId: movingToNewParcel ? previousParcelId : ''
+    }).catch(() => null);
+  }
   return {
     sculpture: serializeSculptureRow(updated, { includeVoxels: true }),
     revNum: nextRev,
@@ -2708,20 +2759,6 @@ export async function preflightCreateSculptureOnLand(db, { parcelCtx, payload })
     bounds: parcelCtx.bounds
   });
 
-  if (payload.anchorOffset !== undefined) {
-    const offRes = validateAnchorOffset(payload.anchorOffset, { parcelVolume });
-    if (offRes.error) throw new McpServiceError(offRes.error, 400);
-    anchorOffset = {
-      dx: offRes.offset.dx,
-      dy: offRes.offset.dy,
-      dz: offRes.offset.dz,
-      yaw: offRes.offset.yaw,
-      pitch: offRes.offset.pitch ?? 0,
-      roll: offRes.offset.roll ?? 0,
-      ...(offRes.offset.scale !== undefined ? { scale: offRes.offset.scale } : {})
-    };
-  }
-
   if (modelExtract.provided) {
     const checkedMeta = validateEditableTitleAndDescription({
       title: payload.title,
@@ -2751,36 +2788,58 @@ export async function preflightCreateSculptureOnLand(db, { parcelCtx, payload })
     cleanVoxels = validation.cleanVoxels;
   }
 
-  const defaultLat =
+  const hasValidVolumeCenter =
     Number.isFinite(Number(parcelVolume?.centerLat)) &&
-    encodeGeohash(Number(parcelVolume.centerLat), Number(parcelVolume.centerLng), 8).toUpperCase() ===
-      parcelCtx.geohash.toUpperCase()
-      ? Number(parcelVolume.centerLat)
-      : parcelCtx.bounds.center[0];
-  const defaultLng =
     Number.isFinite(Number(parcelVolume?.centerLng)) &&
-    encodeGeohash(Number(parcelVolume.centerLat), Number(parcelVolume.centerLng), 8).toUpperCase() ===
-      parcelCtx.geohash.toUpperCase()
-      ? Number(parcelVolume.centerLng)
-      : parcelCtx.bounds.center[1];
+    Math.abs(Number(parcelVolume.centerLat)) <= 90 &&
+    Math.abs(Number(parcelVolume.centerLng)) <= 180;
+  const defaultLat = hasValidVolumeCenter
+    ? Number(parcelVolume.centerLat)
+    : parcelCtx.bounds.center[0];
+  const defaultLng = hasValidVolumeCenter
+    ? Number(parcelVolume.centerLng)
+    : parcelCtx.bounds.center[1];
 
   const hasPayloadLat = payload.lat !== undefined && payload.lat !== null && payload.lat !== '';
   const hasPayloadLng = payload.lng !== undefined && payload.lng !== null && payload.lng !== '';
-  const lat =
+  let lat =
     hasPayloadLat && Number.isFinite(Number(payload.lat)) && Math.abs(Number(payload.lat)) <= 90
       ? Number(payload.lat)
       : defaultLat;
-  const lng =
+  let lng =
     hasPayloadLng && Number.isFinite(Number(payload.lng)) && Math.abs(Number(payload.lng)) <= 180
       ? Number(payload.lng)
       : defaultLng;
 
   const coordHash = encodeGeohash(lat, lng, 8);
-  if (coordHash.toUpperCase() !== parcelCtx.geohash.toUpperCase()) {
+  const coordMatchesGeohash = coordHash.toUpperCase() === parcelCtx.geohash.toUpperCase();
+  const baseOffset = parcelVolume
+    ? latLngToParcelLocalMeters(lat, lng, parcelVolume)
+    : { baseX: 0, baseZ: 0 };
+  const coordInsideVolume = Boolean(
+    parcelVolume &&
+      Math.abs(baseOffset.baseX) <= Math.max(20, Number(parcelVolume.widthMeters || 0) / 2 + 2) &&
+      Math.abs(baseOffset.baseZ) <= Math.max(20, Number(parcelVolume.depthMeters || 0) / 2 + 2)
+  );
+  if (!coordMatchesGeohash && !coordInsideVolume) {
     throw new McpServiceError(
       `Coordinates (${lat}, ${lng}) lie outside owned parcel ${parcelCtx.parcelId}.`,
       400
     );
+  }
+
+  if (payload.anchorOffset !== undefined) {
+    const offRes = validateAnchorOffset(payload.anchorOffset, { parcelVolume, baseOffset });
+    if (offRes.error) throw new McpServiceError(offRes.error, 400);
+    anchorOffset = {
+      dx: offRes.offset.dx,
+      dy: offRes.offset.dy,
+      dz: offRes.offset.dz,
+      yaw: offRes.offset.yaw,
+      pitch: offRes.offset.pitch ?? 0,
+      roll: offRes.offset.roll ?? 0,
+      ...(offRes.offset.scale !== undefined ? { scale: offRes.offset.scale } : {})
+    };
   }
 
   const sculptureId = globalThis.crypto.randomUUID();
@@ -2937,6 +2996,16 @@ export async function preflightCreateSculptureOnLand(db, { parcelCtx, payload })
         collidingIds: strictCheck.collidingIds || [],
         collidingItems: strictCheck.collidingItems || []
       });
+    }
+
+    if (resolvedAutoFit && hasValidVolumeCenter) {
+      lat = Number(parcelVolume.centerLat);
+      lng = Number(parcelVolume.centerLng);
+      finalTransform = {
+        ...finalTransform,
+        dx: resolvedAutoFit.localX,
+        dz: resolvedAutoFit.localZ
+      };
     }
   }
 
@@ -4666,6 +4735,16 @@ export async function applyRollbackSculptureRevision(
   });
 
   const updated = await fetchSculptureWithModelRow(db, sculptureRow.id);
+  if (ownerUser?.id && sculptureRow.parcel_id) {
+    await notifyLandArtworkUpdated(db, {
+      parcelId: sculptureRow.parcel_id,
+      sculptureId: sculptureRow.id,
+      sculptureTitle: revRow.title || sculptureRow.title || 'Artwork',
+      editorSub: ownerUser.id,
+      editorName: resolveAuthorHandleForStorage(ownerUser, ''),
+      sculptureCreatorSub: sculptureRow.creator_sub || ''
+    }).catch(() => null);
+  }
   return {
     sculpture: serializeSculptureRow(updated, { includeVoxels: true }),
     restoredFromRev: targetRev,

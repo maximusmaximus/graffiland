@@ -5357,7 +5357,8 @@ export function createAppServer(serverOptions = {}) {
         parcelId: effectiveParcelId,
         viewType: 'in_person',
         viewerKey: buildViewerDedupKey({ userId: req.user.id }),
-        verifiedInPerson: true
+        verifiedInPerson: true,
+        notifyOwner: false
       }).catch(() => null);
       await recordSnapshotArtCreated(chatDb, {
         userSub: req.user.id,

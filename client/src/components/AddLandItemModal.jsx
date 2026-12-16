@@ -537,9 +537,9 @@ export default function AddLandItemModal({
         chosenScale = Math.min(chosenScale, Number(af.scale || chosenScale));
         finalOffset = {
           ...offsetObj,
-          dx: Number(af.dx ?? offsetObj.dx),
+          dx: Number(af.localX ?? af.dx ?? offsetObj.dx),
           dy: Number(af.dy ?? offsetObj.dy),
-          dz: Number(af.dz ?? offsetObj.dz)
+          dz: Number(af.localZ ?? af.dz ?? offsetObj.dz)
         };
       } else if (
         validated?.landFit &&
@@ -1251,9 +1251,9 @@ export default function AddLandItemModal({
                               setModelScale(fitMaxScale);
                             }
                             if (autoFitPlan?.ok) {
-                              setDx(Number(autoFitPlan.dx || 0));
+                              setDx(Number(autoFitPlan.localX ?? autoFitPlan.dx ?? 0));
                               setDy(Number(autoFitPlan.dy || 0));
-                              setDz(Number(autoFitPlan.dz || 0));
+                              setDz(Number(autoFitPlan.localZ ?? autoFitPlan.dz ?? 0));
                             }
                             setServerFitHint(null);
                             setStatusMsg('');

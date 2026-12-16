@@ -1621,19 +1621,25 @@ export async function clearUserNotifications(db, userSub, { scope = 'all' } = {}
  */
 async function resolveParcelOwnerInfo(db, parcelId) {
   const cleanParcel = normalizeParcelId(parcelId);
-  const steward = await db
-    .get('SELECT steward_sub, steward_type, steward_name, status FROM land_steward_state WHERE parcel_id = ?', [
-      cleanParcel
-    ])
-    .catch(() => null);
-  const parcel = await db
-    .get('SELECT first_claimant_sub, sculpture_count FROM land_parcels WHERE parcel_id = ?', [cleanParcel])
-    .catch(() => null);
-  const curation = await db
-    .get('SELECT owner_sub, custom_name FROM parcel_curations WHERE parcel_id = ?', [cleanParcel])
-    .catch(() => null);
+  const [deed, steward, parcel, curation] = await Promise.all([
+    db
+      .get('SELECT owner_sub FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcel])
+      .catch(() => null),
+    db
+      .get('SELECT steward_sub, steward_type, steward_name, status FROM land_steward_state WHERE parcel_id = ?', [
+        cleanParcel
+      ])
+      .catch(() => null),
+    db
+      .get('SELECT first_claimant_sub, sculpture_count FROM land_parcels WHERE parcel_id = ?', [cleanParcel])
+      .catch(() => null),
+    db
+      .get('SELECT owner_sub, custom_name FROM parcel_curations WHERE parcel_id = ?', [cleanParcel])
+      .catch(() => null)
+  ]);
 
-  const ownerSub = steward?.steward_sub || curation?.owner_sub || parcel?.first_claimant_sub || '';
+  const ownerSub =
+    deed?.owner_sub || steward?.steward_sub || curation?.owner_sub || parcel?.first_claimant_sub || '';
   const firstSc = !curation?.custom_name
     ? await db
         .get(
@@ -1673,8 +1679,11 @@ async function resolveParcelStakeholders(db, parcelId, primaryOwnerSub = '') {
 
   register(primaryOwnerSub, 'owner');
 
-  const [parcelRow, curationRow, stewardRow, explicitContribs, sculptureAuthors, questArtists] =
+  const [deedRow, parcelRow, curationRow, stewardRow, explicitContribs, sculptureAuthors, questArtists] =
     await Promise.all([
+      db
+        .get('SELECT owner_sub FROM land_deed_nfts WHERE parcel_id = ?', [cleanParcel])
+        .catch(() => null),
       db
         .get('SELECT first_claimant_sub FROM land_parcels WHERE parcel_id = ?', [cleanParcel])
         .catch(() => null),
@@ -1706,6 +1715,7 @@ async function resolveParcelStakeholders(db, parcelId, primaryOwnerSub = '') {
         .catch(() => [])
     ]);
 
+  register(deedRow?.owner_sub, 'owner');
   register(stewardRow?.steward_sub, 'owner');
   register(curationRow?.owner_sub, 'owner');
   register(parcelRow?.first_claimant_sub, 'owner');
@@ -1843,6 +1853,316 @@ export async function notifyAfterSculpturePublished(
   }
 
   return created;
+}
+
+async function resolveNotificationActorHandle(db, { actorSub = '', actorName = '' } = {}) {
+  const cleanSub = String(actorSub || '').trim();
+  const rawName = String(actorName || '').trim();
+  const safeFallbackName = rawName && !/@.+\./.test(rawName) ? rawName : '';
+  if (cleanSub && db?.get) {
+    const row = await db
+      .get('SELECT username, user_number FROM users WHERE id = ? LIMIT 1', [cleanSub])
+      .catch(() => null);
+    const uname = String(row?.username || '').trim().replace(/^@+/, '');
+    if (uname) return `@${uname}`;
+    const num = Number(row?.user_number || 0);
+    if (Number.isFinite(num) && num > 0) return `#${String(Math.floor(num)).padStart(4, '0')}`;
+  }
+  return safeFallbackName || 'Someone';
+}
+
+/**
+ * Notifies the land owner (and sculpture creator if different) when another user updates
+ * or moves an artwork on their Land. Cooldown-deduped so rapid edits don't spam.
+ */
+export async function notifyLandArtworkUpdated(
+  db,
+  {
+    parcelId = '',
+    sculptureId = '',
+    sculptureTitle = 'Artwork',
+    editorSub = '',
+    editorName = '',
+    sculptureCreatorSub = '',
+    movedFromParcelId = '',
+    nowMs = Date.now()
+  } = {}
+) {
+  const cleanParcel = normalizeParcelId(parcelId);
+  const cleanSculptureId = String(sculptureId || '').trim();
+  const cleanEditorSub = String(editorSub || '').trim();
+  if (!cleanParcel || !cleanEditorSub) return [];
+
+  const info = await resolveParcelOwnerInfo(db, cleanParcel);
+  const actor = await resolveNotificationActorHandle(db, {
+    actorSub: cleanEditorSub,
+    actorName: editorName
+  });
+  const safeTitle = String(sculptureTitle || 'Artwork').trim() || 'Artwork';
+  const movedIn = Boolean(
+    movedFromParcelId && normalizeParcelId(movedFromParcelId) !== cleanParcel
+  );
+  const bucket = Math.floor(Number(nowMs || Date.now()) / (3 * 60 * 1000));
+
+  const recipients = new Map();
+  if (info.ownerSub && info.ownerSub !== cleanEditorSub) {
+    recipients.set(info.ownerSub, 'owner');
+  }
+  const cleanCreator = String(sculptureCreatorSub || '').trim();
+  if (cleanCreator && cleanCreator !== cleanEditorSub && !recipients.has(cleanCreator)) {
+    recipients.set(cleanCreator, 'creator');
+  }
+
+  const created = [];
+  for (const [targetSub, role] of recipients.entries()) {
+    const title = movedIn
+      ? `🎨 "${safeTitle}" moved onto "${info.landTitle}"`
+      : `✏️ "${safeTitle}" updated on "${info.landTitle}"`;
+    const message = movedIn
+      ? `${actor} moved "${safeTitle}" onto your Land "${info.landTitle}".`
+      : role === 'owner'
+      ? `${actor} updated "${safeTitle}" on your Land "${info.landTitle}".`
+      : `${actor} updated your artwork "${safeTitle}" on "${info.landTitle}".`;
+    const n = await createNotification(db, {
+      userSub: targetSub,
+      category: movedIn ? 'sculpture_on_land' : 'land_activity',
+      severity: 'info',
+      title,
+      message,
+      parcelId: info.parcelId,
+      sculptureId: cleanSculptureId,
+      actionType: cleanSculptureId ? 'open_sculpture' : 'open_land',
+      actionLabel: cleanSculptureId ? 'Art' : 'Open Land',
+      meta: {
+        eventType: movedIn ? 'artwork_moved_onto_land' : 'artwork_updated',
+        parcelId: info.parcelId,
+        sculptureId: cleanSculptureId,
+        sculptureTitle: safeTitle,
+        landTitle: info.landTitle,
+        actorSub: cleanEditorSub,
+        actorHandle: actor
+      },
+      dedupeKey: movedIn
+        ? `art-move:${cleanSculptureId}:${info.parcelId}:${targetSub}`
+        : `art-upd:${cleanSculptureId}:${cleanEditorSub}:${targetSub}:${bucket}`
+    }).catch(() => null);
+    if (n) created.push(n);
+  }
+  return created;
+}
+
+/**
+ * Notifies the land owner when another user posts an encrypted message in Land Chat.
+ * Strictly zero-plaintext — never reads or embeds message content.
+ */
+export async function notifyLandChatMessage(
+  db,
+  { parcelId = '', sculptureId = '', senderSub = '', senderName = '', nowMs = Date.now() } = {}
+) {
+  const cleanParcel = normalizeParcelId(parcelId);
+  const cleanSender = String(senderSub || '').trim();
+  if (!cleanParcel || !cleanSender) return null;
+
+  const info = await resolveParcelOwnerInfo(db, cleanParcel);
+  if (!info.ownerSub || info.ownerSub === cleanSender) return null;
+
+  const actor = await resolveNotificationActorHandle(db, {
+    actorSub: cleanSender,
+    actorName: senderName
+  });
+  const bucket = Math.floor(Number(nowMs || Date.now()) / (5 * 60 * 1000));
+  return createNotification(db, {
+    userSub: info.ownerSub,
+    category: 'land_activity',
+    severity: 'info',
+    title: `💬 New Land Chat message on "${info.landTitle}"`,
+    message: `${actor} posted in Land Chat on your Land "${info.landTitle}".`,
+    parcelId: info.parcelId,
+    sculptureId: String(sculptureId || '').trim(),
+    actionType: 'open_land',
+    actionLabel: 'Open Land',
+    meta: {
+      eventType: 'land_chat_message',
+      parcelId: info.parcelId,
+      landTitle: info.landTitle,
+      actorSub: cleanSender,
+      actorHandle: actor
+    },
+    dedupeKey: `land-chat:${info.parcelId}:${cleanSender}:${bucket}`
+  }).catch(() => null);
+}
+
+/**
+ * Notifies the land owner when another user fires or unlocks an Interactive Trigger on their Land.
+ */
+export async function notifyLandTriggerFired(
+  db,
+  {
+    parcelId = '',
+    triggerId = '',
+    triggerName = '',
+    triggerType = '',
+    isHidden = false,
+    actorSub = '',
+    actorName = '',
+    nowMs = Date.now()
+  } = {}
+) {
+  const cleanParcel = normalizeParcelId(parcelId);
+  const cleanActor = String(actorSub || '').trim();
+  if (!cleanParcel) return null;
+
+  const info = await resolveParcelOwnerInfo(db, cleanParcel);
+  if (!info.ownerSub || (cleanActor && info.ownerSub === cleanActor)) return null;
+
+  const actor = cleanActor
+    ? await resolveNotificationActorHandle(db, { actorSub: cleanActor, actorName })
+    : String(actorName || '').trim() || 'A visitor';
+  const safeTrig = String(triggerName || triggerType || 'Trigger').trim() || 'Trigger';
+  const verb = isHidden ? 'unlocked' : 'triggered';
+  const bucket = Math.floor(Number(nowMs || Date.now()) / (10 * 60 * 1000));
+  return createNotification(db, {
+    userSub: info.ownerSub,
+    category: 'land_activity',
+    severity: 'info',
+    title: `${isHidden ? '🔓' : '⚡'} "${safeTrig}" ${verb} on "${info.landTitle}"`,
+    message: `${actor} ${verb} "${safeTrig}" on your Land "${info.landTitle}".`,
+    parcelId: info.parcelId,
+    actionType: 'open_land',
+    actionLabel: 'Inspect',
+    meta: {
+      eventType: isHidden ? 'trigger_unlocked' : 'trigger_fired',
+      parcelId: info.parcelId,
+      triggerId: String(triggerId || '').trim(),
+      triggerName: safeTrig,
+      triggerType: String(triggerType || '').trim(),
+      landTitle: info.landTitle,
+      actorSub: cleanActor,
+      actorHandle: actor
+    },
+    dedupeKey: `trig:${String(triggerId || cleanParcel)}:${cleanActor || 'anon'}:${bucket}`
+  }).catch(() => null);
+}
+
+/**
+ * Notifies the land owner when another user stars / bookmarks their Land.
+ */
+export async function notifyLandStarred(
+  db,
+  { parcelId = '', actorSub = '', actorName = '' } = {}
+) {
+  const cleanParcel = normalizeParcelId(parcelId);
+  const cleanActor = String(actorSub || '').trim();
+  if (!cleanParcel || !cleanActor) return null;
+
+  const info = await resolveParcelOwnerInfo(db, cleanParcel);
+  if (!info.ownerSub || info.ownerSub === cleanActor) return null;
+
+  const actor = await resolveNotificationActorHandle(db, {
+    actorSub: cleanActor,
+    actorName
+  });
+  return createNotification(db, {
+    userSub: info.ownerSub,
+    category: 'land_activity',
+    severity: 'info',
+    title: `⭐ ${actor} starred "${info.landTitle}"`,
+    message: `${actor} bookmarked your Land "${info.landTitle}" to their Starred Lands.`,
+    parcelId: info.parcelId,
+    actionType: 'open_land',
+    actionLabel: 'Open Land',
+    meta: {
+      eventType: 'land_starred',
+      parcelId: info.parcelId,
+      landTitle: info.landTitle,
+      actorSub: cleanActor,
+      actorHandle: actor
+    },
+    dedupeKey: `land-star:${info.parcelId}:${cleanActor}`
+  }).catch(() => null);
+}
+
+/**
+ * Notifies the land owner when another user captures a Camera Snapshot on their Land.
+ */
+export async function notifyLandSnapshotCaptured(
+  db,
+  { parcelId = '', sculptureId = '', snapshotId = '', actorSub = '', actorName = '', nowMs = Date.now() } = {}
+) {
+  const cleanParcel = normalizeParcelId(parcelId);
+  const cleanActor = String(actorSub || '').trim();
+  if (!cleanParcel || !cleanActor) return null;
+
+  const info = await resolveParcelOwnerInfo(db, cleanParcel);
+  if (!info.ownerSub || info.ownerSub === cleanActor) return null;
+
+  const actor = await resolveNotificationActorHandle(db, {
+    actorSub: cleanActor,
+    actorName
+  });
+  const bucket = Math.floor(Number(nowMs || Date.now()) / (10 * 60 * 1000));
+  return createNotification(db, {
+    userSub: info.ownerSub,
+    category: 'land_activity',
+    severity: 'info',
+    title: `📸 ${actor} snapped "${info.landTitle}"`,
+    message: `${actor} captured a live snapshot at your Land "${info.landTitle}".`,
+    parcelId: info.parcelId,
+    sculptureId: String(sculptureId || '').trim(),
+    actionType: 'open_land',
+    actionLabel: 'Open Land',
+    meta: {
+      eventType: 'land_snapshot',
+      parcelId: info.parcelId,
+      snapshotId: String(snapshotId || '').trim(),
+      landTitle: info.landTitle,
+      actorSub: cleanActor,
+      actorHandle: actor
+    },
+    dedupeKey: snapshotId
+      ? `land-snap:${String(snapshotId).trim()}`
+      : `land-snap:${info.parcelId}:${cleanActor}:${bucket}`
+  }).catch(() => null);
+}
+
+/**
+ * Notifies the land owner when another signed-in user visits / checks in to their Land IRL.
+ * Deduped to at most once per visitor per UTC day.
+ */
+export async function notifyLandInPersonVisit(
+  db,
+  { parcelId = '', visitorSub = '', visitorName = '', nowMs = Date.now() } = {}
+) {
+  const cleanParcel = normalizeParcelId(parcelId);
+  const cleanVisitor = String(visitorSub || '').trim();
+  if (!cleanParcel || !cleanVisitor) return null;
+
+  const info = await resolveParcelOwnerInfo(db, cleanParcel);
+  if (!info.ownerSub || info.ownerSub === cleanVisitor) return null;
+
+  const actor = await resolveNotificationActorHandle(db, {
+    actorSub: cleanVisitor,
+    actorName: visitorName
+  });
+  const utcDay = new Date(Number(nowMs || Date.now())).toISOString().slice(0, 10);
+  return createNotification(db, {
+    userSub: info.ownerSub,
+    category: 'land_activity',
+    severity: 'info',
+    title: `📍 ${actor} visited "${info.landTitle}" IRL`,
+    message: `${actor} checked in on site at your Land "${info.landTitle}".`,
+    parcelId: info.parcelId,
+    actionType: 'open_land',
+    actionLabel: 'Open Land',
+    meta: {
+      eventType: 'land_irl_visit',
+      parcelId: info.parcelId,
+      landTitle: info.landTitle,
+      actorSub: cleanVisitor,
+      actorHandle: actor
+    },
+    dedupeKey: `land-irl:${info.parcelId}:${cleanVisitor}:${utcDay}`
+  }).catch(() => null);
 }
 
 /**

@@ -8421,7 +8421,8 @@ export default {
           parcelId: effectiveParcelId,
           viewType: 'in_person',
           viewerKey: buildViewerDedupKey({ userId: user.id }),
-          verifiedInPerson: true
+          verifiedInPerson: true,
+          notifyOwner: false
         }).catch(() => null);
         await recordSnapshotArtCreated(d1Adapter, {
           userSub: user.id,

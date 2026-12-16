@@ -32,6 +32,7 @@ import {
   resolveLandCoords
 } from '../utils/landMapHelpers.js';
 import { resolveMiniMapLandBoundary } from '../utils/landPreviewHelpers.js';
+import { buildConcisePlacementIssue } from '../utils/modelPlacementGate.js';
 import { getLeafletTileConfig, useMapTheme } from '../utils/mapTheme.js';
 import {
   decryptPinnedIpfsBatch,
@@ -1895,7 +1896,7 @@ export default function SculptureModal({
         summary: resolved.summary
       });
       setPropNotice(
-        `${resolved.summary} Click "Save Artwork Changes" to move & save.`
+        `Ready to move to "${resolved.targetLandName}" — tap Save Artwork Changes to apply.`
       );
       return { ok: true, resolved };
     }
@@ -1908,7 +1909,7 @@ export default function SculptureModal({
         overrideTransform: resolved.transform
       });
     }
-    setPropNotice(resolved.summary || 'Auto-resolved placement cleanly inside land bounds.');
+    setPropNotice('Fitted cleanly inside this land — tap Save Artwork Changes to apply.');
     return { ok: true, resolved };
   }
 
@@ -2706,24 +2707,26 @@ export default function SculptureModal({
   const dzDisplay = metersToUnitLength(editOffset.dz || 0, unitSystem, { decimals: 2 });
   const dyDisplay = metersToUnitLength(editOffset.dy || 0, unitSystem, { decimals: 2 });
   const isPositioningErrorText = (msg) =>
-    /intersect|outside|bounds|overlap|too large|exceeds|crowd|cannot fit|no open space|collision|land_full/i.test(
+    /anchoroffset|landmark|intersect|outside|bounds|overlap|too large|exceeds|crowd|cannot fit|no open space|collision|land_full/i.test(
       String(msg || '')
     );
+  const activeArtworkDimsLabel = formatSculptureDimensionTriple(
+    activeScaleDims.w,
+    activeScaleDims.h,
+    activeScaleDims.d,
+    unitSystem
+  );
+  const activeLandDimsLabel = formatDimensionTriple(
+    placementVolume.widthMeters,
+    placementVolume.depthMeters,
+    placementVolume.heightMeters,
+    unitSystem,
+    { compact: true }
+  );
   const livePlacementErrorText =
     livePlacement && !livePlacement.ok
       ? livePlacement.reason === 'exceeds_land_bounds'
-        ? `Scale ${Number(editScale || 1).toFixed(2)}× (${formatSculptureDimensionTriple(
-            activeScaleDims.w,
-            activeScaleDims.h,
-            activeScaleDims.d,
-            unitSystem
-          )}) exceeds the ${formatDimensionTriple(
-            placementVolume.widthMeters,
-            placementVolume.depthMeters,
-            placementVolume.heightMeters,
-            unitSystem,
-            { compact: true }
-          )} land bounds (max ${Number(
+        ? `Scale ${Number(editScale || 1).toFixed(2)}× (${activeArtworkDimsLabel}) exceeds the ${activeLandDimsLabel} land bounds (max ${Number(
             livePlacement.maxScaleForLand || maxScaleForLand || 1
           ).toFixed(2)}×).`
         : livePlacement.message
@@ -2738,6 +2741,17 @@ export default function SculptureModal({
       : propError && isPositioningErrorText(propError)
       ? propError
       : '';
+  const placementIssue = hasPositioningError
+    ? buildConcisePlacementIssue({
+        livePlacement: !pendingAutoResolveMove && livePlacement && !livePlacement.ok ? livePlacement : null,
+        propError: propError && isPositioningErrorText(propError) ? propError : '',
+        detailedMessage: positioningErrorMessage,
+        editScale,
+        maxSafeScale: livePlacement?.maxScaleForLand || maxScaleForLand || 0,
+        artworkDimsLabel: activeArtworkDimsLabel,
+        landDimsLabel: activeLandDimsLabel
+      })
+    : null;
 
   const showModelView3dMap =
     !isPendingPreview && shouldShowModelView3dMap({ dims: activeScaleDims, hasCoords });
@@ -3993,14 +4007,27 @@ export default function SculptureModal({
               </div>
             )}
 
-            {/* Positioning errors ONLY — shown exclusively when there is a positioning/bounds/intersection error */}
-            {hasPositioningError && (
+            {/* Positioning errors ONLY — concise summary with extra details inside (i) InfoTip */}
+            {hasPositioningError && placementIssue && (
               <div
                 className="sculpture-placement-status is-blocked"
                 data-testid="sculpture-placement-blocked"
                 role="alert"
               >
-                <span>⛔ {positioningErrorMessage}</span>
+                <div className="sculpture-placement-summary-row">
+                  <span data-testid="sculpture-placement-summary">⛔ {placementIssue.summary}</span>
+                  <span data-testid="sculpture-placement-info-tip">
+                    <InfoTip title={placementIssue.detailTitle} mode="popover" align="right">
+                      <div data-testid="sculpture-placement-info-body">
+                        <p style={{ margin: '0 0 6px' }}>{placementIssue.detailText}</p>
+                        <p style={{ margin: 0 }}>
+                          Tap <strong>Auto Resolve</strong> to preview a clean fit, or{' '}
+                          <strong>Auto Resolve &amp; Save</strong> to fit and save right away.
+                        </p>
+                      </div>
+                    </InfoTip>
+                  </span>
+                </div>
                 <div className="sculpture-autoresolve-actions">
                   <button
                     type="button"

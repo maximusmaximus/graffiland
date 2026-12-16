@@ -11,6 +11,7 @@ import {
 } from './chatPolicy.mjs';
 import { recordInPersonHumanInteraction } from './landArchiveService.mjs';
 import { normalizeParcelId } from './mcp/helpers.mjs';
+import { notifyLandChatMessage } from './notificationService.mjs';
 import { formatPinBatchMeta, getPinnedBatchMeta, isUserLandHolder } from './pinService.mjs';
 import { sanitizeAndValidateText } from './textGuard.mjs';
 
@@ -1510,6 +1511,14 @@ export async function postEncryptedChatMessage(
       interactionType: 'ar_chat',
       awakenDormant: true
     }).catch(() => {});
+  }
+  if (parcelId && user?.id) {
+    await notifyLandChatMessage(db, {
+      parcelId,
+      sculptureId: boardId,
+      senderSub: user.id,
+      senderName: saved?.sender_username ? `@${saved.sender_username}` : user.username ? `@${user.username}` : ''
+    }).catch(() => null);
   }
   return { boardId, message: formatMessageRow(saved) };
 }
