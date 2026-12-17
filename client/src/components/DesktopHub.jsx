@@ -326,6 +326,8 @@ export default function DesktopHub({
   const [mintBusy, setMintBusy] = useState(false);
   const [landStatus, setLandStatus] = useState('');
   const [recentlyMintedParcels, setRecentlyMintedParcels] = useState([]);
+  const recentlyMintedParcelsRef = useRef(recentlyMintedParcels);
+  recentlyMintedParcelsRef.current = recentlyMintedParcels;
   const [mintLimitError, setMintLimitError] = useState(null);
   const [autoMintQueued, setAutoMintQueued] = useState(false);
   const autoMintTimerRef = useRef(null);
@@ -959,7 +961,20 @@ export default function DesktopHub({
           replaceAll: initialWasCompleteUnpaged || prev.length === 0
         })
       );
-      setParcels(pRes.parcels || []);
+      const fetchedParcels = Array.isArray(pRes.parcels) ? pRes.parcels : [];
+      const fetchedIds = new Set(
+        fetchedParcels.map((p) => String(p?.parcelId || '').toUpperCase()).filter(Boolean)
+      );
+      const nowForOptimistic = Date.now();
+      const pendingOptimistic = (recentlyMintedParcelsRef.current || []).filter((p) => {
+        const pid = String(p?.parcelId || '').toUpperCase();
+        if (!pid || fetchedIds.has(pid)) return false;
+        const mintedAt = Number(p?.mintedAtMs || 0);
+        return mintedAt > 0 && nowForOptimistic - mintedAt < 20000 && Boolean(p?.volume?.ring);
+      });
+      setParcels(
+        pendingOptimistic.length > 0 ? [...pendingOptimistic, ...fetchedParcels] : fetchedParcels
+      );
       setListings(mRes.listings || []);
       setDualLeaders({
         aiStewards: lRes.aiStewards || [],
@@ -3940,6 +3955,78 @@ export default function DesktopHub({
     [openDesktopLandManagement, copyMintedLandAgentPrompt]
   );
 
+  const buildOptimisticMintedParcel = useCallback(
+    (rec) => {
+      if (!rec?.parcelId) return null;
+      const vol = rec.volume || {};
+      const centerLat = Number(vol.centerLat ?? rec.centerLat);
+      const centerLng = Number(vol.centerLng ?? rec.centerLng);
+      const widthMeters = Number(vol.widthMeters || LAND_VOLUME_LIMITS.defaultWidthMeters);
+      const depthMeters = Number(vol.depthMeters || LAND_VOLUME_LIMITS.defaultDepthMeters);
+      const heightMeters = Number(vol.heightMeters || LAND_VOLUME_LIMITS.defaultHeightMeters);
+      const rotationDeg = Number(vol.rotationDeg || 0);
+      const hasGeom =
+        Array.isArray(vol.corners) &&
+        vol.corners.length >= 4 &&
+        Array.isArray(vol.ring) &&
+        vol.ring.length >= 4;
+      const footprint =
+        !hasGeom && Number.isFinite(centerLat) && Number.isFinite(centerLng)
+          ? computeOrientedFootprintLngLat({
+              lat: centerLat,
+              lng: centerLng,
+              widthMeters,
+              depthMeters,
+              rotationDeg
+            })
+          : null;
+      const normalizedVol = {
+        ...vol,
+        centerLat,
+        centerLng,
+        widthMeters,
+        depthMeters,
+        heightMeters,
+        zScale: Number(vol.zScale || (heightMeters / LAND_VOLUME_LIMITS.defaultHeightMeters).toFixed(3)),
+        rotationDeg,
+        corners: hasGeom ? vol.corners : footprint?.corners || [],
+        ring: hasGeom ? vol.ring : footprint?.ring || []
+      };
+      return {
+        ...rec,
+        parcelId: rec.parcelId,
+        customName: rec.customName || 'Land',
+        description: rec.description || '',
+        centerLat,
+        centerLng,
+        ownerSub: user?.id || '',
+        claimedBy: user?.id || '',
+        stewardStatus: 'dormant',
+        mintedAtMs: Date.now(),
+        volume: normalizedVol
+      };
+    },
+    [user?.id]
+  );
+
+  const upsertOptimisticMintedParcels = useCallback(
+    (records) => {
+      const enriched = (records || []).map(buildOptimisticMintedParcel).filter(Boolean);
+      if (!enriched.length) return [];
+      const addedUpper = new Set(enriched.map((p) => String(p.parcelId).toUpperCase()));
+      setRecentlyMintedParcels((prev) => [
+        ...enriched,
+        ...prev.filter((p) => !addedUpper.has(String(p?.parcelId || '').toUpperCase()))
+      ]);
+      setParcels((prev) => [
+        ...enriched,
+        ...(prev || []).filter((p) => !addedUpper.has(String(p?.parcelId || '').toUpperCase()))
+      ]);
+      return enriched;
+    },
+    [buildOptimisticMintedParcel]
+  );
+
   const handleMintDraft = useCallback(async (draft) => {
     if (!draft) return;
     if (!user?.id) {
@@ -3983,10 +4070,7 @@ export default function DesktopHub({
           rotationDeg: draft.rotationDeg
         }
       };
-      setRecentlyMintedParcels((prev) => [
-        mintedParcelRecord,
-        ...prev.filter((p) => p.parcelId !== res.parcelId)
-      ]);
+      upsertOptimisticMintedParcels([mintedParcelRecord]);
       const remainingDrafts = draftParcelsRawRef.current.filter((item) => item.id !== draft.id);
       if (remainingDrafts.length === 0) {
         resumeDrawAfterDeleteRef.current = false;
@@ -4066,6 +4150,7 @@ export default function DesktopHub({
     user?.id,
     cancelAutoMintQueue,
     emitMintedLandsToast,
+    upsertOptimisticMintedParcels,
     refreshData,
     refreshMyLands,
     applyDraftState,
@@ -4213,10 +4298,7 @@ export default function DesktopHub({
 
       let latestMintStatus = myLandsMintStatusRef.current;
       if (stepMintedSet.size > 0) {
-        setRecentlyMintedParcels((prev) => {
-          const addedIds = new Set(stepMintedRecords.map((r) => r.parcelId));
-          return [...stepMintedRecords, ...prev.filter((p) => !addedIds.has(p.parcelId))];
-        });
+        upsertOptimisticMintedParcels(stepMintedRecords);
         const remainingDrafts = draftParcelsRawRef.current.filter((item) => !stepMintedSet.has(item.id));
         if (remainingDrafts.length === 0) {
           resumeDrawAfterDeleteRef.current = false;
@@ -4353,6 +4435,7 @@ export default function DesktopHub({
       user?.id,
       cancelAutoMintQueue,
       emitMintedLandsToast,
+      upsertOptimisticMintedParcels,
       refreshData,
       refreshMyLands,
       applyDraftState,

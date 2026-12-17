@@ -64,6 +64,7 @@ import {
   computePrismScreenGeometry,
   hitTestMintedParcelPrism,
   pointInPolygon2D,
+  projectClippedPrismEdges,
   projectLngLatAltToScreen
 } from '../utils/map3dProjection.js';
 export { hitTestMintedParcelPrism };
@@ -267,6 +268,7 @@ function draftToFeature(d, isSelected) {
         }).ring;
   const hasError = Boolean(d?.hasOverlap || !d?.valid);
   const color = hasError ? '#ff4d6d' : isSelected ? '#00f5d4' : '#00bbf9';
+  const innerColor = hasError ? '#ffd6de' : isSelected ? '#eafffc' : '#cbeeff';
   return {
     type: 'Feature',
     properties: {
@@ -274,13 +276,66 @@ function draftToFeature(d, isSelected) {
       parcelId: d.parcelId,
       heightMeters: Number(d.heightMeters || LAND_VOLUME_LIMITS.defaultHeightMeters),
       baseAltitudeM: Number(d.baseAltitudeM || 0),
-      color
+      color,
+      innerColor,
+      isSelected: isSelected ? 1 : 0
     },
     geometry: {
       type: 'Polygon',
       coordinates: [ring]
     }
   };
+}
+
+/**
+ * Strokes near-plane clipped 3D wireframe edges for an unminted draft when one or more
+ * corners pass behind the camera (where full 8-corner `computePrismScreenGeometry` returns null),
+ * ensuring draft boundary lines NEVER vanish while the user inspects or mints an adjacent land.
+ */
+function drawClippedDraftWireframe(
+  ctx,
+  clipped,
+  { outerColor, innerColor, lineWidth = 2.2, glowBlur = 14 } = {}
+) {
+  if (!ctx || !clipped?.edges?.length) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Dark contrast halo
+  ctx.strokeStyle = 'rgba(4, 10, 20, 0.78)';
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = lineWidth + 2.4;
+  ctx.beginPath();
+  for (const edge of clipped.edges) {
+    ctx.moveTo(edge.a.x, edge.a.y);
+    ctx.lineTo(edge.b.x, edge.b.y);
+  }
+  ctx.stroke();
+
+  // Glowing outer neon line
+  ctx.strokeStyle = outerColor;
+  ctx.shadowColor = outerColor;
+  ctx.shadowBlur = glowBlur;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  for (const edge of clipped.edges) {
+    ctx.moveTo(edge.a.x, edge.a.y);
+    ctx.lineTo(edge.b.x, edge.b.y);
+  }
+  ctx.stroke();
+
+  // Crisp bright core
+  ctx.strokeStyle = innerColor;
+  ctx.shadowBlur = 0;
+  ctx.lineWidth = Math.max(1.0, lineWidth * 0.45);
+  ctx.beginPath();
+  for (const edge of clipped.edges) {
+    ctx.moveTo(edge.a.x, edge.a.y);
+    ctx.lineTo(edge.b.x, edge.b.y);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawGlowingPrism(
@@ -295,6 +350,8 @@ function drawGlowingPrism(
     activeHandle = '',
     includeBottomEdges = true,
     litHighlight = false,
+    farAlphaOverride = null,
+    fadeClosestVerticalEdge = true,
     viewportWidth = 0,
     viewportHeight = 0,
     fadeNearWhenUncontained = false,
@@ -352,9 +409,14 @@ function drawGlowingPrism(
     glowBlur,
     darkHalo: true,
     nearAlpha: 1.0,
-    farAlpha: litHighlight ? 0.62 : 0.32,
+    farAlpha:
+      Number.isFinite(Number(farAlphaOverride)) && farAlphaOverride !== null
+        ? Number(farAlphaOverride)
+        : litHighlight
+          ? 0.62
+          : 0.32,
     includeBottomEdges,
-    fadeClosestVerticalEdge: true,
+    fadeClosestVerticalEdge,
     closestVerticalAlpha: 0.18,
     viewportWidth,
     viewportHeight,
@@ -814,14 +876,23 @@ export default function MapView3D({
 
   // Latest props kept in refs for synchronous MapLibre event handlers & 60fps Canvas2D rendering
   const sculpturesRef = useRef(sculptures);
+  sculpturesRef.current = sculptures;
   const selectedSculptureIdRef = useRef(selectedSculptureId);
+  selectedSculptureIdRef.current = selectedSculptureId;
   const selectedParcelIdRef = useRef(selectedParcelId);
+  selectedParcelIdRef.current = selectedParcelId;
   const parcelsRef = useRef(parcels);
+  parcelsRef.current = parcels;
   const draftsRef = useRef(draftParcels);
+  draftsRef.current = draftParcels;
   const selectedDraftIdRef = useRef(selectedDraftId);
+  selectedDraftIdRef.current = selectedDraftId;
   const hoveredDraftIdRef = useRef(hoveredDraftId);
+  hoveredDraftIdRef.current = hoveredDraftId;
   const activeHandleRef = useRef(activeHandle);
+  activeHandleRef.current = activeHandle;
   const drawModeRef = useRef(drawMode);
+  drawModeRef.current = drawMode;
   const isMintLandView = Boolean(mintLandMode || drawMode);
   const isMintLandViewRef = useRef(isMintLandView);
   isMintLandViewRef.current = isMintLandView;
@@ -1456,11 +1527,11 @@ export default function MapView3D({
     threeLayerRef.current?.setGlobalOpacity?.(otherLandAlpha, { litParcelIds: litMintParcelIds });
     ctx.restore();
 
-    // 2) Considered draft parcels -> electric Cyber Cyan with interactive corner balls, edge bars & vertical rotate bars
+    // 2) Considered draft parcels -> electric Cyber Cyan with interactive corner balls, edge bars & vertical rotate bars.
+    // Unminted draft lines MUST stay bold, unoccluded, and visible until minted — even when an adjacent land
+    // is minted/selected or when large draft corners pass behind the camera near-plane.
     let activeGizmoCoords = null;
     for (const d of draftsRef.current || []) {
-      const geom = computePrismScreenGeometry(map, maplibregl, d);
-      if (!geom) continue;
       const isSelected = d.id === selectedDraftIdRef.current;
       const isHovered = d.id === hoveredDraftIdRef.current;
       const showGizmo = isSelected || isHovered;
@@ -1476,14 +1547,44 @@ export default function MapView3D({
         { compact: true }
       )} · ${Math.round(d.rotationDeg || 0)}°`;
 
+      const geom = computePrismScreenGeometry(map, maplibregl, d);
+      if (!geom) {
+        const clipped = projectClippedPrismEdges(map, maplibregl, d);
+        if (!clipped) continue;
+        drawClippedDraftWireframe(ctx, clipped, {
+          outerColor,
+          innerColor,
+          lineWidth: showGizmo ? 2.6 : 2.2,
+          glowBlur: showGizmo ? 18 : 13
+        });
+        if (clipped.labelAnchor) {
+          pendingFloatingLabels.push({
+            geom: {
+              topCenter: clipped.labelAnchor,
+              top: [clipped.labelAnchor],
+              bottom: [clipped.labelAnchor]
+            },
+            label: dimLabel,
+            outerColor,
+            innerColor,
+            liftPx: 18,
+            minY: 16
+          });
+        }
+        continue;
+      }
+
       drawGlowingPrism(ctx, geom, {
         outerColor,
         innerColor,
-        lineWidth: showGizmo ? 2.5 : 1.9,
-        glowBlur: showGizmo ? 18 : 11,
+        lineWidth: showGizmo ? 2.6 : 2.2,
+        glowBlur: showGizmo ? 18 : 13,
+        farAlphaOverride: showGizmo ? 0.68 : 0.62,
+        fadeClosestVerticalEdge: false,
+        fadeNearWhenUncontained: false,
         showGizmo,
         activeHandle: handleForThis,
-        buildingOccluders
+        buildingOccluders: null
       });
 
       pendingFloatingLabels.push({
@@ -2766,6 +2867,43 @@ export default function MapView3D({
           paint: {
             'fill-color': ['get', 'color'],
             'fill-opacity': 0.2
+          }
+        });
+      }
+      if (!map.getLayer('draft-lands-floor-glow')) {
+        map.addLayer({
+          id: 'draft-lands-floor-glow',
+          type: 'line',
+          source: 'draft-lands',
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': ['case', ['==', ['coalesce', ['get', 'isSelected'], 0], 1], 8, 6.5],
+            'line-blur': 5,
+            'line-opacity': 0.56
+          }
+        });
+      }
+      if (!map.getLayer('draft-lands-floor-outline')) {
+        map.addLayer({
+          id: 'draft-lands-floor-outline',
+          type: 'line',
+          source: 'draft-lands',
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': ['case', ['==', ['coalesce', ['get', 'isSelected'], 0], 1], 3.2, 2.6],
+            'line-opacity': 0.96
+          }
+        });
+      }
+      if (!map.getLayer('draft-lands-floor-core')) {
+        map.addLayer({
+          id: 'draft-lands-floor-core',
+          type: 'line',
+          source: 'draft-lands',
+          paint: {
+            'line-color': ['coalesce', ['get', 'innerColor'], '#eafffc'],
+            'line-width': 1.25,
+            'line-opacity': 0.88
           }
         });
       }
