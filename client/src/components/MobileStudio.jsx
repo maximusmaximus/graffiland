@@ -7417,12 +7417,11 @@ export default function MobileStudio({
           user={user}
           config={config}
           onUserUpdate={(nextUser) => {
-            if (
+            const isOwnProfileHandle =
               profileHandle &&
-              user?.username &&
-              profileHandle.toLowerCase() === user.username.toLowerCase() &&
-              nextUser?.username
-            ) {
+              ((user?.username && profileHandle.toLowerCase() === user.username.toLowerCase()) ||
+                (user?.id && profileHandle === user.id));
+            if (isOwnProfileHandle && nextUser?.username) {
               setProfileHandle(nextUser.username);
             }
             onUserUpdate(nextUser);

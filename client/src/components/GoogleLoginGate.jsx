@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, setStoredToken } from '../utils/api.js';
+import { api, sanitizeApiErrorMessage, setStoredToken } from '../utils/api.js';
 import BrandLogo from './BrandLogo.jsx';
 import InfoTip from './InfoTip.jsx';
 import SprayCanPendingLoader from './SprayCanPendingLoader.jsx';
@@ -35,7 +35,10 @@ export default function GoogleLoginGate({
             setStoredToken(data.token);
             onSuccess(data.user);
           } catch (err) {
-            setError(err.message);
+            setError(
+              sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+                'Sign-in failed. Please try again.'
+            );
           } finally {
             setLoading(false);
           }
@@ -78,7 +81,10 @@ export default function GoogleLoginGate({
       setStoredToken(data.token);
       onSuccess(data.user);
     } catch (err) {
-      setError(err.message);
+      setError(
+        sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+          'Sign-in failed. Please try again.'
+      );
     } finally {
       setLoading(false);
     }

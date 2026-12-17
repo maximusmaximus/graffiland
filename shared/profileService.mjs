@@ -178,6 +178,51 @@ function buildGoogleMapsUrl(lat, lng) {
 }
 
 /**
+ * Generate up to `count` verified-available handle alternatives near `baseUsername`
+ * using a single indexed lookup on `LOWER(username)`.
+ * @param {any} db
+ * @param {string} baseUsername
+ * @param {{ excludeUserId?: string, count?: number }} [opts]
+ * @returns {Promise<string[]>}
+ */
+export async function findAvailableUsernameSuggestions(
+  db,
+  baseUsername = '',
+  { excludeUserId = '', count = 3 } = {}
+) {
+  const cleanBase = normalizeUsername(baseUsername);
+  if (!cleanBase || !db || typeof db.all !== 'function') return [];
+  const maxCount = Math.max(1, Math.min(5, Number(count) || 3));
+  const stem = cleanBase.replace(/[_-]+$/, '').slice(0, 18) || 'creator';
+  const suffixes = ['_2', '_art', '_irl', '_3', '_3d', '_7', '_24', '_88'];
+  const candidates = [];
+  const seen = new Set([cleanBase]);
+  for (const suffix of suffixes) {
+    const candidate = normalizeUsername(`${stem}${suffix}`.slice(0, 24));
+    if (!candidate || seen.has(candidate)) continue;
+    const check = validateUsername(candidate);
+    if (!check.ok) continue;
+    seen.add(check.username);
+    candidates.push(check.username);
+  }
+  if (candidates.length === 0) return [];
+  try {
+    const placeholders = candidates.map(() => '?').join(', ');
+    const sql = excludeUserId
+      ? `SELECT LOWER(username) AS uname FROM users WHERE LOWER(username) IN (${placeholders}) AND id != ?`
+      : `SELECT LOWER(username) AS uname FROM users WHERE LOWER(username) IN (${placeholders})`;
+    const params = excludeUserId ? [...candidates, excludeUserId] : candidates;
+    const rows = await db.all(sql, params);
+    const taken = new Set(
+      (Array.isArray(rows) ? rows : []).map((r) => String(r?.uname || '').trim().toLowerCase())
+    );
+    return candidates.filter((c) => !taken.has(c)).slice(0, maxCount);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Check whether a username is valid and available to claim.
  * @param {any} db
  * @param {{ username?: string, excludeUserId?: string }} [params]
@@ -189,7 +234,8 @@ export async function checkUsernameAvailability(db, { username = '', excludeUser
       available: false,
       isCurrent: false,
       username: check.username,
-      reason: check.error
+      reason: check.error,
+      suggestions: []
     };
   }
 
@@ -203,16 +249,22 @@ export async function checkUsernameAvailability(db, { username = '', excludeUser
       available: true,
       isCurrent: true,
       username: check.username,
-      reason: 'This is your current username.'
+      reason: 'This is your current username.',
+      suggestions: []
     };
   }
 
   if (existing) {
+    const suggestions = await findAvailableUsernameSuggestions(db, check.username, {
+      excludeUserId,
+      count: 3
+    });
     return {
       available: false,
       isCurrent: false,
       username: check.username,
-      reason: `@${check.username} is already taken. Try another handle.`
+      reason: `@${check.username} is already taken. Try another handle.`,
+      suggestions
     };
   }
 
@@ -220,7 +272,8 @@ export async function checkUsernameAvailability(db, { username = '', excludeUser
     available: true,
     isCurrent: false,
     username: check.username,
-    reason: `@${check.username} is available!`
+    reason: `@${check.username} is available!`,
+    suggestions: []
   };
 }
 
@@ -427,7 +480,14 @@ export async function updateUserProfile(
       [check.username, user.id]
     );
     if (existing) {
-      throw makeError(`@${check.username} is already taken. Choose a different username.`, 409);
+      const suggestions = await findAvailableUsernameSuggestions(db, check.username, {
+        excludeUserId: user.id,
+        count: 3
+      });
+      throw makeError(`@${check.username} is already taken. Choose a different username.`, 409, {
+        code: 'USERNAME_TAKEN',
+        suggestions
+      });
     }
     usernameChanged = check.username.toLowerCase() !== nextUsername.toLowerCase();
     // Layer 2: Username change cooldown (1x per 24h after initial onboarding handle is set)
@@ -463,6 +523,9 @@ export async function updateUserProfile(
     nextUsername = check.username;
   } else if (
     !nextUsername &&
+    bio === undefined &&
+    avatarImage === undefined &&
+    headerImage === undefined &&
     profilePublic === undefined &&
     showAgentNames === undefined &&
     showActivitiesMenu === undefined &&
@@ -604,7 +667,14 @@ export async function updateUserProfile(
         ]
       );
     } else if (/UNIQUE|constraint/i.test(msg)) {
-      throw makeError(`@${nextUsername} is already taken. Choose a different username.`, 409);
+      const suggestions = await findAvailableUsernameSuggestions(db, nextUsername, {
+        excludeUserId: user.id,
+        count: 3
+      });
+      throw makeError(`@${nextUsername} is already taken. Choose a different username.`, 409, {
+        code: 'USERNAME_TAKEN',
+        suggestions
+      });
     } else {
       throw err;
     }

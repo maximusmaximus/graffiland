@@ -4999,7 +4999,10 @@ export default function DesktopHub({
       ? [
           {
             id: 'profile',
-            title: `@${profileHandle}`,
+            title:
+              user?.id && profileHandle === user.id && !user?.username
+                ? 'Your Profile'
+                : `@${profileHandle}`,
             emoji: '👤',
             canClose: true,
             blocksMap: true,
@@ -7063,19 +7066,26 @@ export default function DesktopHub({
       )}
 
       {profileHandle && (
-        <DesktopWindowSlot id="profile" title={`@${profileHandle}`} baseZIndex={2600}>
+        <DesktopWindowSlot
+          id="profile"
+          title={
+            user?.id && profileHandle === user.id && !user?.username
+              ? 'Your Profile'
+              : `@${profileHandle}`
+          }
+          baseZIndex={2600}
+        >
         <ProfileModal
           handle={profileHandle}
           user={user}
           config={config}
           initialSection={profileInitialSection}
           onUserUpdate={(nextUser) => {
-            if (
+            const isOwnProfileHandle =
               profileHandle &&
-              user?.username &&
-              profileHandle.toLowerCase() === user.username.toLowerCase() &&
-              nextUser?.username
-            ) {
+              ((user?.username && profileHandle.toLowerCase() === user.username.toLowerCase()) ||
+                (user?.id && profileHandle === user.id));
+            if (isOwnProfileHandle && nextUser?.username) {
               setProfileHandle(nextUser.username);
             }
             onUserUpdate(nextUser);

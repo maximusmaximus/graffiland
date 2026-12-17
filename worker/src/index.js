@@ -2826,7 +2826,15 @@ export default {
     // Google Login
     if (pathname === '/api/auth/google' && request.method === 'POST') {
       try {
-        await guardWorkerWrite('auth_anon', { user: null });
+        try {
+          await guardWorkerWrite('auth_anon', { user: null });
+        } catch (guardErr) {
+          // Never block brand-new account creation or sign-in due to transient D1 write
+          // contention from concurrent 3D placements; still enforce real 429/428/403 limits.
+          if (!(guardErr?.statusCode === 503 || isTransientD1OverloadError(guardErr))) {
+            throw guardErr;
+          }
+        }
         const body = await request.json().catch(() => ({}));
         const profile = await verifyGooglePayload(body, cfg);
         const now = new Date().toISOString();
@@ -2835,32 +2843,45 @@ export default {
           profile.sub,
           profile.email,
           cfg.adminEmails
-        );
+        ).catch(() => (cfg.adminEmails.includes(String(profile.email || '').toLowerCase()) ? 1 : 0));
 
-        let userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(profile.sub).first();
+        const authDb = createResilientD1Adapter(env.DB, d1Adapter._pushCtx, {
+          readRetries: 4,
+          readBaseDelayMs: 110,
+          writeRetries: 4,
+          writeBaseDelayMs: 130
+        });
+        let userRow = await authDb.get('SELECT * FROM users WHERE id = ?', [profile.sub]);
         if (userRow) {
           let userNumber = Number(userRow.user_number || 0);
           if (userNumber <= 0) {
-            const maxRow = await env.DB.prepare('SELECT COALESCE(MAX(user_number), 0) AS max_num FROM users').first();
+            const maxRow = await authDb.get('SELECT COALESCE(MAX(user_number), 0) AS max_num FROM users');
             userNumber = Number(maxRow?.max_num || 0) + 1;
           }
-          await env.DB.prepare(
-            'UPDATE users SET email = ?, name = ?, picture = ?, user_number = ?, is_admin = ?, last_login_at = ? WHERE id = ?'
-          )
-            .bind(profile.email, profile.name, profile.picture, userNumber, isAdmin, now, profile.sub)
-            .run();
+          await authDb.run(
+            'UPDATE users SET email = ?, name = ?, picture = ?, user_number = ?, is_admin = ?, last_login_at = ? WHERE id = ?',
+            [profile.email, profile.name, profile.picture, userNumber, isAdmin, now, profile.sub]
+          );
+          userRow = {
+            ...userRow,
+            email: profile.email,
+            name: profile.name,
+            picture: profile.picture,
+            user_number: userNumber,
+            is_admin: isAdmin,
+            last_login_at: now
+          };
         } else {
           const wallet = ethers.Wallet.createRandom();
           const encryptedJson = await encryptWalletPrivateKey(wallet.privateKey, cfg.walletEncryptionKey);
-          const maxRow = await env.DB.prepare('SELECT COALESCE(MAX(user_number), 0) AS max_num FROM users').first();
+          const maxRow = await authDb.get('SELECT COALESCE(MAX(user_number), 0) AS max_num FROM users');
           const nextUserNumber = Number(maxRow?.max_num || 0) + 1;
-          await env.DB.prepare(
+          await authDb.run(
             `INSERT INTO users (
               id, email, name, picture, user_number, wallet_address, encrypted_wallet_json,
               custom_payout_address, is_admin, created_at, last_login_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`
-          )
-            .bind(
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
+            [
               profile.sub,
               profile.email,
               profile.name,
@@ -2871,10 +2892,30 @@ export default {
               isAdmin,
               now,
               now
-            )
-            .run();
+            ]
+          );
+          userRow = {
+            id: profile.sub,
+            email: profile.email,
+            name: profile.name,
+            username: '',
+            bio: '',
+            picture: profile.picture,
+            avatar_image: '',
+            header_image: '',
+            profile_public: 1,
+            show_agent_names: 0,
+            show_activities_menu: 0,
+            show_governance_menu: 0,
+            user_number: nextUserNumber,
+            wallet_address: wallet.address,
+            encrypted_wallet_json: encryptedJson,
+            custom_payout_address: '',
+            is_admin: isAdmin,
+            created_at: now,
+            last_login_at: now
+          };
         }
-        userRow = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(profile.sub).first();
         const token = await signJwt(
           { sub: userRow.id, email: userRow.email, isAdmin: Boolean(userRow.is_admin) },
           cfg.sessionSecret
@@ -2896,29 +2937,49 @@ export default {
         if (err?.statusCode === 429 || err?.statusCode === 428) {
           return workerWriteError(err, 'Too many sign-in attempts', { scope: 'auth_anon' });
         }
+        if (err?.statusCode === 503 || isTransientD1OverloadError(err)) {
+          return workerErrorResponse(err, 'Sign-in briefly busy', 503);
+        }
         return jsonResponse({ error: err.message || 'Google login failed' }, 401, request);
       }
     }
 
     if (pathname === '/api/auth/me' && request.method === 'GET') {
-      const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-      const rbac = await resolveUserAdminRoles(d1Adapter, user, cfg).catch(() => null);
-      const sanitized = sanitizeUser(user);
-      if (rbac) {
-        sanitized.isAdmin = Boolean(sanitized.isAdmin || rbac.isAdmin);
-        if (rbac.roles.length > 0) sanitized.adminRoles = rbac.roles;
+      try {
+        const user = await getAuthUser(request, env, cfg);
+        if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        const rbac = await resolveUserAdminRoles(d1Adapter, user, cfg).catch(() => null);
+        const sanitized = sanitizeUser(user);
+        if (rbac) {
+          sanitized.isAdmin = Boolean(sanitized.isAdmin || rbac.isAdmin);
+          if (rbac.roles.length > 0) sanitized.adminRoles = rbac.roles;
+        }
+        return jsonResponse({ user: sanitized }, 200, request);
+      } catch (err) {
+        return workerErrorResponse(err, 'Failed to verify session', 503);
       }
-      return jsonResponse({ user: sanitized }, 200, request);
     }
 
     // User Profiles: username availability validation, profile update (username + bio), and public profiles
     if (pathname === '/api/profile/check-username' && request.method === 'GET') {
       try {
-        const authUser = await getAuthUser(request, env, cfg);
-        const result = await checkUsernameAvailability(d1Adapter, {
+        // Extract excludeUserId directly from the signed JWT in memory — ZERO extra D1 queries!
+        let excludeUserId = '';
+        const authHdr = request.headers.get('Authorization') || '';
+        const bearer = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : '';
+        if (bearer) {
+          const decoded = await verifyJwt(bearer, cfg.sessionSecret).catch(() => null);
+          if (decoded?.sub) excludeUserId = String(decoded.sub);
+        }
+        const checkDb = createResilientD1Adapter(env.DB, d1Adapter._pushCtx, {
+          readRetries: 4,
+          readBaseDelayMs: 90,
+          writeRetries: 1,
+          writeBaseDelayMs: 90
+        });
+        const result = await checkUsernameAvailability(checkDb, {
           username: String(url.searchParams.get('username') || ''),
-          excludeUserId: authUser?.id || ''
+          excludeUserId
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
