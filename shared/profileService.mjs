@@ -572,6 +572,103 @@ export async function updateUserProfile(
 }
 
 /**
+ * Builds a complete, immediately editable profile payload strictly from a single `users` row
+ * without touching land or sculpture tables. Used as a non-blocking fallback when concurrent
+ * land/3D writes are busy in D1 so profile reads & saves ALWAYS succeed immediately and the
+ * UI can silently refresh full land/sculpture stats in the background.
+ */
+export function buildMinimalOwnerProfilePayload(
+  userRow,
+  { origin = '', pathname = '/' } = {}
+) {
+  const userId = String(userRow?.id || '').trim();
+  const accountType = userId.startsWith('agent:') ? 'agent' : 'human';
+  const publicHandle = String(userRow?.username || '').trim();
+  const userNumber = Number(userRow?.user_number || userRow?.userNumber || 0) || 1;
+  const isProfilePublic =
+    userRow?.profile_public === undefined || userRow?.profile_public === null
+      ? userRow?.profilePublic !== false
+      : Number(userRow.profile_public) !== 0;
+  const showAgentNames =
+    Number(userRow?.show_agent_names || 0) === 1 || Boolean(userRow?.showAgentNames);
+  const avatarImage = String(userRow?.avatar_image ?? userRow?.avatarImage ?? '');
+  const headerImage = String(userRow?.header_image ?? userRow?.headerImage ?? '');
+  const safeDisplayName = publicHandle
+    ? `@${publicHandle}`
+    : `Creator ${formatUserNumber(userNumber)}`;
+  const publicOrigin = origin || 'https://spray.land';
+  return {
+    isPrivate: false,
+    partialProfileRefresh: true,
+    profile: {
+      id: userId,
+      userNumber,
+      userNumberLabel: formatUserNumber(userNumber),
+      username: publicHandle,
+      displayName: safeDisplayName,
+      bio: String(userRow?.bio || ''),
+      picture: avatarImage,
+      avatarImage,
+      headerImage,
+      walletAddress: String(
+        userRow?.custom_payout_address ||
+          userRow?.customPayoutAddress ||
+          userRow?.wallet_address ||
+          userRow?.walletAddress ||
+          ''
+      ),
+      accountType,
+      isAiPlaced: accountType === 'agent',
+      collaboratorSub: '',
+      collaboratorUsername: '',
+      collaboratorHandle: '',
+      collaboratorNote: '',
+      joinedAt: String(userRow?.created_at || userRow?.createdAt || ''),
+      profilePublic: isProfilePublic,
+      showAgentNames,
+      ...(userRow?.email ? { email: String(userRow.email) } : {}),
+      isPrivate: false,
+      profileUrl:
+        publicHandle && isProfilePublic
+          ? buildPublicProfileUrl({ origin: publicOrigin, pathname, username: publicHandle })
+          : ''
+    },
+    stats: {
+      landCount: 0,
+      contributedLandCount: 0,
+      starredLandCount: 0,
+      sculptureCount: 0,
+      activeListingCount: 0,
+      questCount: 0,
+      landsVisitedIrl: 0,
+      actionCount: 0,
+      snapshotCount: 0,
+      daoCount: 0,
+      govProposalCount: 0,
+      activityCount: 0,
+      triggerOrLinkCount: 0,
+      physicalKeyCount: 0,
+      transportCount: 0,
+      chatMessageCount: 0,
+      triedFeatureCount: 0,
+      totalBlocks: 0,
+      awakenedLands: 0,
+      totalXp: 0
+    },
+    triedFeatureIds: [],
+    lands: [],
+    contributedLands: [],
+    starredLands: [],
+    sculptures: [],
+    listings: [],
+    quests: [],
+    actions: [],
+    snapshots: [],
+    snapshotStatus: null
+  };
+}
+
+/**
  * Fetch a public profile by @username (case-insensitive) or exact user id,
  * including public links to all lands, sculptures, active listings, quests, and recent actions.
  * Never returns private fields (email, encrypted keys, auth tokens).
@@ -801,8 +898,52 @@ export async function getPublicProfile(
   const authorSubs = [userId, ...pairedAgentSubSet];
   const authorSubSet = new Set(authorSubs);
 
-  // 1. Lands owned/stewarded by this account (or paired AI agents)
-  const allParcels = await listLandsWithCurations(db);
+  // 1. Lands owned/stewarded by this account (or paired AI agents).
+  // Never fail a profile read/update if global land tables are momentarily busy with concurrent
+  // land minting or 3D placements: fall back to a fast user-scoped steward query & flag partial refresh.
+  let landsPartial = false;
+  let allParcels = [];
+  try {
+    allParcels = await listLandsWithCurations(db);
+  } catch {
+    landsPartial = true;
+    const subPh = authorSubs.map(() => '?').join(', ');
+    const quickRows = await db
+      .all(
+        `SELECT ls.parcel_id, ls.steward_sub, ls.steward_type, ls.status, ls.awakened_at, ls.lease_expires_at,
+                ls.inactivity_expires_at, ls.had_human_interaction, ls.updated_at,
+                COALESCE(pc.custom_name, '') AS custom_name,
+                COALESCE(pc.description, '') AS description,
+                COALESCE(pc.frozen, 0) AS frozen,
+                pc.center_lat, pc.center_lng
+         FROM land_steward_state ls
+         LEFT JOIN parcel_curations pc ON pc.parcel_id = ls.parcel_id
+         WHERE ls.steward_sub IN (${subPh})
+         ORDER BY ls.updated_at DESC
+         LIMIT 60`,
+        authorSubs
+      )
+      .catch(() => []);
+    allParcels = (quickRows || []).map((r) => ({
+      parcelId: r.parcel_id,
+      customName: r.custom_name || '',
+      description: r.description || '',
+      ownerSub: r.steward_sub || '',
+      stewardSub: r.steward_sub || '',
+      stewardType: r.steward_type || 'human',
+      stewardStatus: r.status || 'awakened',
+      awakenedAt: r.awakened_at || '',
+      leaseExpiresAt: r.lease_expires_at || '',
+      inactivityExpiresAt: r.inactivity_expires_at || '',
+      hadHumanInteraction: Boolean(r.had_human_interaction),
+      frozen: Boolean(r.frozen),
+      centerLat: Number(r.center_lat || 0),
+      centerLng: Number(r.center_lng || 0),
+      sculptureCount: 0,
+      latestAt: r.updated_at || '',
+      contributorSubs: []
+    }));
+  }
   const parcelInfoById = new Map(
     (allParcels || []).map((p) => [
       p.parcelId,
@@ -910,6 +1051,40 @@ export async function getPublicProfile(
       };
     });
 
+  // If the database is momentarily overloaded by concurrent land/3D writes, short-circuit
+  // the ~18 secondary stats/history queries immediately so profile reads & saves return fast
+  // (relieving D1 contention) and let the client silently refresh full stats once settled.
+  if (landsPartial) {
+    const minimal = buildMinimalOwnerProfilePayload(userRow, { origin, pathname });
+    return {
+      ...minimal,
+      partialProfileRefresh: true,
+      profile: {
+        ...minimal.profile,
+        userNumber,
+        userNumberLabel: formatUserNumber(userNumber),
+        displayName: safeDisplayName,
+        accountType,
+        isAiPlaced: accountType === 'agent',
+        collaboratorSub: profileAttribution?.primarySub || '',
+        collaboratorUsername: profileAttribution?.primaryUsername || '',
+        collaboratorHandle: profileAttribution?.primaryHandle || '',
+        collaboratorNote: profileAttribution?.collaboratorNote || '',
+        profilePublic: isProfilePublic,
+        showAgentNames,
+        ...(isViewerOwner && userRow.email ? { email: String(userRow.email) } : {})
+      },
+      stats: {
+        ...minimal.stats,
+        landCount: ownedLands.length,
+        contributedLandCount: contributedLands.length,
+        awakenedLands: ownedLands.filter((l) => l.stewardStatus === 'awakened').length
+      },
+      lands: ownedLands,
+      contributedLands
+    };
+  }
+
   // Also include agent:<wallet> steward_stage sculptures placed onto this human user's owned lands
   const ownedParcelIds = accountType === 'human' ? ownedLands.map((l) => l.parcelId).filter(Boolean) : [];
   const scSubPlaceholders = authorSubs.map(() => '?').join(', ');
@@ -960,26 +1135,31 @@ export async function getPublicProfile(
       scParams
     )
     .catch(() =>
-      db.all(
-        `SELECT s.id, s.title, s.description, s.creator_sub, s.creator_name, s.parcel_id, s.place_name, s.lat, s.lng, s.voxel_count,
-                s.pol_score, s.tx_hash, s.token_id, s.simulated_chain, s.created_at,
-                COALESCE(pc.custom_name, '') AS parcel_custom_name,
-                COALESCE(l.layer_role, 'artist_work') AS layer_role,
-                COALESCE(l.agent_id, '') AS layer_agent_id,
-                m.model_format AS model_format, m.byte_length AS model_bytes,
-                m.model_url AS model_url, m.model_cid AS model_cid,
-                m.gateway_url AS model_gateway_url, m.scale AS model_scale,
-                m.rotation_y AS model_rotation_y,
-                CASE WHEN LENGTH(COALESCE(s.preview_data_url, '')) <= 2048 THEN COALESCE(s.preview_data_url, '') ELSE '' END AS preview_data_url
-         FROM sculptures s
-         LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
-         LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
-         LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-         WHERE (s.creator_sub IN (${scSubPlaceholders})${stagedClause}) AND s.hidden = 0
-         ORDER BY s.created_at DESC
-         LIMIT 100`,
-        scParams
-      )
+      db
+        .all(
+          `SELECT s.id, s.title, s.description, s.creator_sub, s.creator_name, s.parcel_id, s.place_name, s.lat, s.lng, s.voxel_count,
+                  s.pol_score, s.tx_hash, s.token_id, s.simulated_chain, s.created_at,
+                  COALESCE(pc.custom_name, '') AS parcel_custom_name,
+                  COALESCE(l.layer_role, 'artist_work') AS layer_role,
+                  COALESCE(l.agent_id, '') AS layer_agent_id,
+                  m.model_format AS model_format, m.byte_length AS model_bytes,
+                  m.model_url AS model_url, m.model_cid AS model_cid,
+                  m.gateway_url AS model_gateway_url, m.scale AS model_scale,
+                  m.rotation_y AS model_rotation_y,
+                  CASE WHEN LENGTH(COALESCE(s.preview_data_url, '')) <= 2048 THEN COALESCE(s.preview_data_url, '') ELSE '' END AS preview_data_url
+           FROM sculptures s
+           LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
+           LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
+           LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+           WHERE (s.creator_sub IN (${scSubPlaceholders})${stagedClause}) AND s.hidden = 0
+           ORDER BY s.created_at DESC
+           LIMIT 100`,
+          scParams
+        )
+        .catch(() => {
+          landsPartial = true;
+          return [];
+        })
     );
 
   const effectiveShowAgentNames =
@@ -1525,6 +1705,7 @@ export async function getPublicProfile(
 
   return {
     isPrivate: false,
+    ...(landsPartial ? { partialProfileRefresh: true } : {}),
     profile: {
       id: userId,
       userNumber,

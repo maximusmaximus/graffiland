@@ -28,29 +28,34 @@ export const FRIENDLY_RETRY_SHORTLY_NOTICE =
   'Please try again shortly (about 30 seconds). We’ll notify you when it’s ready.';
 
 export const FRIENDLY_DB_BUSY_FALLBACK_NOTICE =
-  'Still busy — please try again in a moment.';
+  'Syncing recent updates — refreshing automatically…';
 
 export const FRIENDLY_SESSION_EXPIRED_NOTICE =
   'Your session expired — please sign in again to continue.';
 
-const DEFAULT_DB_BUSY_RETRY_DELAYS_MS = [2000, 3000, 4000, 5000];
+const DEFAULT_DB_BUSY_RETRY_DELAYS_MS = [1500, 2500, 3500, 4500];
 let dbBusyRetryDelaysMs = DEFAULT_DB_BUSY_RETRY_DELAYS_MS;
 
 export function configureDbBusyRetryDelaysForTest(delays = null) {
   dbBusyRetryDelaysMs = Array.isArray(delays) ? delays : DEFAULT_DB_BUSY_RETRY_DELAYS_MS;
 }
 
+export function isDatabaseBusyTechnicalMessage(rawMessage = '') {
+  const msg = String(rawMessage || '').trim();
+  if (!msg) return false;
+  return /\b(database|d1_error|d1 db is overloaded|sqlite_busy|sqlite_locked|briefly busy|please tap retry|processing recent 3d placements)\b/i.test(
+    msg
+  );
+}
+
 export function isTransientDbBusyResponse(status = 0, data = null) {
-  if (Number(status) !== 503) return false;
   const code = String(data?.code || '').trim().toUpperCase();
   if (code === 'DB_BUSY') return true;
-  if (
-    data?.retryable === true &&
-    /database|busy|3d placements|temporarily/i.test(String(data?.error || ''))
-  ) {
-    return true;
-  }
-  return false;
+  if (Number(status) !== 503) return false;
+  const errMsg = String(data?.error || '').trim();
+  if (/misconfigured|not_configured/i.test(errMsg) || code === 'NOT_CONFIGURED') return false;
+  if (isBlockchainOrBusyTechnicalError(errMsg, status, code)) return false;
+  return true;
 }
 
 function waitWithAbort(ms, signal = null) {
@@ -169,17 +174,21 @@ export function isTemporaryRetryableError(err) {
 
 export function sanitizeApiErrorMessage(rawMessage, status = 0, code = '') {
   const codeLower = String(code || '').trim().toLowerCase();
-  if (codeLower === 'db_busy') {
-    return FRIENDLY_DB_BUSY_FALLBACK_NOTICE;
-  }
   const msg = String(rawMessage || '').trim();
-  if (!msg) {
-    return status === 503 || status === 502 || status === 504
-      ? FRIENDLY_RETRY_SHORTLY_NOTICE
-      : `Request failed (${status || 'error'})`;
-  }
   if (isBlockchainOrBusyTechnicalError(msg, status, code)) {
     return FRIENDLY_RETRY_SHORTLY_NOTICE;
+  }
+  if (
+    codeLower === 'db_busy' ||
+    isDatabaseBusyTechnicalMessage(msg) ||
+    (Number(status) === 503 && !/misconfigured/i.test(msg))
+  ) {
+    return FRIENDLY_DB_BUSY_FALLBACK_NOTICE;
+  }
+  if (!msg) {
+    return status === 502 || status === 504
+      ? FRIENDLY_RETRY_SHORTLY_NOTICE
+      : `Request failed (${status || 'error'})`;
   }
   return msg.length > 260 ? `${msg.slice(0, 257)}…` : msg;
 }

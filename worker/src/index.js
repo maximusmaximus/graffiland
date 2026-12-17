@@ -147,6 +147,7 @@ import {
   searchLocations
 } from '../../shared/geocodeService.mjs';
 import {
+  buildMinimalOwnerProfilePayload,
   checkUsernameAvailability,
   getPublicProfile,
   recordUserTriedFeatures,
@@ -521,9 +522,7 @@ function isTransientD1OverloadError(err) {
 }
 
 function createFriendlyD1BusyError(cause) {
-  const err = new Error(
-    'Database is briefly busy processing recent 3D placements — please tap Retry in a few seconds.'
-  );
+  const err = new Error('Briefly busy — syncing updates automatically.');
   err.statusCode = 503;
   err.extra = { code: 'DB_BUSY', retryable: true };
   err.cause = cause;
@@ -548,25 +547,29 @@ async function runD1WithBackoff(fn, { maxRetries = 2, baseDelayMs = 180 } = {}) 
   }
 }
 
-function createResilientD1Adapter(db, pushCtx = null) {
+function createResilientD1Adapter(
+  db,
+  pushCtx = null,
+  { readRetries = 3, readBaseDelayMs = 160, writeRetries = 3, writeBaseDelayMs = 180 } = {}
+) {
   return {
     _pushCtx: pushCtx,
     get: (sql, params = []) =>
       runD1WithBackoff(() => db.prepare(sql).bind(...params).first(), {
-        maxRetries: 3,
-        baseDelayMs: 160
+        maxRetries: readRetries,
+        baseDelayMs: readBaseDelayMs
       }),
     all: async (sql, params = []) => {
       const res = await runD1WithBackoff(() => db.prepare(sql).bind(...params).all(), {
-        maxRetries: 3,
-        baseDelayMs: 160
+        maxRetries: readRetries,
+        baseDelayMs: readBaseDelayMs
       });
       return res.results || [];
     },
     run: (sql, params = []) =>
       runD1WithBackoff(() => db.prepare(sql).bind(...params).run(), {
-        maxRetries: 2,
-        baseDelayMs: 220
+        maxRetries: writeRetries,
+        baseDelayMs: writeBaseDelayMs
       })
   };
 }
@@ -2725,7 +2728,33 @@ export default {
         powDifficultyOverride: abusePowDifficultyOverride
       });
 
+    const workerErrorResponse = (err, fallbackMsg = 'Request failed', defaultStatus = 400) => {
+      if (err?.statusCode === 503 || isTransientD1OverloadError(err)) {
+        const busyErr = err?.statusCode === 503 ? err : createFriendlyD1BusyError(err);
+        return jsonResponse(
+          {
+            error: busyErr.message || 'Briefly busy — syncing updates automatically.',
+            ...(busyErr?.extra || { code: 'DB_BUSY', retryable: true })
+          },
+          503,
+          request,
+          { 'Retry-After': '2' }
+        );
+      }
+      const retryAfter = Number(err?.retryAfterSec || err?.extra?.retryAfterSec || 0);
+      const extraHeaders = retryAfter > 0 ? { 'Retry-After': String(Math.ceil(retryAfter)) } : {};
+      return jsonResponse(
+        { error: err?.message || fallbackMsg, ...(err?.extra || {}) },
+        err?.statusCode || defaultStatus,
+        request,
+        extraHeaders
+      );
+    };
+
     const workerWriteError = async (err, fallbackMsg = 'Request failed', { user = null, scope = 'api' } = {}) => {
+      if (err?.statusCode === 503 || isTransientD1OverloadError(err)) {
+        return workerErrorResponse(err, fallbackMsg, 503);
+      }
       if (err?.extra?.policyViolation) {
         await recordPolicyViolationStrike(d1Adapter, {
           user,
@@ -2734,16 +2763,9 @@ export default {
           reason: err.message || fallbackMsg,
           secret: abuseSecret,
           env
-        });
+        }).catch(() => {});
       }
-      const retryAfter = Number(err?.retryAfterSec || err?.extra?.retryAfterSec || 0);
-      const extraHeaders = retryAfter > 0 ? { 'Retry-After': String(Math.ceil(retryAfter)) } : {};
-      return jsonResponse(
-        { error: err?.message || fallbackMsg, ...(err?.extra || {}) },
-        err?.statusCode || 400,
-        request,
-        extraHeaders
-      );
+      return workerErrorResponse(err, fallbackMsg, 400);
     };
 
     // Agent Sculpture Handoff Spec & Location-Anchored Session Routes
@@ -2898,7 +2920,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Username check failed' }, err?.statusCode || 400, request);
+        return workerErrorResponse(err, 'Username check failed', 400);
       }
     }
 
@@ -2906,18 +2928,30 @@ export default {
       try {
         const user = await getAuthUser(request, env, cfg);
         if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+        const reqOrigin = request.headers.get('Origin') || url.origin;
+        const fastProfileDb = createResilientD1Adapter(env.DB, d1Adapter._pushCtx, {
+          readRetries: 1,
+          readBaseDelayMs: 80,
+          writeRetries: 1,
+          writeBaseDelayMs: 80
+        });
         const [pub, mintStatus] = await Promise.all([
-          getPublicProfile(d1Adapter, {
+          getPublicProfile(fastProfileDb, {
             identifier: user.id,
-            origin: request.headers.get('Origin') || url.origin,
+            origin: reqOrigin,
             pathname: '/',
             viewerUserId: user.id
+          }).catch((pubErr) => {
+            if (pubErr?.statusCode === 503 || isTransientD1OverloadError(pubErr)) {
+              return buildMinimalOwnerProfilePayload(user, { origin: reqOrigin, pathname: '/' });
+            }
+            throw pubErr;
           }),
-          getUserMintCapacityStatus(d1Adapter, user.id).catch(() => null)
+          getUserMintCapacityStatus(fastProfileDb, user.id).catch(() => null)
         ]);
         return jsonResponse({ user: sanitizeUser(user), ...pub, mintStatus }, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Failed to load profile' }, err?.statusCode || 400, request);
+        return workerErrorResponse(err, 'Failed to load profile', 400);
       }
     }
 
@@ -2934,11 +2968,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to save tried features' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to save tried features', 400);
       }
     }
 
@@ -2949,11 +2979,7 @@ export default {
         const items = await listUserShareHistory(d1Adapter, user.id);
         return jsonResponse({ ok: true, items }, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to load share history' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to load share history', 400);
       }
     }
 
@@ -2969,11 +2995,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to sync share history' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to sync share history', 400);
       }
     }
 
@@ -2988,11 +3010,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to clear share history' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to clear share history', 400);
       }
     }
 
@@ -3008,11 +3026,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Could not search public accounts' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Could not search public accounts', 400);
       }
     }
 
@@ -3028,11 +3042,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to load starred lands' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to load starred lands', 400);
       }
     }
 
@@ -3048,11 +3058,7 @@ export default {
           request
         );
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to load starred lands' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to load starred lands', 400);
       }
     }
 
@@ -3072,11 +3078,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to star land' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to star land', 400);
       }
     }
 
@@ -3095,11 +3097,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to update starred lands' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to update starred lands', 400);
       }
     }
 
@@ -3146,11 +3144,7 @@ export default {
         });
         return jsonResponse(result, 200, request);
       } catch (err) {
-        return jsonResponse(
-          { error: err?.message || 'Failed to update starred land' },
-          err?.statusCode || 400,
-          request
-        );
+        return workerErrorResponse(err, 'Failed to update starred land', 400);
       }
     }
 
@@ -3159,7 +3153,15 @@ export default {
       try {
         user = await getAuthUser(request, env, cfg);
         if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
-        await guardWorkerWrite('profile_update', { user });
+        try {
+          await guardWorkerWrite('profile_update', { user });
+        } catch (guardErr) {
+          // Never block a signed-in user's own profile update due to transient D1 write contention
+          // from concurrent land updates; still enforce all real 429/428/403 abuse limits.
+          if (!(guardErr?.statusCode === 503 || isTransientD1OverloadError(guardErr))) {
+            throw guardErr;
+          }
+        }
         const body = await request.json().catch(() => ({}));
         let nextAvatar = body?.avatarImage;
         let nextHeader = body?.headerImage;
@@ -3168,7 +3170,13 @@ export default {
         const hasInlineHeader =
           typeof nextHeader === 'string' && nextHeader.trim().startsWith('data:image/');
         if (hasInlineAvatar || hasInlineHeader) {
-          await guardWorkerWrite('media_upload', { user });
+          try {
+            await guardWorkerWrite('media_upload', { user });
+          } catch (mediaGuardErr) {
+            if (!(mediaGuardErr?.statusCode === 503 || isTransientD1OverloadError(mediaGuardErr))) {
+              throw mediaGuardErr;
+            }
+          }
         }
         if (env.MEDIA_BUCKET && hasInlineAvatar) {
           const chk = validateProfileImage(nextAvatar, { kind: 'avatar' });
@@ -3177,7 +3185,7 @@ export default {
               actorKey: `user:${user.id}`,
               scope: 'avatar',
               content: chk.value
-            });
+            }).catch(() => ({ deduplicated: false, storageUrl: '', contentSha256: '' }));
             if (dedupe.deduplicated && dedupe.storageUrl) {
               nextAvatar = dedupe.storageUrl;
             } else {
@@ -3189,12 +3197,14 @@ export default {
               }).catch(() => ({ offloaded: false }));
               if (off.offloaded && off.url) {
                 nextAvatar = off.url;
-                await d1Adapter
-                  .run(
-                    'UPDATE media_upload_hashes SET storage_url = ? WHERE actor_key = ? AND scope = ? AND content_sha256 = ?',
-                    [off.url, `user:${user.id}`, 'avatar', dedupe.contentSha256]
-                  )
-                  .catch(() => {});
+                if (dedupe.contentSha256) {
+                  await d1Adapter
+                    .run(
+                      'UPDATE media_upload_hashes SET storage_url = ? WHERE actor_key = ? AND scope = ? AND content_sha256 = ?',
+                      [off.url, `user:${user.id}`, 'avatar', dedupe.contentSha256]
+                    )
+                    .catch(() => {});
+                }
               }
             }
           }
@@ -3206,7 +3216,7 @@ export default {
               actorKey: `user:${user.id}`,
               scope: 'header',
               content: chk.value
-            });
+            }).catch(() => ({ deduplicated: false, storageUrl: '', contentSha256: '' }));
             if (dedupe.deduplicated && dedupe.storageUrl) {
               nextHeader = dedupe.storageUrl;
             } else {
@@ -3218,12 +3228,14 @@ export default {
               }).catch(() => ({ offloaded: false }));
               if (off.offloaded && off.url) {
                 nextHeader = off.url;
-                await d1Adapter
-                  .run(
-                    'UPDATE media_upload_hashes SET storage_url = ? WHERE actor_key = ? AND scope = ? AND content_sha256 = ?',
-                    [off.url, `user:${user.id}`, 'header', dedupe.contentSha256]
-                  )
-                  .catch(() => {});
+                if (dedupe.contentSha256) {
+                  await d1Adapter
+                    .run(
+                      'UPDATE media_upload_hashes SET storage_url = ? WHERE actor_key = ? AND scope = ? AND content_sha256 = ?',
+                      [off.url, `user:${user.id}`, 'header', dedupe.contentSha256]
+                    )
+                    .catch(() => {});
+                }
               }
             }
           }
@@ -3240,14 +3252,23 @@ export default {
             typeof body?.showAgentNames === 'boolean' ? body.showAgentNames : undefined,
           env
         });
+        const reqOrigin = request.headers.get('Origin') || url.origin;
+        const fastProfileDb = createResilientD1Adapter(env.DB, d1Adapter._pushCtx, {
+          readRetries: 1,
+          readBaseDelayMs: 80,
+          writeRetries: 1,
+          writeBaseDelayMs: 80
+        });
         const [pub, mintStatus] = await Promise.all([
-          getPublicProfile(d1Adapter, {
+          getPublicProfile(fastProfileDb, {
             identifier: updated.id,
-            origin: request.headers.get('Origin') || url.origin,
+            origin: reqOrigin,
             pathname: '/',
             viewerUserId: updated.id
-          }),
-          getUserMintCapacityStatus(d1Adapter, updated.id).catch(() => null)
+          }).catch(() =>
+            buildMinimalOwnerProfilePayload(updated, { origin: reqOrigin, pathname: '/' })
+          ),
+          getUserMintCapacityStatus(fastProfileDb, updated.id).catch(() => null)
         ]);
         return jsonResponse({ user: sanitizeUser(updated), ...pub, mintStatus }, 200, request);
       } catch (err) {
@@ -3268,7 +3289,7 @@ export default {
         });
         return jsonResponse(pub, 200, request);
       } catch (err) {
-        return jsonResponse({ error: err.message || 'Profile not found' }, err?.statusCode || 404, request);
+        return workerErrorResponse(err, 'Profile not found', 404);
       }
     }
 
@@ -10661,11 +10682,12 @@ export default {
         const busyErr = err?.statusCode === 503 ? err : createFriendlyD1BusyError(err);
         return jsonResponse(
           {
-            error: busyErr.message || 'Service is briefly busy — please tap Retry in a few seconds.',
+            error: busyErr.message || 'Briefly busy — syncing updates automatically.',
             ...(busyErr?.extra || { code: 'DB_BUSY', retryable: true })
           },
           503,
-          request
+          request,
+          { 'Retry-After': '2' }
         );
       }
       throw err;
