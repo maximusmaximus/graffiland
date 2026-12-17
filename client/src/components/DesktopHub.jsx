@@ -67,7 +67,13 @@ import {
   resolveLandCoords,
   shouldAutoSwitchNearbyToAll
 } from '../utils/landMapHelpers.js';
-import { classifyLandClaimError } from '../utils/landClaimErrors.js';
+import {
+  classifyLandClaimError,
+  computeAutoResumeDelayMs,
+  createBatchPacingCooldownPayload,
+  formatRetryCountdown,
+  shouldAutoResumeMintCooldown
+} from '../utils/landClaimErrors.js';
 import {
   matchesLandFilterQuery,
   matchesSculptureFilterQuery
@@ -321,6 +327,11 @@ export default function DesktopHub({
   const [landStatus, setLandStatus] = useState('');
   const [recentlyMintedParcels, setRecentlyMintedParcels] = useState([]);
   const [mintLimitError, setMintLimitError] = useState(null);
+  const [autoMintQueued, setAutoMintQueued] = useState(false);
+  const autoMintTimerRef = useRef(null);
+  const batchMintSessionRef = useRef(null);
+  const runBatchMintRef = useRef(null);
+  const myLandsMintStatusRef = useRef(null);
   const [notifRefreshSignal, setNotifRefreshSignal] = useState(0);
   const [snapshotStatus, setSnapshotStatus] = useState(null);
   const [activeNotifSnapshot, setActiveNotifSnapshot] = useState(null);
@@ -445,6 +456,7 @@ export default function DesktopHub({
   }, [user?.id, visitedParcel?.parcel?.parcelId]);
   const [mapFocusTarget, setMapFocusTarget] = useState(null);
   const [myLands, setMyLands] = useState({ parcelCount: 0, parcels: [] });
+  myLandsMintStatusRef.current = myLands?.mintStatus || null;
   const [adminOpen, setAdminOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [mcpState, setMcpState] = useState({
@@ -2968,6 +2980,8 @@ export default function DesktopHub({
       return { ...item, hasOverlap };
     });
   }, [draftParcelsRaw, parcels]);
+  const draftParcelsRef = useRef(draftParcels);
+  draftParcelsRef.current = draftParcels;
 
   const ownedUserParcels = useMemo(() => {
     if (!user?.id) return [];
@@ -3839,6 +3853,93 @@ export default function DesktopHub({
     [mcpState?.activePairing?.code, mcpState?.pairings, user?.activeMintRecipient, user?.id, user?.walletAddress]
   );
 
+  const cancelAutoMintQueue = useCallback(({ markPaused = false, clearError = false } = {}) => {
+    if (autoMintTimerRef.current) {
+      window.clearTimeout(autoMintTimerRef.current);
+      autoMintTimerRef.current = null;
+    }
+    batchMintSessionRef.current = null;
+    setAutoMintQueued(false);
+    if (clearError) {
+      setMintLimitError(null);
+    } else if (markPaused) {
+      setMintLimitError((prev) =>
+        prev && prev.kind === 'rate_limit' ? { ...prev, autoResume: false } : prev
+      );
+      setLandStatus({
+        text: 'Auto-mint paused — remaining drafts stay queued. Click Mint All whenever you are ready.'
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (autoMintTimerRef.current) {
+        window.clearTimeout(autoMintTimerRef.current);
+        autoMintTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id && autoMintTimerRef.current) {
+      cancelAutoMintQueue({ clearError: true });
+    }
+  }, [user?.id, cancelAutoMintQueue]);
+
+  useEffect(() => {
+    if (autoMintQueued && draftParcels.length === 0) {
+      cancelAutoMintQueue({ clearError: true });
+    }
+  }, [autoMintQueued, draftParcels.length, cancelAutoMintQueue]);
+
+  const emitMintedLandsToast = useCallback(
+    (mintedList) => {
+      const firstMinted = mintedList?.[0];
+      if (!firstMinted?.parcelId) return;
+      notifySettingsSaved(
+        mintedList.length === 1
+          ? `Land "${firstMinted.customName}" minted! You can update your Land's name anytime in Land Settings.`
+          : `Minted ${mintedList.length} Lands! You can update your Land names anytime in Land Settings.`,
+        {
+          tone: 'success',
+          title: mintedList.length === 1 ? 'New Land Minted' : 'New Lands Minted',
+          durationMs: 11000,
+          parcelId: firstMinted.parcelId,
+          actionLabel: 'Rename Land',
+          actionType: 'open_land_manage',
+          onAction: () => {
+            openDesktopLandManagement(firstMinted.parcelId, {
+              singleLandOnly: Boolean(firstMinted.parcelId),
+              hideWalletInfo: true
+            });
+          },
+          extraActions: [
+            {
+              label: 'Add 3D Item',
+              emoji: '🧊',
+              actionType: 'add_3d_item',
+              testId: 'settings-toast-add-3d-item-btn',
+              onAction: () => {
+                openAddLandItemRef.current?.(firstMinted);
+              }
+            },
+            {
+              label: 'Copy Agent Prompt',
+              copiedLabel: 'Copied Prompt!',
+              emoji: '📋',
+              actionType: 'copy_agent_prompt',
+              testId: 'settings-toast-copy-agent-prompt-btn',
+              keepOpen: true,
+              onAction: () => copyMintedLandAgentPrompt(firstMinted)
+            }
+          ]
+        }
+      );
+    },
+    [openDesktopLandManagement, copyMintedLandAgentPrompt]
+  );
+
   const handleMintDraft = useCallback(async (draft) => {
     if (!draft) return;
     if (!user?.id) {
@@ -3846,6 +3947,7 @@ export default function DesktopHub({
       setLandStatus({ text: 'Sign in with Google to mint free starter land.', isError: true });
       return;
     }
+    cancelAutoMintQueue();
     setMintBusy(true);
     setLandStatus('');
     setMintLimitError(null);
@@ -3905,50 +4007,14 @@ export default function DesktopHub({
         linkLabel: 'Land'
       });
       setNotifRefreshSignal((n) => n + 1);
-      notifySettingsSaved(
-        `Land "${mintedParcelRecord.customName}" minted! You can update your Land's name anytime in Land Settings.`,
-        {
-          tone: 'success',
-          title: 'New Land Minted',
-          durationMs: 11000,
-          parcelId: res.parcelId,
-          actionLabel: 'Rename Land',
-          actionType: 'open_land_manage',
-          onAction: () => {
-            openDesktopLandManagement(res.parcelId, {
-              singleLandOnly: Boolean(res.parcelId),
-              hideWalletInfo: true
-            });
-          },
-          extraActions: [
-            {
-              label: 'Add 3D Item',
-              emoji: '🧊',
-              actionType: 'add_3d_item',
-              testId: 'settings-toast-add-3d-item-btn',
-              onAction: () => {
-                openAddLandItemRef.current?.(mintedParcelRecord);
-              }
-            },
-            {
-              label: 'Copy Agent Prompt',
-              copiedLabel: 'Copied Prompt!',
-              emoji: '📋',
-              actionType: 'copy_agent_prompt',
-              testId: 'settings-toast-copy-agent-prompt-btn',
-              keepOpen: true,
-              onAction: () => copyMintedLandAgentPrompt(mintedParcelRecord)
-            }
-          ]
-        }
-      );
+      emitMintedLandsToast([mintedParcelRecord]);
       cancelRetryNotification(`claim-land:${draft.parcelId || draft.id || 'draft'}`);
       await Promise.all([refreshData(), refreshMyLands()]);
     } catch (err) {
       const classified = classifyLandClaimError(err, {
         mintedCount: 0,
         totalCount: 1,
-        mintStatus: myLands?.mintStatus || null
+        mintStatus: myLandsMintStatusRef.current
       });
       const safeMsg = sanitizeApiErrorMessage(
         classified.message || err?.message,
@@ -3965,10 +4031,31 @@ export default function DesktopHub({
         });
       }
       if (classified.kind === 'starter_limit') {
-        setMintLimitError({ ...classified, message: safeMsg });
+        setMintLimitError({ ...classified, message: safeMsg, autoResume: false });
         setNotifRefreshSignal((n) => n + 1);
       } else if (classified.kind === 'rate_limit') {
-        setMintLimitError({ ...classified, message: safeMsg });
+        if (shouldAutoResumeMintCooldown(classified, { remainingDrafts: 1 })) {
+          batchMintSessionRef.current = {
+            mode: 'single',
+            targetDraftId: draft.id,
+            totalCount: 1,
+            mintedRecords: [],
+            mintedDraftIds: new Set(),
+            lastAttemptedDraftId: draft.id,
+            consecutiveRetries: 1
+          };
+          setMintLimitError({ ...classified, message: safeMsg, autoResume: true });
+          setAutoMintQueued(true);
+          setLandStatus({
+            text: `Anti-spam cooldown active — auto-minting "${draft.customName?.trim() || 'Land'}" in ${formatRetryCountdown(classified.retryAfterSec)}.`
+          });
+          autoMintTimerRef.current = window.setTimeout(() => {
+            autoMintTimerRef.current = null;
+            runBatchMintRef.current?.({ isAutoResume: true, singleDraftId: draft.id });
+          }, computeAutoResumeDelayMs(classified.retryAfterSec, 0));
+        } else {
+          setMintLimitError({ ...classified, message: safeMsg, autoResume: false });
+        }
       } else {
         setLandStatus({ text: safeMsg, isError: true });
       }
@@ -3977,206 +4064,305 @@ export default function DesktopHub({
     }
   }, [
     user?.id,
-    myLands?.mintStatus,
-    openDesktopLandManagement,
+    cancelAutoMintQueue,
+    emitMintedLandsToast,
     refreshData,
     refreshMyLands,
     applyDraftState,
     pruneMintedDraftsFromHistory,
-    updateSelectedLandParcelId,
-    copyMintedLandAgentPrompt
+    updateSelectedLandParcelId
   ]);
 
-  const handleMintAll = useCallback(async () => {
-    const ready = draftParcels.filter(
-      (d) => d.valid !== false && !d.hasOverlap && String(d.customName || '').trim().length >= 2
-    );
-    if (!ready.length) return;
-    if (!user?.id) {
-      setLoginOpen(true);
-      setLandStatus({ text: 'Sign in with Google to mint starter parcels.', isError: true });
-      return;
-    }
-    setMintBusy(true);
-    setLandStatus('');
-    setMintLimitError(null);
-    const mintedIds = [];
-    const mintedRecords = [];
-    const mintedSet = new Set();
-    let lastError = '';
-    let hitClaimErr = null;
-    for (const draft of ready) {
-      try {
-        const res = await api.claimLand({
-          parcelId: draft.parcelId,
-          lat: draft.centerLat,
-          lng: draft.centerLng,
-          customName: draft.customName?.trim() || '',
-          description: draft.description?.trim() || undefined,
-          curationNote: draft.description?.trim() || undefined,
-          volume: {
-            centerLat: draft.centerLat,
-            centerLng: draft.centerLng,
-            widthMeters: draft.widthMeters,
-            depthMeters: draft.depthMeters,
-            heightMeters: draft.heightMeters,
-            zScale: draft.zScale,
-            rotationDeg: draft.rotationDeg
-          }
-        });
-        mintedIds.push(res.parcelId);
-        mintedRecords.push({
-          parcelId: res.parcelId,
-          customName: res.customName || draft.customName?.trim() || 'Land',
-          description: draft.description?.trim() || '',
-          volume: res.volume || {
-            centerLat: draft.centerLat,
-            centerLng: draft.centerLng,
-            widthMeters: draft.widthMeters,
-            depthMeters: draft.depthMeters,
-            heightMeters: draft.heightMeters,
-            zScale: draft.zScale,
-            rotationDeg: draft.rotationDeg
-          }
-        });
-        mintedSet.add(draft.id);
-      } catch (err) {
-        const preview = classifyLandClaimError(err, {
-          mintedCount: mintedRecords.length,
-          totalCount: ready.length,
-          mintStatus: myLands?.mintStatus || null
-        });
-        if (preview.kind === 'starter_limit' || preview.kind === 'rate_limit') {
-          hitClaimErr = {
-            err,
-            mintedCount: mintedRecords.length,
-            totalCount: ready.length
-          };
-        } else {
-          lastError = preview.message;
+  const runBatchMint = useCallback(
+    async ({ isAutoResume = false, singleDraftId = '' } = {}) => {
+      if (autoMintTimerRef.current) {
+        window.clearTimeout(autoMintTimerRef.current);
+        autoMintTimerRef.current = null;
+      }
+      const existingSession = isAutoResume ? batchMintSessionRef.current : null;
+      const effectiveSingleId = singleDraftId || existingSession?.targetDraftId || '';
+      const alreadyMintedIds = existingSession?.mintedDraftIds || new Set();
+      const liveDrafts = draftParcelsRef.current || [];
+      const ready = liveDrafts.filter(
+        (d) =>
+          (!effectiveSingleId || d.id === effectiveSingleId) &&
+          !alreadyMintedIds.has(d.id) &&
+          d.valid !== false &&
+          !d.hasOverlap &&
+          String(d.customName || '').trim().length >= 2
+      );
+      if (!ready.length) {
+        if (existingSession?.mintedRecords?.length) {
+          emitMintedLandsToast(existingSession.mintedRecords);
+          setLandStatus({
+            text: `Minted ${existingSession.mintedRecords.length} land(s): ${existingSession.mintedRecords.map((r) => `"${r.customName}"`).join(', ')}`
+          });
         }
-        break;
+        batchMintSessionRef.current = null;
+        setAutoMintQueued(false);
+        setMintLimitError(null);
+        return;
       }
-    }
-    let latestMintStatus = myLands?.mintStatus || null;
-    if (mintedSet.size > 0) {
-      setRecentlyMintedParcels((prev) => {
-        const addedIds = new Set(mintedRecords.map((r) => r.parcelId));
-        return [...mintedRecords, ...prev.filter((p) => !addedIds.has(p.parcelId))];
-      });
-      const remainingDrafts = draftParcelsRawRef.current.filter((item) => !mintedSet.has(item.id));
-      if (remainingDrafts.length === 0) {
-        resumeDrawAfterDeleteRef.current = false;
-        setDrawMode(false);
+      if (!user?.id) {
+        cancelAutoMintQueue({ clearError: true });
+        setLoginOpen(true);
+        setLandStatus({ text: 'Sign in with Google to mint starter parcels.', isError: true });
+        return;
       }
-      applyDraftState(remainingDrafts, `owned:${mintedIds[mintedIds.length - 1]}`);
-      pruneMintedDraftsFromHistory(mintedSet);
-      for (const rec of mintedRecords) {
-        recordUserAction(user?.id, {
-          type: 'mint_land',
-          icon: '🏗️',
-          title: `Minted land "${rec.customName}"`,
-          detail: rec.volume
-            ? `${Math.round(rec.volume.widthMeters)}×${Math.round(rec.volume.depthMeters)}×${Math.round(rec.volume.heightMeters)}m`
-            : 'Land',
-          parcelId: rec.parcelId,
-          linkLabel: 'Land'
-        });
+
+      const session = existingSession || {
+        mode: effectiveSingleId ? 'single' : 'batch',
+        targetDraftId: effectiveSingleId,
+        totalCount: ready.length,
+        mintedRecords: [],
+        mintedDraftIds: new Set(),
+        lastAttemptedDraftId: '',
+        consecutiveRetries: 0
+      };
+      session.totalCount = Math.max(
+        session.totalCount,
+        session.mintedRecords.length + ready.length
+      );
+      batchMintSessionRef.current = session;
+
+      setMintBusy(true);
+      setAutoMintQueued(false);
+      if (!isAutoResume) {
+        setLandStatus('');
       }
-      setNotifRefreshSignal((n) => n + 1);
-      const firstMinted = mintedRecords[0];
-      if (firstMinted?.parcelId) {
-        updateSelectedLandParcelId(firstMinted.parcelId);
-        notifySettingsSaved(
-          mintedRecords.length === 1
-            ? `Land "${firstMinted.customName}" minted! You can update your Land's name anytime in Land Settings.`
-            : `Minted ${mintedRecords.length} Lands! You can update your Land names anytime in Land Settings.`,
-          {
-            tone: 'success',
-            title: mintedRecords.length === 1 ? 'New Land Minted' : 'New Lands Minted',
-            durationMs: 11000,
-            parcelId: firstMinted.parcelId,
-            actionLabel: 'Rename Land',
-            actionType: 'open_land_manage',
-            onAction: () => {
-              openDesktopLandManagement(firstMinted.parcelId, {
-                singleLandOnly: Boolean(firstMinted.parcelId),
-                hideWalletInfo: true
-              });
-            },
-            extraActions: [
-              {
-                label: 'Add 3D Item',
-                emoji: '🧊',
-                actionType: 'add_3d_item',
-                testId: 'settings-toast-add-3d-item-btn',
-                onAction: () => {
-                  openAddLandItemRef.current?.(firstMinted);
-                }
-              },
-              {
-                label: 'Copy Agent Prompt',
-                copiedLabel: 'Copied Prompt!',
-                emoji: '📋',
-                actionType: 'copy_agent_prompt',
-                testId: 'settings-toast-copy-agent-prompt-btn',
-                keepOpen: true,
-                onAction: () => copyMintedLandAgentPrompt(firstMinted)
-              }
-            ]
+      setMintLimitError(null);
+
+      const stepMintedIds = [];
+      const stepMintedRecords = [];
+      const stepMintedSet = new Set();
+      let lastError = '';
+      let hitClaimErr = null;
+      let pacingWaitSec = 0;
+
+      for (let idx = 0; idx < ready.length; idx += 1) {
+        const draft = ready[idx];
+        try {
+          const res = await api.claimLand({
+            parcelId: draft.parcelId,
+            lat: draft.centerLat,
+            lng: draft.centerLng,
+            customName: draft.customName?.trim() || '',
+            description: draft.description?.trim() || undefined,
+            curationNote: draft.description?.trim() || undefined,
+            volume: {
+              centerLat: draft.centerLat,
+              centerLng: draft.centerLng,
+              widthMeters: draft.widthMeters,
+              depthMeters: draft.depthMeters,
+              heightMeters: draft.heightMeters,
+              zScale: draft.zScale,
+              rotationDeg: draft.rotationDeg
+            }
+          });
+          const rec = {
+            parcelId: res.parcelId,
+            customName: res.customName || draft.customName?.trim() || 'Land',
+            description: draft.description?.trim() || '',
+            volume: res.volume || {
+              centerLat: draft.centerLat,
+              centerLng: draft.centerLng,
+              widthMeters: draft.widthMeters,
+              depthMeters: draft.depthMeters,
+              heightMeters: draft.heightMeters,
+              zScale: draft.zScale,
+              rotationDeg: draft.rotationDeg
+            }
+          };
+          session.lastAttemptedDraftId = '';
+          session.consecutiveRetries = 0;
+          session.mintedRecords.push(rec);
+          session.mintedDraftIds.add(draft.id);
+          stepMintedIds.push(res.parcelId);
+          stepMintedRecords.push(rec);
+          stepMintedSet.add(draft.id);
+
+          const nextSpacing = Math.max(0, Math.ceil(Number(res?.nextMintSpacingSec || 0)));
+          if (nextSpacing > 0 && idx < ready.length - 1) {
+            pacingWaitSec = nextSpacing;
+            break;
           }
-        );
+        } catch (err) {
+          const preview = classifyLandClaimError(err, {
+            mintedCount: session.mintedRecords.length,
+            totalCount: session.totalCount,
+            mintStatus: myLandsMintStatusRef.current
+          });
+          if (preview.kind === 'starter_limit' || preview.kind === 'rate_limit') {
+            if (session.lastAttemptedDraftId === draft.id) {
+              session.consecutiveRetries += 1;
+            } else {
+              session.lastAttemptedDraftId = draft.id;
+              session.consecutiveRetries = 1;
+            }
+            hitClaimErr = {
+              err,
+              mintedCount: session.mintedRecords.length,
+              totalCount: session.totalCount
+            };
+          } else {
+            lastError = preview.message;
+          }
+          break;
+        }
       }
-      const [, refreshedLands] = await Promise.all([refreshData(), refreshMyLands()]);
-      if (refreshedLands?.mintStatus) {
-        latestMintStatus = refreshedLands.mintStatus;
-      }
-    }
-    const hitLimitPayload = hitClaimErr
-      ? classifyLandClaimError(hitClaimErr.err, {
-          mintedCount: hitClaimErr.mintedCount,
-          totalCount: hitClaimErr.totalCount,
-          mintStatus: latestMintStatus
-        })
-      : null;
-    if (hitLimitPayload) {
-      setMintLimitError(hitLimitPayload);
-      if (hitLimitPayload.kind === 'starter_limit') {
+
+      let latestMintStatus = myLandsMintStatusRef.current;
+      if (stepMintedSet.size > 0) {
+        setRecentlyMintedParcels((prev) => {
+          const addedIds = new Set(stepMintedRecords.map((r) => r.parcelId));
+          return [...stepMintedRecords, ...prev.filter((p) => !addedIds.has(p.parcelId))];
+        });
+        const remainingDrafts = draftParcelsRawRef.current.filter((item) => !stepMintedSet.has(item.id));
+        if (remainingDrafts.length === 0) {
+          resumeDrawAfterDeleteRef.current = false;
+          setDrawMode(false);
+        }
+        applyDraftState(remainingDrafts, `owned:${stepMintedIds[stepMintedIds.length - 1]}`);
+        pruneMintedDraftsFromHistory(stepMintedSet);
+        for (const rec of stepMintedRecords) {
+          recordUserAction(user?.id, {
+            type: 'mint_land',
+            icon: '🏗️',
+            title: `Minted land "${rec.customName}"`,
+            detail: rec.volume
+              ? `${Math.round(rec.volume.widthMeters)}×${Math.round(rec.volume.depthMeters)}×${Math.round(rec.volume.heightMeters)}m`
+              : 'Land',
+            parcelId: rec.parcelId,
+            linkLabel: 'Land'
+          });
+        }
         setNotifRefreshSignal((n) => n + 1);
+        const lastStepMinted = stepMintedRecords[stepMintedRecords.length - 1];
+        if (lastStepMinted?.parcelId) {
+          updateSelectedLandParcelId(lastStepMinted.parcelId);
+        }
+        const [, refreshedLands] = await Promise.all([refreshData(), refreshMyLands()]);
+        if (refreshedLands?.mintStatus) {
+          latestMintStatus = refreshedLands.mintStatus;
+        }
       }
-      if (mintedRecords.length > 0) {
+
+      const remainingReadyAfterStep = Math.max(0, ready.length - stepMintedSet.size);
+
+      // 1) Proactive zero-strike pacing between batch lands when server advertises spacing
+      if (pacingWaitSec > 0 && remainingReadyAfterStep > 0 && !hitClaimErr && !lastError) {
+        const pacingPayload = createBatchPacingCooldownPayload({
+          spacingSec: pacingWaitSec,
+          mintedCount: session.mintedRecords.length,
+          totalCount: session.totalCount,
+          mintStatus: latestMintStatus
+        });
+        setMintLimitError(pacingPayload);
+        setAutoMintQueued(true);
         setLandStatus({
-          text:
-            hitLimitPayload.kind === 'rate_limit'
-              ? `Minted ${mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Paused by anti-spam cooldown — remaining ${hitLimitPayload.remainingDrafts} draft(s) stay queued.`
-              : `Minted ${mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Free starter limit reached for remaining plots.`
+          text: `Minted ${stepMintedRecords.map((r) => `"${r.customName}"`).join(', ')} (${session.mintedRecords.length} of ${session.totalCount}). Waiting ${formatRetryCountdown(pacingWaitSec)} — auto-minting remaining ${remainingReadyAfterStep} ${remainingReadyAfterStep === 1 ? 'draft' : 'drafts'} automatically.`
+        });
+        autoMintTimerRef.current = window.setTimeout(() => {
+          autoMintTimerRef.current = null;
+          runBatchMintRef.current?.({
+            isAutoResume: true,
+            singleDraftId: session.targetDraftId
+          });
+        }, computeAutoResumeDelayMs(pacingWaitSec, 0));
+        setMintBusy(false);
+        return;
+      }
+
+      // 2) Reactive 429 cooldown / starter-limit handling
+      const hitLimitPayload = hitClaimErr
+        ? classifyLandClaimError(hitClaimErr.err, {
+            mintedCount: hitClaimErr.mintedCount,
+            totalCount: hitClaimErr.totalCount,
+            mintStatus: latestMintStatus
+          })
+        : null;
+      if (hitLimitPayload) {
+        const retryAttemptIdx = Math.max(0, session.consecutiveRetries - 1);
+        const canAutoResume = shouldAutoResumeMintCooldown(hitLimitPayload, {
+          remainingDrafts: remainingReadyAfterStep,
+          consecutiveRetries: retryAttemptIdx
+        });
+        if (canAutoResume) {
+          const autoPayload = { ...hitLimitPayload, autoResume: true };
+          setMintLimitError(autoPayload);
+          setAutoMintQueued(true);
+          setLandStatus({
+            text:
+              session.mintedRecords.length > 0
+                ? `Minted ${session.mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Counting down ${formatRetryCountdown(autoPayload.retryAfterSec)} — auto-minting remaining ${remainingReadyAfterStep} ${remainingReadyAfterStep === 1 ? 'draft' : 'drafts'} automatically.`
+                : `Anti-spam cooldown active — auto-minting ${remainingReadyAfterStep} ${remainingReadyAfterStep === 1 ? 'draft' : 'drafts'} in ${formatRetryCountdown(autoPayload.retryAfterSec)}.`
+          });
+          autoMintTimerRef.current = window.setTimeout(() => {
+            autoMintTimerRef.current = null;
+            runBatchMintRef.current?.({
+              isAutoResume: true,
+              singleDraftId: session.targetDraftId
+            });
+          }, computeAutoResumeDelayMs(autoPayload.retryAfterSec, retryAttemptIdx));
+          setMintBusy(false);
+          return;
+        }
+
+        batchMintSessionRef.current = null;
+        setAutoMintQueued(false);
+        setMintLimitError({ ...hitLimitPayload, autoResume: false });
+        if (hitLimitPayload.kind === 'starter_limit') {
+          setNotifRefreshSignal((n) => n + 1);
+        }
+        if (session.mintedRecords.length > 0) {
+          emitMintedLandsToast(session.mintedRecords);
+          setLandStatus({
+            text:
+              hitLimitPayload.kind === 'rate_limit'
+                ? `Minted ${session.mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Paused by anti-spam cooldown — remaining ${hitLimitPayload.remainingDrafts} draft(s) stay queued.`
+                : `Minted ${session.mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Free starter limit reached for remaining plots.`
+          });
+        }
+        setMintBusy(false);
+        return;
+      }
+
+      // 3) Batch finished (or stopped on non-cooldown error)
+      const allMinted = session.mintedRecords.slice();
+      batchMintSessionRef.current = null;
+      setAutoMintQueued(false);
+      setMintLimitError(null);
+      if (allMinted.length > 0) {
+        emitMintedLandsToast(allMinted);
+      }
+      if (lastError) {
+        setLandStatus({
+          text: allMinted.length
+            ? `Minted ${allMinted.map((r) => `"${r.customName}"`).join(', ')}. Stopped: ${lastError}`
+            : lastError,
+          isError: true
+        });
+      } else {
+        setLandStatus({
+          text: `Minted ${allMinted.length} land(s): ${allMinted.map((r) => `"${r.customName}"`).join(', ')}`
         });
       }
-    } else if (lastError) {
-      setLandStatus({
-        text: mintedRecords.length
-          ? `Minted ${mintedRecords.map((r) => `"${r.customName}"`).join(', ')}. Stopped: ${lastError}`
-          : lastError,
-        isError: true
-      });
-    } else {
-      setLandStatus({
-        text: `Minted ${mintedRecords.length} land(s): ${mintedRecords.map((r) => `"${r.customName}"`).join(', ')}`
-      });
-    }
-    setMintBusy(false);
-  }, [
-    draftParcels,
-    user?.id,
-    myLands?.mintStatus,
-    openDesktopLandManagement,
-    refreshData,
-    refreshMyLands,
-    applyDraftState,
-    pruneMintedDraftsFromHistory,
-    updateSelectedLandParcelId,
-    copyMintedLandAgentPrompt
-  ]);
+      setMintBusy(false);
+    },
+    [
+      user?.id,
+      cancelAutoMintQueue,
+      emitMintedLandsToast,
+      refreshData,
+      refreshMyLands,
+      applyDraftState,
+      pruneMintedDraftsFromHistory,
+      updateSelectedLandParcelId
+    ]
+  );
+  runBatchMintRef.current = runBatchMint;
+
+  const handleMintAll = useCallback(() => runBatchMint({ isAutoResume: false }), [runBatchMint]);
 
   const handleUpdateOwnedVolume = useCallback(async (parcelId, nextVolume) => {
     if (!parcelId || !user?.id) return;
@@ -5544,7 +5730,9 @@ export default function DesktopHub({
                 }
                 mintLimitError={mintLimitError}
                 mintStatus={myLands?.mintStatus || null}
-                onDismissMintLimitError={() => setMintLimitError(null)}
+                autoMintQueued={autoMintQueued}
+                onCancelAutoMint={() => cancelAutoMintQueue({ markPaused: true })}
+                onDismissMintLimitError={() => cancelAutoMintQueue({ clearError: true })}
                 mintBusy={mintBusy}
                 landStatus={landStatus}
                 cameraBearingDeg={

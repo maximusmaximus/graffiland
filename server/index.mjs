@@ -2373,7 +2373,7 @@ export function createAppServer(serverOptions = {}) {
 
   app.post('/api/lands/claim', requireAuth, async (req, res) => {
     try {
-      await guardWrite('land_create', req, {
+      const guardRes = await guardWrite('land_create', req, {
         duplicatePayload: [
           String(req.body?.customName || ''),
           String(req.body?.lat ?? ''),
@@ -2392,7 +2392,8 @@ export function createAppServer(serverOptions = {}) {
         txHash: req.body?.txHash || '',
         chainCfg: getChainStatus()
       });
-      res.status(201).json(out);
+      const nextMintSpacingSec = Math.max(0, Number(guardRes?.minSpacingSec || 0));
+      res.status(201).json(nextMintSpacingSec > 0 ? { ...out, nextMintSpacingSec } : out);
     } catch (err) {
       await sendWriteError(req, res, err, 'Land claim failed', 'land_create');
     }

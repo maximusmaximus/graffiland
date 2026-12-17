@@ -12,7 +12,10 @@ import { buildLandAcquisitionAgentPrompt } from '../../../shared/landSignatureMe
 import { api } from '../utils/api.js';
 import { buildLandOgShareUrl } from '../utils/clipboard.js';
 import { openShareHub } from '../utils/shareHistory.js';
-import { formatRetryCountdown } from '../utils/landClaimErrors.js';
+import {
+  formatRetryCountdown,
+  shouldAutoResumeMintCooldown
+} from '../utils/landClaimErrors.js';
 import {
   formatArea,
   formatDimensionTriple,
@@ -128,6 +131,8 @@ export function DesktopLandBuilderPanel({
   onOpenProfileLimits = null,
   mintLimitError = null,
   mintStatus = null,
+  autoMintQueued = false,
+  onCancelAutoMint = null,
   onDismissMintLimitError = null,
   checkLandNameFn = null,
   mintBusy = false,
@@ -175,7 +180,7 @@ export function DesktopLandBuilderPanel({
       if (now >= cooldownEndMs) {
         window.clearInterval(id);
       }
-    }, 1000);
+    }, 250);
     return () => window.clearInterval(id);
   }, [cooldownEndMs]);
 
@@ -284,6 +289,12 @@ export function DesktopLandBuilderPanel({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      setNameAvailabilityByDraft((prev) => {
+        if (prev[activeDraftId]?.state !== 'checking') return prev;
+        const next = { ...prev };
+        delete next[activeDraftId];
+        return next;
+      });
     };
   }, [activeDraftId, activeDraftTitleRaw, checkLandNameFn]);
 
@@ -556,6 +567,17 @@ export function DesktopLandBuilderPanel({
 
   const statusText = typeof landStatus === 'string' ? landStatus : landStatus?.text || '';
   const statusIsError = typeof landStatus === 'object' ? Boolean(landStatus?.isError) : false;
+  const isAutoResuming = Boolean(
+    isRateLimitAlert &&
+      (autoMintQueued ||
+        (mintLimitError?.autoResume === true &&
+          shouldAutoResumeMintCooldown(mintLimitError, {
+            remainingDrafts: Math.max(
+              readyDrafts.length,
+              Number(mintLimitError?.remainingDrafts || 0)
+            )
+          })))
+  );
   const isDrawActive = drawMode === true || drawMode === 'draw';
   const hasNamedActiveLand = Boolean(
     (activeMode === 'draft' && String(activeDraft?.customName || '').trim().length >= 2) ||
@@ -722,10 +744,12 @@ export function DesktopLandBuilderPanel({
         const cooldownTitle =
           mintLimitError.code === 'DUPLICATE_CONTENT'
             ? '⏳ Minting Paused — Duplicate Land Cooldown'
+            : isAutoResuming
+            ? '⏳ Auto-Minting Queue — Anti-Spam Cooldown'
             : '⏳ Minting Paused — Anti-Spam Cooldown';
         return (
           <div
-            className="land-cooldown-alert-card"
+            className={`land-cooldown-alert-card ${isAutoResuming ? 'is-auto-resuming' : ''}`.trim()}
             role="alert"
             data-testid="mint-cooldown-notification"
           >
@@ -747,13 +771,31 @@ export function DesktopLandBuilderPanel({
                 'Temporary minting cooldown active. Please wait a moment and try again.'}
             </p>
             {Number(mintLimitError.retryAfterSec || 0) > 0 && (
-              <div
-                className={`land-cooldown-timer-pill ${cooldownRemainingSec === 0 ? 'is-ready' : ''}`}
-                data-testid="mint-cooldown-timer"
-              >
-                {cooldownRemainingSec > 0
-                  ? `⏱️ Try again in ${formatRetryCountdown(cooldownRemainingSec)}`
-                  : '✅ Cooldown ended — ready to mint again!'}
+              <div className="land-cooldown-timer-row">
+                <div
+                  className={`land-cooldown-timer-pill ${
+                    cooldownRemainingSec === 0 ? 'is-ready' : ''
+                  } ${isAutoResuming ? 'is-auto-minting' : ''}`.trim()}
+                  data-testid="mint-cooldown-timer"
+                >
+                  {isAutoResuming
+                    ? cooldownRemainingSec > 0
+                      ? `⏱️ Auto-minting next in ${formatRetryCountdown(cooldownRemainingSec)}…`
+                      : '🚀 Resuming auto-mint now…'
+                    : cooldownRemainingSec > 0
+                    ? `⏱️ Try again in ${formatRetryCountdown(cooldownRemainingSec)}`
+                    : '✅ Cooldown ended — ready to mint again!'}
+                </div>
+                {isAutoResuming && onCancelAutoMint && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost land-cooldown-pause-btn"
+                    data-testid="mint-cooldown-pause-auto-btn"
+                    onClick={onCancelAutoMint}
+                  >
+                    ⏸ Pause Auto-Mint
+                  </button>
+                )}
               </div>
             )}
             {Number(mintLimitError.mintedCount || 0) > 0 &&
@@ -765,8 +807,9 @@ export function DesktopLandBuilderPanel({
                     {mintLimitError.remainingDrafts}{' '}
                     {mintLimitError.remainingDrafts === 1 ? 'draft' : 'drafts'}
                   </strong>{' '}
-                  {mintLimitError.remainingDrafts === 1 ? 'stays' : 'stay'} queued and ready once
-                  the cooldown finishes.
+                  {isAutoResuming
+                    ? 'will auto-mint automatically when the countdown finishes — no need to click.'
+                    : `${mintLimitError.remainingDrafts === 1 ? 'stays' : 'stay'} queued and ready once the cooldown finishes.`}
                 </p>
               )}
             {slotUsed !== null && slotMax !== null && (
@@ -1397,11 +1440,15 @@ export function DesktopLandBuilderPanel({
                   type="button"
                   className="btn btn-sm btn-primary"
                   style={{ flex: 1 }}
-                  disabled={!canMintActiveDraft}
+                  disabled={!canMintActiveDraft || isAutoResuming}
                   onClick={() => onMintDraft?.(activeDraft)}
                 >
                   {mintBusy ? (
                     <SprayCanPendingLoader size={16} label="Minting…" testId="land-mint-spray-loader" />
+                  ) : isAutoResuming ? (
+                    cooldownRemainingSec > 0
+                      ? `⏱️ Auto-minting in ${formatRetryCountdown(cooldownRemainingSec)}…`
+                      : '🚀 Auto-minting…'
                   ) : (
                     'Mint This Land'
                   )}
@@ -1484,18 +1531,41 @@ export function DesktopLandBuilderPanel({
                 {readyDrafts.length} of {draftParcels.length} plots titled &amp; ready
               </span>
             </div>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={readyDrafts.length === 0 || Boolean(mintBusy)}
-              onClick={onMintAll}
-            >
-              {mintBusy ? (
-                <SprayCanPendingLoader size={15} label="Minting…" testId="land-mint-all-spray-loader" />
-              ) : (
-                `Mint All (${readyDrafts.length})`
-              )}
-            </button>
+            {isAutoResuming ? (
+              <div className="land-batch-auto-actions">
+                <span
+                  className="land-cooldown-timer-pill is-auto-minting"
+                  data-testid="land-batch-auto-countdown"
+                >
+                  {cooldownRemainingSec > 0
+                    ? `⏱️ Auto-minting (${readyDrafts.length}) in ${formatRetryCountdown(cooldownRemainingSec)}`
+                    : `🚀 Auto-minting (${readyDrafts.length})…`}
+                </span>
+                {onCancelAutoMint && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost land-cooldown-pause-btn"
+                    data-testid="land-batch-pause-auto-btn"
+                    onClick={onCancelAutoMint}
+                  >
+                    ⏸ Pause
+                  </button>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={readyDrafts.length === 0 || Boolean(mintBusy)}
+                onClick={onMintAll}
+              >
+                {mintBusy ? (
+                  <SprayCanPendingLoader size={15} label="Minting…" testId="land-mint-all-spray-loader" />
+                ) : (
+                  `Mint All (${readyDrafts.length})`
+                )}
+              </button>
+            )}
           </div>
           {untitledOrInvalidDrafts.length > 0 && (
             <div className="land-batch-hint">
