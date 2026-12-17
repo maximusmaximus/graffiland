@@ -55,7 +55,9 @@ export function isTransientDbBusyResponse(status = 0, data = null) {
   const errMsg = String(data?.error || '').trim();
   if (/misconfigured|not_configured/i.test(errMsg) || code === 'NOT_CONFIGURED') return false;
   if (isBlockchainOrBusyTechnicalError(errMsg, status, code)) return false;
-  return true;
+  if (data?.retryable === true) return true;
+  if (isDatabaseBusyTechnicalMessage(errMsg)) return true;
+  return false;
 }
 
 function waitWithAbort(ms, signal = null) {
@@ -178,16 +180,12 @@ export function sanitizeApiErrorMessage(rawMessage, status = 0, code = '') {
   if (isBlockchainOrBusyTechnicalError(msg, status, code)) {
     return FRIENDLY_RETRY_SHORTLY_NOTICE;
   }
-  if (
-    codeLower === 'db_busy' ||
-    isDatabaseBusyTechnicalMessage(msg) ||
-    (Number(status) === 503 && !/misconfigured/i.test(msg))
-  ) {
+  if (codeLower === 'db_busy' || isDatabaseBusyTechnicalMessage(msg)) {
     return FRIENDLY_DB_BUSY_FALLBACK_NOTICE;
   }
   if (!msg) {
-    return status === 502 || status === 504
-      ? FRIENDLY_RETRY_SHORTLY_NOTICE
+    return status === 503 || status === 502 || status === 504
+      ? FRIENDLY_DB_BUSY_FALLBACK_NOTICE
       : `Request failed (${status || 'error'})`;
   }
   return msg.length > 260 ? `${msg.slice(0, 257)}…` : msg;
