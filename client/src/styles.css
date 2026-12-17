@@ -19555,6 +19555,12 @@ button.profile-stat-box.is-interactive.is-active-tab .profile-stat-lbl {
   transition: opacity 0.16s ease;
 }
 
+.map-container.is-mint-land-view .map3d-floating-pins-layer .map3d-owned-action-pin:hover,
+.map-container.is-mint-land-view .map3d-floating-artwork-layer .map3d-sculpture-marker:hover {
+  opacity: 0.96 !important;
+  z-index: 34 !important;
+}
+
 .map-container.is-draft-interacting .map3d-floating-pins-layer,
 .map-container.is-draft-interacting .map3d-floating-artwork-layer {
   opacity: 0.25;

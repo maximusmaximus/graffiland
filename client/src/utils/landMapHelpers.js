@@ -349,6 +349,63 @@ export function resolveMintViewLandHighlight({
 }
 
 /**
+ * Guarantees that visible lands on screen NEVER fade to zero (losing their boundary or label)
+ * in three critical situations:
+ * 1. In Mint Land mode (`isMintLandView`), every occupied land in the viewport keeps full
+ *    boundary fade (`landAlpha: 1`) and a visible label (`labelAlpha >= 0.92`) so users
+ *    drawing or placing new lands can clearly see every no-overlap boundary across the map.
+ * 2. Whenever a parcel hosts an actively rendered closest-N 3D model (`hasRenderedModel`),
+ *    its boundary and land label stay clearly visible (`>= 0.92`) so a 3D model is never
+ *    orphaned on screen without its land boundary and label.
+ * 3. At neighborhood/city overview zoom (`mapZoom < 16.0`), visible lands stay >= 0.95.
+ */
+export function resolveVisibleParcelFadeOverride({
+  rawDistFade = null,
+  isInViewport = false,
+  isMintLandView = false,
+  hasRenderedModel = false,
+  mapZoom = 17
+} = {}) {
+  const base = rawDistFade || {
+    landAlpha: 1,
+    labelAlpha: 1,
+    labelScale: 1,
+    labelBlurPx: 0,
+    isFocused: true
+  };
+  if (!isInViewport) return base;
+  if (isMintLandView) {
+    return {
+      ...base,
+      landAlpha: 1,
+      labelAlpha: Math.max(Number(base.labelAlpha) || 0, 0.92),
+      labelScale: Math.max(Number(base.labelScale) || 0, 0.94),
+      labelBlurPx: 0,
+      isFocused: true
+    };
+  }
+  if (hasRenderedModel) {
+    return {
+      ...base,
+      landAlpha: Math.max(Number(base.landAlpha) || 0, 0.92),
+      labelAlpha: Math.max(Number(base.labelAlpha) || 0, 0.92),
+      labelScale: Math.max(Number(base.labelScale) || 0, 0.94),
+      labelBlurPx: 0,
+      isFocused: true
+    };
+  }
+  if (Number(mapZoom) < 16.0) {
+    return {
+      ...base,
+      landAlpha: Math.max(Number(base.landAlpha) || 0, 0.95),
+      labelAlpha: Math.max(Number(base.labelAlpha) || 0, 0.95),
+      isFocused: true
+    };
+  }
+  return base;
+}
+
+/**
  * Resolve a soft, much lighter 2D outline style for neighboring lands so users can
  * clearly see nearby parcel footprints without competing visually with the focused land.
  * @param {any} parcel

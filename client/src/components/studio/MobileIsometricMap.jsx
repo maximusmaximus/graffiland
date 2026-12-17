@@ -34,7 +34,8 @@ import {
   computeClosestLandsPerimeterFit,
   formatSimpleLandLabel,
   isLandPubliclyAddable,
-  resolveLandColorTheme
+  resolveLandColorTheme,
+  resolveVisibleParcelFadeOverride
 } from '../../utils/landMapHelpers.js';
 import { evaluateMobileLandDirectionsAccess } from '../../utils/landDirectionsQr.js';
 import {
@@ -1544,10 +1545,19 @@ export default function MobileIsometricMap({
     const shownOnScreenParcelIds = new Set();
     const allVisiblePrismAvoidRects = [];
     const parcelIdsWithArt = new Set();
+    const closest5IdSet = new Set(
+      (threeLayerRef.current?.getClosestSculptureIds?.() || []).map((id) => String(id))
+    );
+    const closest5ParcelIds = new Set();
     for (const sc of hydratedSculpturesRef.current || []) {
       if (!sc || sc.hidden) continue;
       const spid = String(sc.parcelId || '').trim().toUpperCase();
-      if (spid) parcelIdsWithArt.add(spid);
+      if (spid) {
+        parcelIdsWithArt.add(spid);
+        if (sc.id && closest5IdSet.has(String(sc.id))) {
+          closest5ParcelIds.add(spid);
+        }
+      }
     }
     const screenMidX = w * 0.5;
     const screenMidY = h * 0.5;
@@ -1649,15 +1659,15 @@ export default function MobileIsometricMap({
           blockFadeEndMeters: zoomFadeBounds.blockFadeEndMeters,
           isSelected: false
         });
-        const distFade =
-          isInViewport && !showcaseModeRef.current && mapZoom < 16.0
-            ? {
-                ...rawDistFade,
-                landAlpha: Math.max(rawDistFade.landAlpha, 0.95),
-                labelAlpha: Math.max(rawDistFade.labelAlpha, 0.95),
-                isFocused: true
-              }
-            : rawDistFade;
+        const distFade = !showcaseModeRef.current
+          ? resolveVisibleParcelFadeOverride({
+              rawDistFade,
+              isInViewport,
+              isMintLandView: false,
+              hasRenderedModel: Boolean(otherPidUpper && closest5ParcelIds.has(otherPidUpper)),
+              mapZoom
+            })
+          : rawDistFade;
         projectedOthers.push({
           other,
           otherPid,

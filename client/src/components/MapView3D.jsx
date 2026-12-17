@@ -52,7 +52,8 @@ import {
   resolveEffectiveSelectedParcelId,
   resolveLandColorTheme,
   resolveLandCoords,
-  resolveMintViewLandHighlight
+  resolveMintViewLandHighlight,
+  resolveVisibleParcelFadeOverride
 } from '../utils/landMapHelpers.js';
 import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
 import {
@@ -719,6 +720,9 @@ function drawGlowingPrism(
 }
 
 const OTHER_LANDS_MINT_OPACITY = 0.25;
+// Keep occupied land boundaries crisp & unmistakable while minting so users clearly see
+// every existing land footprint they cannot overlap, even while interior fills stay dimmed.
+const MINT_OCCUPIED_BOUNDARY_OPACITY = 0.72;
 
 export default function MapView3D({
   sculptures = [],
@@ -1255,7 +1259,33 @@ export default function MapView3D({
         ? Number(focusAnchorPt.depth)
         : 0;
 
+    // Resolve the closest-N rendered 3D models BEFORE Pass 1 so any visible land hosting an
+    // actively rendered 3D model NEVER fades its boundary or land label to zero.
+    const layerClosestIds = threeLayerRef.current?.getClosestSculptureIds?.() || [];
+    let closest5IdSet = new Set(layerClosestIds.map((id) => String(id)));
+    if (closest5IdSet.size === 0 && mapCenterCoords) {
+      closest5IdSet = selectClosestRenderedSculptures({
+        sculptures: sculpturesRef.current || [],
+        parcels: parcelsRef.current || [],
+        viewCenterLat: mapCenterCoords.lat,
+        viewCenterLng: mapCenterCoords.lng,
+        selectedParcelId: selectedParcelIdRef.current || '',
+        selectedSculptureId: selectedSculptureIdRef.current || '',
+        minModels: MAP_MIN_CLOSEST_RENDERED_MODELS
+      }).closestSculptureIds;
+    }
+    const closest5ParcelIds = new Set();
+    if (closest5IdSet.size > 0) {
+      for (const sc of sculpturesRef.current || []) {
+        if (!sc?.id || sc.hidden) continue;
+        if (!closest5IdSet.has(String(sc.id))) continue;
+        const spid = String(sc.parcelId || '').trim().toUpperCase();
+        if (spid) closest5ParcelIds.add(spid);
+      }
+    }
+
     const projectedParcels = [];
+    const clippedExistingParcels = [];
     const parcelFadeMap = new Map();
     const culledParcelsForFade = [];
     const visibleOnScreenParcelIds = [];
@@ -1269,6 +1299,7 @@ export default function MapView3D({
       const pidRaw = String(p?.parcelId || '');
       const pidUpper = pidRaw.toUpperCase();
       const isSelectedParcel = Boolean(selectedPidUpper && pidUpper === selectedPidUpper);
+      const hasRenderedModel = Boolean(pidUpper && closest5ParcelIds.has(pidUpper));
       let distanceMeters = null;
       if (
         fadeFocusOrigin &&
@@ -1293,6 +1324,29 @@ export default function MapView3D({
       const renderVol = scaleVolumeForOverview(vol, overviewScale);
       const geom = computePrismScreenGeometry(map, maplibregl, renderVol);
       if (!geom) {
+        const shouldTryClipped = Boolean(
+          isMintLandViewRef.current || isSelectedParcel || hasRenderedModel
+        );
+        const clipped = shouldTryClipped
+          ? projectClippedPrismEdges(map, maplibregl, renderVol)
+          : null;
+        if (clipped && clipped.edges?.length > 0) {
+          const theme = resolveLandColorTheme(p, { isSelected: isSelectedParcel });
+          if (pidUpper) visibleOnScreenParcelIds.push(pidUpper);
+          clippedExistingParcels.push({
+            pid: pidUpper,
+            pidRaw,
+            vol,
+            renderVol,
+            overviewScale,
+            clipped,
+            outerColor: theme.outerColor,
+            innerColor: theme.innerColor,
+            isSelectedParcel,
+            hasRenderedModel
+          });
+          continue;
+        }
         if (mapPitch >= 2 && pidRaw) {
           const culledFade = compute3DLandDistanceFade({
             avgDepth: 0,
@@ -1303,7 +1357,15 @@ export default function MapView3D({
             blockFadeEndMeters: zoomFadeBounds.blockFadeEndMeters,
             isSelected: isSelectedParcel
           });
-          const culledAlpha = distanceMeters !== null ? culledFade.landAlpha : isSelectedParcel ? 1 : 0;
+          const culledAlpha = isMintLandViewRef.current
+            ? 1
+            : hasRenderedModel
+              ? Math.max(culledFade.landAlpha, 0.92)
+              : distanceMeters !== null
+                ? culledFade.landAlpha
+                : isSelectedParcel
+                  ? 1
+                  : 0;
           if (pidUpper) parcelFadeMap.set(pidUpper, culledAlpha);
           culledParcelsForFade.push({ pidRaw, pidUpper, alpha: culledAlpha });
         }
@@ -1343,15 +1405,13 @@ export default function MapView3D({
         blockFadeEndMeters: zoomFadeBounds.blockFadeEndMeters,
         isSelected: isSelectedParcel
       });
-      const distFade =
-        isInViewport && mapZoom < 16.0
-          ? {
-              ...rawDistFade,
-              landAlpha: Math.max(rawDistFade.landAlpha, 0.95),
-              labelAlpha: Math.max(rawDistFade.labelAlpha, 0.95),
-              isFocused: true
-            }
-          : rawDistFade;
+      const distFade = resolveVisibleParcelFadeOverride({
+        rawDistFade,
+        isInViewport,
+        isMintLandView: isMintLandViewRef.current,
+        hasRenderedModel,
+        mapZoom
+      });
       projectedParcels.push({
         pid: pidUpper,
         pidRaw,
@@ -1362,6 +1422,7 @@ export default function MapView3D({
         outerColor,
         innerColor,
         isSelectedParcel,
+        hasRenderedModel,
         isInViewport,
         distFade
       });
@@ -1443,25 +1504,33 @@ export default function MapView3D({
       }
       const isElevated = Number(item.vol?.baseAltitudeM || 0) > 0.25;
       const isOverviewBoosted = (item.overviewScale || 1) > 1.05;
+      const isMintOccupiedOutline = Boolean(isMintLandViewRef.current && !isLitHeroParcel);
       if (
-        (mapPitch >= 2 || isElevated || isOverviewBoosted) &&
+        (mapPitch >= 2 || isElevated || isOverviewBoosted || isMintOccupiedOutline) &&
         landFadeAlpha > DEFAULT_3D_DISTANCE_FADE.minVisibleLandAlpha
       ) {
         if (item.isInViewport && item.pid) {
           shownOnScreenParcelIds.add(item.pid);
         }
-        ctx.globalAlpha = mintHighlight.opacity * landFadeAlpha;
+        ctx.globalAlpha = isMintOccupiedOutline
+          ? Math.max(mintHighlight.opacity, MINT_OCCUPIED_BOUNDARY_OPACITY) * landFadeAlpha
+          : mintHighlight.opacity * landFadeAlpha;
         drawGlowingPrism(ctx, item.geom, {
           outerColor: isLitHeroParcel ? '#ffd166' : item.outerColor,
           innerColor: isLitHeroParcel ? '#fff7d6' : item.innerColor,
-          lineWidth: isLitHeroParcel ? 2.8 : 1.8,
-          glowBlur: (isLitHeroParcel ? 22 : 10) * landFadeAlpha,
-          includeBottomEdges: isLitHeroParcel || isElevated || isOverviewBoosted,
+          lineWidth: isLitHeroParcel ? 2.8 : isMintOccupiedOutline ? 2.0 : 1.8,
+          glowBlur: (isLitHeroParcel ? 22 : isMintOccupiedOutline ? 11 : 10) * landFadeAlpha,
+          includeBottomEdges:
+            isLitHeroParcel || isElevated || isOverviewBoosted || isMintOccupiedOutline,
           litHighlight: isLitHeroParcel,
+          farAlphaOverride: isMintOccupiedOutline ? 0.56 : null,
+          fadeClosestVerticalEdge: !isMintOccupiedOutline,
           viewportWidth: w,
           viewportHeight: h,
-          fadeNearWhenUncontained: true,
-          buildingOccluders
+          ...(isMintOccupiedOutline
+            ? { fadeNearWhenUncontained: false }
+            : { fadeNearWhenUncontained: true }),
+          buildingOccluders: isMintOccupiedOutline ? null : buildingOccluders
         });
       }
       if (item.pid) {
@@ -1476,6 +1545,75 @@ export default function MapView3D({
             ? { ...(item.distFade || {}), landAlpha: 1, labelAlpha: 1, labelScale: 1, isFocused: true }
             : item.distFade,
           isLitHeroParcel,
+          hasRenderedModel: item.hasRenderedModel,
+          isMintLit: Boolean(isMintLandViewRef.current && mintHighlight.isLit)
+        });
+      }
+    }
+    // Render near-plane clipped existing land boundaries when corners pass behind the camera
+    // (critical in Mint Land mode and for parcels with visible rendered models so boundaries never vanish).
+    for (const item of clippedExistingParcels) {
+      const mintHighlight = resolveMintViewLandHighlight({
+        isMintLandView: isMintLandViewRef.current,
+        drawMode: drawModeRef.current,
+        isDraftInteracting: isGizmoDraggingRef.current,
+        hasActiveDrafts,
+        isSelectedParcel: item.isSelectedParcel,
+        isSoloInView: isSoloInView,
+        dimOpacity: OTHER_LANDS_MINT_OPACITY
+      });
+      const isLitHeroParcel = Boolean(item.isSelectedParcel);
+      if (isMintLandViewRef.current && mintHighlight.isLit && item.pid) {
+        litMintParcelIds.add(item.pid);
+      }
+      const isMintLitFlag = isLitHeroParcel || (isMintLandViewRef.current && mintHighlight.isLit) ? 1 : 0;
+      if (item.pid) {
+        parcelFadeMap.set(item.pid, 1);
+        shownOnScreenParcelIds.add(item.pid);
+      }
+      if (item.pidRaw) {
+        projectedPidSet.add(item.pidRaw);
+        if (canSetFeatureState) {
+          const prevFade = parcelFloorFadeRef.current.get(item.pidRaw);
+          const prevMintLit = parcelFloorMintLitRef.current.get(item.pidRaw);
+          if (prevFade === undefined || Math.abs(prevFade - 1) >= 0.015 || prevMintLit !== isMintLitFlag) {
+            parcelFloorFadeRef.current.set(item.pidRaw, 1);
+            parcelFloorMintLitRef.current.set(item.pidRaw, isMintLitFlag);
+            try {
+              map.setFeatureState(
+                { source: 'owned-lands', id: item.pidRaw },
+                { fadeAlpha: 1, isMintLit: isMintLitFlag }
+              );
+            } catch {
+              // ignore while style/source reloads
+            }
+          }
+        }
+      }
+      const isMintOccupiedOutline = Boolean(isMintLandViewRef.current && !isLitHeroParcel);
+      ctx.globalAlpha = isLitHeroParcel
+        ? 1
+        : isMintOccupiedOutline
+          ? Math.max(mintHighlight.opacity, MINT_OCCUPIED_BOUNDARY_OPACITY)
+          : 0.92;
+      drawClippedDraftWireframe(ctx, item.clipped, {
+        outerColor: isLitHeroParcel ? '#ffd166' : item.outerColor,
+        innerColor: isLitHeroParcel ? '#fff7d6' : item.innerColor,
+        lineWidth: isLitHeroParcel ? 2.6 : 2.0,
+        glowBlur: isLitHeroParcel ? 18 : 11
+      });
+      if (item.pid && item.clipped?.labelAnchor) {
+        parcelGeomMap.set(item.pid, {
+          vol: item.vol,
+          renderVol: item.renderVol,
+          overviewScale: item.overviewScale,
+          geom: null,
+          clippedAnchor: item.clipped.labelAnchor,
+          outerColor: isLitHeroParcel ? '#ffd166' : item.outerColor,
+          innerColor: isLitHeroParcel ? '#fff7d6' : item.innerColor,
+          distFade: { landAlpha: 1, labelAlpha: 0.95, labelScale: 0.96, labelBlurPx: 0, isFocused: true },
+          isLitHeroParcel,
+          hasRenderedModel: item.hasRenderedModel,
           isMintLit: Boolean(isMintLandViewRef.current && mintHighlight.isLit)
         });
       }
@@ -1709,39 +1847,78 @@ export default function MapView3D({
         el.style.display = 'none';
         continue;
       }
-      const anchor = getPrismLabelAnchor(entry.geom);
-      const allPts = [...(entry.geom?.bottom || []), ...(entry.geom?.top || [])];
-      const prismOverlapsViewport =
-        allPts.length >= 4 &&
-        Math.max(...allPts.map((p) => p.x)) > 20 &&
-        Math.min(...allPts.map((p) => p.x)) < w - 20 &&
-        Math.max(...allPts.map((p) => p.y)) > 20 &&
-        Math.min(...allPts.map((p) => p.y)) < h - 20;
-      const isFocusedCandidate = Boolean(
-        selectedParcelIdRef.current && String(selectedParcelIdRef.current).toUpperCase() === pid
-      );
+      let anchor = entry.geom
+        ? getPrismLabelAnchor(entry.geom)
+        : entry.clippedAnchor
+          ? {
+              visible: true,
+              baseCenter: entry.clippedAnchor,
+              roofCenter: entry.clippedAnchor,
+              highestTopY: entry.clippedAnchor.y
+            }
+          : null;
+      const allPts = entry.geom ? [...(entry.geom?.bottom || []), ...(entry.geom?.top || [])] : [];
+      const prismOverlapsViewport = entry.geom
+        ? allPts.length >= 4 &&
+          Math.max(...allPts.map((p) => p.x)) > 6 &&
+          Math.min(...allPts.map((p) => p.x)) < w - 6 &&
+          Math.max(...allPts.map((p) => p.y)) > 6 &&
+          Math.min(...allPts.map((p) => p.y)) < h - 6
+        : Boolean(
+            entry.clippedAnchor &&
+              entry.clippedAnchor.x >= 6 &&
+              entry.clippedAnchor.x <= w - 6 &&
+              entry.clippedAnchor.y >= 6 &&
+              entry.clippedAnchor.y <= h - 6
+          );
+      const isFocusedCandidate = Boolean(selectedPidUpper && selectedPidUpper === pid);
+      const hasRenderedModel = Boolean(entry.hasRenderedModel || closest5ParcelIds.has(pid));
       const isCloseUpInView =
         prismOverlapsViewport &&
         (isFocusedCandidate ||
           ((entry.distFade?.landAlpha ?? 1) >= 0.35 &&
+            allPts.length >= 4 &&
             (Math.max(...allPts.map((p) => p.x)) - Math.min(...allPts.map((p) => p.x)) > w * 0.48 ||
               Math.max(...allPts.map((p) => p.y)) - Math.min(...allPts.map((p) => p.y)) > h * 0.48)));
+      const keepVisibleEdgeOrTallLabel = Boolean(
+        prismOverlapsViewport && (isCloseUpInView || hasRenderedModel || isMintLandViewRef.current)
+      );
 
-      if (
-        !anchor ||
-        !anchor.visible ||
-        (!isCloseUpInView &&
-          (anchor.roofCenter.x < 14 ||
-            anchor.roofCenter.x > w - 14 ||
-            anchor.roofCenter.y < 14 ||
-            anchor.roofCenter.y > h - 14))
-      ) {
+      if (!anchor || !anchor.visible) {
         el.style.display = 'none';
         continue;
       }
-      landPinEntries.push({ pid, el, entry, anchor, isCloseUpInView });
+      const roofInViewport =
+        anchor.roofCenter.x >= 14 &&
+        anchor.roofCenter.x <= w - 14 &&
+        anchor.roofCenter.y >= 14 &&
+        anchor.roofCenter.y <= h - 14;
+      if (!roofInViewport) {
+        if (!keepVisibleEdgeOrTallLabel) {
+          el.style.display = 'none';
+          continue;
+        }
+        // For tall lands whose roof projects above the viewport or edge-corner lands whose
+        // base/model is visibly on screen, anchor the leader cleanly to the visible parcel area.
+        const baseVisible =
+          anchor.baseCenter &&
+          anchor.baseCenter.x >= 10 &&
+          anchor.baseCenter.x <= w - 10 &&
+          anchor.baseCenter.y >= 10 &&
+          anchor.baseCenter.y <= h - 10;
+        const targetX = baseVisible ? anchor.baseCenter.x : anchor.roofCenter.x;
+        const targetY = baseVisible ? anchor.baseCenter.y : anchor.roofCenter.y;
+        const clampedX = Math.max(14, Math.min(w - 14, targetX));
+        const clampedY = Math.max(14, Math.min(h - 14, targetY));
+        anchor = {
+          ...anchor,
+          roofCenter: { x: clampedX, y: clampedY },
+          highestTopY: Math.max(14, Math.min(clampedY, Number(anchor.highestTopY) || clampedY))
+        };
+      }
+      landPinEntries.push({ pid, el, entry, anchor, isCloseUpInView, hasRenderedModel });
     }
-    // Place foreground / selected / artwork parcels first so closest/targeted lands claim the cleanest spots
+    // Place foreground / selected / rendered-model / artwork parcels first so closest/targeted lands claim the cleanest spots
     const parcelIdsWithArt = new Set();
     for (const sc of sculpturesRef.current || []) {
       if (!sc || sc.hidden) continue;
@@ -1754,6 +1931,9 @@ export default function MapView3D({
       const aSel = a.pid === selectedPidUpper ? 1 : 0;
       const bSel = b.pid === selectedPidUpper ? 1 : 0;
       if (aSel !== bSel) return bSel - aSel;
+      const aRendered = a.hasRenderedModel ? 1 : 0;
+      const bRendered = b.hasRenderedModel ? 1 : 0;
+      if (aRendered !== bRendered) return bRendered - aRendered;
       const aArt = parcelIdsWithArt.has(a.pid) ? 1 : 0;
       const bArt = parcelIdsWithArt.has(b.pid) ? 1 : 0;
       if (aArt !== bArt) return bArt - aArt;
@@ -1768,7 +1948,7 @@ export default function MapView3D({
         );
         if (Math.abs(aDist - bDist) > 1) return aDist - bDist;
       }
-      return (a.entry.geom.avgDepth || 0) - (b.entry.geom.avgDepth || 0);
+      return (a.entry.geom?.avgDepth || 0) - (b.entry.geom?.avgDepth || 0);
     });
 
     // Compute live HUD reserved boxes (toolbar, search, zoom, legend) so land pills never collide with controls
@@ -1825,7 +2005,7 @@ export default function MapView3D({
     let focusedLandInView = false;
     let placedLandLabelCount = 0;
 
-    for (const { pid, el, entry, anchor, isCloseUpInView } of landPinEntries) {
+    for (const { pid, el, entry, anchor, isCloseUpInView, hasRenderedModel } of landPinEntries) {
       const isSoloLandPin = Boolean(
         (isSoloInView || landPinEntries.length === 1) &&
           !drawModeRef.current &&
@@ -1924,7 +2104,7 @@ export default function MapView3D({
         marginPx: 12
       });
 
-      if (!isFocusedPin && placement?.hasOverlap && placedLandLabelCount >= 6) {
+      if (!isFocusedPin && !hasRenderedModel && placement?.hasOverlap && placedLandLabelCount >= 6) {
         el.style.display = 'none';
         el.style.opacity = '0';
         el.style.pointerEvents = 'none';
@@ -1960,7 +2140,11 @@ export default function MapView3D({
         anchor.roofCenter.x >= -40 &&
         anchor.roofCenter.x <= w + 40
       ) {
-        const pinMintAlpha = isMintLandViewRef.current ? (isMintLitPin ? 1 : OTHER_LANDS_MINT_OPACITY) : 1;
+        const pinMintAlpha = isMintLandViewRef.current
+          ? isMintLitPin
+            ? 1
+            : Math.max(OTHER_LANDS_MINT_OPACITY, 0.52)
+          : 1;
         ctx.save();
         ctx.globalAlpha = pinMintAlpha * labelFadeAlpha;
         drawFloatingCenterArrow(ctx, {
@@ -2210,19 +2394,6 @@ export default function MapView3D({
     // Build screen-space hit-boxes for the closest 5 rendered 3D models so hovering or clicking
     // any of them (even through translucent building walls) reveals a subtle name tooltip cleanly.
     const nextModelHitBoxes = [];
-    const layerClosestIds = threeLayerRef.current?.getClosestSculptureIds?.() || [];
-    let closest5IdSet = new Set(layerClosestIds.map((id) => String(id)));
-    if (closest5IdSet.size === 0 && mapCenterCoords) {
-      closest5IdSet = selectClosestRenderedSculptures({
-        sculptures: sculpturesRef.current || [],
-        parcels: parcelsRef.current || [],
-        viewCenterLat: mapCenterCoords.lat,
-        viewCenterLng: mapCenterCoords.lng,
-        selectedParcelId: selectedParcelIdRef.current || '',
-        selectedSculptureId: selectedSculptureIdRef.current || '',
-        minModels: MAP_MIN_CLOSEST_RENDERED_MODELS
-      }).closestSculptureIds;
-    }
     if (closest5IdSet.size > 0) {
       const parcelByUpper = new Map();
       for (const p of parcelsRef.current || []) {
@@ -2855,6 +3026,32 @@ export default function MapView3D({
           }
         });
       }
+      // Dedicated GPU-clipped occupied-land perimeter while Mint Land mode is active so users
+      // always see crisp no-overlap boundaries for every claimed land across the entire viewport.
+      if (!map.getLayer('owned-lands-mint-boundary')) {
+        map.addLayer({
+          id: 'owned-lands-mint-boundary',
+          type: 'line',
+          source: 'owned-lands',
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': 2.4,
+            'line-dasharray': [3, 1.5],
+            'line-opacity': isMintLandViewRef.current
+              ? [
+                  '*',
+                  [
+                    'case',
+                    ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+                    0,
+                    MINT_OCCUPIED_BOUNDARY_OPACITY
+                  ],
+                  ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+                ]
+              : 0
+          }
+        });
+      }
 
       if (!map.getSource('draft-lands')) {
         map.addSource('draft-lands', { type: 'geojson', data: EMPTY_FC });
@@ -3350,6 +3547,24 @@ export default function MapView3D({
             ],
             ['coalesce', ['feature-state', 'fadeAlpha'], 1]
           ]);
+        }
+        if (map.getLayer('owned-lands-mint-boundary')) {
+          map.setPaintProperty(
+            'owned-lands-mint-boundary',
+            'line-opacity',
+            isMintLandView
+              ? [
+                  '*',
+                  [
+                    'case',
+                    ['==', ['coalesce', ['feature-state', 'isMintLit'], 0], 1],
+                    0,
+                    MINT_OCCUPIED_BOUNDARY_OPACITY
+                  ],
+                  ['coalesce', ['feature-state', 'fadeAlpha'], 1]
+                ]
+              : 0
+          );
         }
         if (map.getLayer('sculptures-3d-extrusion') && !threeLayerRef.current) {
           map.setPaintProperty('sculptures-3d-extrusion', 'fill-extrusion-opacity', Number((0.94 * otherAlphaScale).toFixed(4)));
