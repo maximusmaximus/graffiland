@@ -22,6 +22,10 @@ import {
 } from '../utils/passkeyClient.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import {
+  useKeyMenuPrefs,
+  writeStoredKeyMenuPrefs
+} from '../utils/menuPrefs.js';
+import {
   formatArea,
   formatDistance,
   formatShortLength,
@@ -95,6 +99,8 @@ export default function InfoTermsModal({
   const [needsPasskey, setNeedsPasskey] = useState(false);
   const [showAgentNames, setShowAgentNames] = useState(() => Boolean(user?.showAgentNames));
   const [agentNamePrefBusy, setAgentNamePrefBusy] = useState(false);
+  const { showActivitiesMenu, showGovernanceMenu } = useKeyMenuPrefs(user);
+  const [menuPrefBusyKey, setMenuPrefBusyKey] = useState('');
 
   useEffect(() => {
     setShowAgentNames(Boolean(user?.showAgentNames));
@@ -138,6 +144,42 @@ export default function InfoTermsModal({
       notifySettingsSaved('Could not update agent attribution setting.', { tone: 'error' });
     } finally {
       setAgentNamePrefBusy(false);
+    }
+  }
+
+  async function handleToggleKeyMenuPref(prefKey) {
+    if (menuPrefBusyKey) return;
+    const isActivities = prefKey === 'showActivitiesMenu';
+    const nextVal = isActivities ? !showActivitiesMenu : !showGovernanceMenu;
+    const label = isActivities ? 'Activities' : 'Governance';
+    if (!user?.id) {
+      writeStoredKeyMenuPrefs('', { [prefKey]: nextVal });
+      notifySettingsSaved(
+        nextVal ? `${label} turned ON in your key menu.` : `${label} hidden from your key menu.`
+      );
+      return;
+    }
+    setMenuPrefBusyKey(prefKey);
+    try {
+      const res = await api.updateProfile({ [prefKey]: nextVal });
+      const resolved = Boolean(res?.user?.[prefKey] ?? nextVal);
+      if (res?.user && typeof onUserUpdate === 'function') {
+        onUserUpdate(res.user);
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('graffiland:profile-settings-updated', {
+            detail: { [prefKey]: resolved, user: res?.user || null }
+          })
+        );
+      }
+      notifySettingsSaved(
+        resolved ? `${label} turned ON in your key menu.` : `${label} hidden from your key menu.`
+      );
+    } catch {
+      notifySettingsSaved(`Could not update ${label} menu setting.`, { tone: 'error' });
+    } finally {
+      setMenuPrefBusyKey('');
     }
   }
 
@@ -1225,6 +1267,82 @@ export default function InfoTermsModal({
           {tab === 'account' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
               <MeasurementUnitSetting />
+              <div
+                className="unit-setting-card profile-menu-setting-card"
+                data-testid="account-activities-menu-setting"
+                data-show-activities-menu={showActivitiesMenu ? 'true' : 'false'}
+              >
+                <div className="ar-settings-toggle-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                  <div className="ar-settings-toggle-copy">
+                    <strong>
+                      <XeroIcon emoji="🎮" size={13} /> Show Activities in Key Menu
+                    </strong>
+                    <span>
+                      {showActivitiesMenu
+                        ? 'Visible — Activities & Games shortcut is shown in your main menu bar.'
+                        : 'Hidden (default) — turn ON to show Activities in your main menu bar.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showActivitiesMenu}
+                    aria-label="Toggle Show Activities in Key Menu"
+                    data-testid="account-setting-toggle-show-activities-menu"
+                    disabled={menuPrefBusyKey === 'showActivitiesMenu'}
+                    className={`btn btn-xs ar-setting-switch-btn ${
+                      showActivitiesMenu ? 'btn-primary is-on' : ''
+                    }${menuPrefBusyKey === 'showActivitiesMenu' ? ' is-spray-pending' : ''}`}
+                    onClick={() => handleToggleKeyMenuPref('showActivitiesMenu')}
+                  >
+                    {menuPrefBusyKey === 'showActivitiesMenu' ? (
+                      <SprayCanPendingLoader size={13} />
+                    ) : showActivitiesMenu ? (
+                      'ON'
+                    ) : (
+                      'OFF'
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div
+                className="unit-setting-card profile-menu-setting-card"
+                data-testid="account-governance-menu-setting"
+                data-show-governance-menu={showGovernanceMenu ? 'true' : 'false'}
+              >
+                <div className="ar-settings-toggle-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                  <div className="ar-settings-toggle-copy">
+                    <strong>
+                      <XeroIcon emoji="🏛️" size={13} /> Show Governance in Key Menu
+                    </strong>
+                    <span>
+                      {showGovernanceMenu
+                        ? 'Visible — Land Governance & Proposals shortcut is shown in your main menu bar.'
+                        : 'Hidden (default) — turn ON to show Governance in your main menu bar.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showGovernanceMenu}
+                    aria-label="Toggle Show Governance in Key Menu"
+                    data-testid="account-setting-toggle-show-governance-menu"
+                    disabled={menuPrefBusyKey === 'showGovernanceMenu'}
+                    className={`btn btn-xs ar-setting-switch-btn ${
+                      showGovernanceMenu ? 'btn-primary is-on' : ''
+                    }${menuPrefBusyKey === 'showGovernanceMenu' ? ' is-spray-pending' : ''}`}
+                    onClick={() => handleToggleKeyMenuPref('showGovernanceMenu')}
+                  >
+                    {menuPrefBusyKey === 'showGovernanceMenu' ? (
+                      <SprayCanPendingLoader size={13} />
+                    ) : showGovernanceMenu ? (
+                      'ON'
+                    ) : (
+                      'OFF'
+                    )}
+                  </button>
+                </div>
+              </div>
               {user?.id && (
                 <div
                   className="unit-setting-card profile-privacy-setting-card"

@@ -864,6 +864,8 @@ function sanitizeUser(row) {
         ? true
         : Number(row.profile_public) !== 0,
     showAgentNames: Number(row.show_agent_names || 0) === 1,
+    showActivitiesMenu: Number(row.show_activities_menu || 0) === 1,
+    showGovernanceMenu: Number(row.show_governance_menu || 0) === 1,
     userNumber,
     walletAddress: row.wallet_address,
     customPayoutAddress: row.custom_payout_address || '',
@@ -3250,6 +3252,10 @@ export default {
             typeof body?.profilePublic === 'boolean' ? body.profilePublic : undefined,
           showAgentNames:
             typeof body?.showAgentNames === 'boolean' ? body.showAgentNames : undefined,
+          showActivitiesMenu:
+            typeof body?.showActivitiesMenu === 'boolean' ? body.showActivitiesMenu : undefined,
+          showGovernanceMenu:
+            typeof body?.showGovernanceMenu === 'boolean' ? body.showGovernanceMenu : undefined,
           env
         });
         const reqOrigin = request.headers.get('Origin') || url.origin;

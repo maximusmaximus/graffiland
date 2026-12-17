@@ -1009,6 +1009,14 @@ export function createAppServer(serverOptions = {}) {
           typeof req.body?.profilePublic === 'boolean' ? req.body.profilePublic : undefined,
         showAgentNames:
           typeof req.body?.showAgentNames === 'boolean' ? req.body.showAgentNames : undefined,
+        showActivitiesMenu:
+          typeof req.body?.showActivitiesMenu === 'boolean'
+            ? req.body.showActivitiesMenu
+            : undefined,
+        showGovernanceMenu:
+          typeof req.body?.showGovernanceMenu === 'boolean'
+            ? req.body.showGovernanceMenu
+            : undefined,
         strictAbuseGuard: abuseStrictOverride
       });
       const origin = `${req.protocol}://${req.get('host')}`;
