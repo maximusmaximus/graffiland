@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { expandCatalogAssetFetchUrls } from '../../../shared/catalogAssetUrls.mjs';
 import { disposeObject3D } from '../components/VoxelEngine3D.js';
 import { parseCustomModelBytes, registerKtx2Renderer } from './customModelLoader.js';
 
@@ -101,17 +102,24 @@ async function renderSingleGlbThumb(url) {
   const rig = ensureThumbRig();
   if (!rig) return null;
 
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 9000) : null;
-  let bytes;
-  try {
-    const res = await fetch(url, { redirect: 'follow', signal: controller?.signal });
-    if (!res.ok) return null;
-    bytes = new Uint8Array(await res.arrayBuffer());
-  } catch {
-    return null;
-  } finally {
-    if (timer) clearTimeout(timer);
+  const candidateUrls = expandCatalogAssetFetchUrls(url);
+  let bytes = null;
+  for (const candidateUrl of candidateUrls) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 9000) : null;
+    try {
+      const res = await fetch(candidateUrl, { redirect: 'follow', signal: controller?.signal });
+      if (!res.ok) continue;
+      const arr = new Uint8Array(await res.arrayBuffer());
+      if (arr.length > 0) {
+        bytes = arr;
+        break;
+      }
+    } catch {
+      // Try next mirror URL
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   if (!bytes || bytes.length === 0) return null;

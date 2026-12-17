@@ -1,3 +1,4 @@
+import { expandCatalogAssetFetchUrls } from './catalogAssetUrls.mjs';
 import {
   buildCatalogEmojiGlb,
   extractCatalogEmojiId,
@@ -1053,6 +1054,9 @@ export async function validate3dModelUrl(
     timeoutMs = 9000,
     db = null,
     readModelBytesByCid = null,
+    readCatalogEmojiGlb = null,
+    writeCatalogEmojiGlb = null,
+    fetchImpl = globalThis.fetch,
     gatewayBase = 'https://gateway.pinata.cloud/ipfs'
   } = {}
 ) {
@@ -1170,7 +1174,23 @@ export async function validate3dModelUrl(
   const emojiId = extractCatalogEmojiId({ modelUrl: trimmed, catalogItemId: trimmed });
   if (emojiId) {
     try {
-      const built = await buildCatalogEmojiGlb(emojiId);
+      const emojiReader =
+        typeof readCatalogEmojiGlb === 'function'
+          ? readCatalogEmojiGlb
+          : typeof db?.readCatalogEmojiGlb === 'function'
+            ? db.readCatalogEmojiGlb
+            : null;
+      const emojiWriter =
+        typeof writeCatalogEmojiGlb === 'function'
+          ? writeCatalogEmojiGlb
+          : typeof db?.writeCatalogEmojiGlb === 'function'
+            ? db.writeCatalogEmojiGlb
+            : null;
+      const built = await buildCatalogEmojiGlb(emojiId, {
+        fetchImpl,
+        readCachedGlb: emojiReader,
+        writeCachedGlb: emojiWriter
+      });
       const checkedEmoji = extractCustomModelInput({
         modelFormat: 'glb',
         modelBase64: modelBytesToB64(built.bytes)
@@ -1225,28 +1245,64 @@ export async function validate3dModelUrl(
     return { valid: false, error: 'Model links must point to a public internet host.' };
   }
 
-  let res;
-  try {
-    // Follow redirects manually so every hop is re-checked against the private-host blocklist.
-    let currentUrl = parsedUrl;
-    for (let hop = 0; ; hop++) {
-      res = await fetch(currentUrl.toString(), {
-        signal: AbortSignal.timeout(timeoutMs),
-        redirect: 'manual'
-      });
-      const location = res.status >= 300 && res.status < 400 ? res.headers?.get?.('location') : null;
-      if (!location) break;
-      if (hop >= 3) return { valid: false, error: '3D model link redirects too many times.' };
-      currentUrl = new URL(location, currentUrl);
-      if (
-        !/^https?:$/.test(currentUrl.protocol) ||
-        (!allowPrivate && isBlockedModelHost(currentUrl.hostname))
-      ) {
-        return { valid: false, error: 'Model links must point to a public internet host.' };
-      }
+  const candidateUrls = expandCatalogAssetFetchUrls(fetchUrl);
+  let res = null;
+  let lastError = null;
+
+  for (let cIdx = 0; cIdx < candidateUrls.length; cIdx += 1) {
+    let candidateParsed;
+    try {
+      candidateParsed = new URL(candidateUrls[cIdx]);
+    } catch {
+      continue;
     }
-  } catch {
-    return { valid: false, error: `Could not reach 3D model URL (${trimmed}). Check that the link is public.` };
+    if (!allowPrivate && isBlockedModelHost(candidateParsed.hostname)) {
+      return { valid: false, error: 'Model links must point to a public internet host.' };
+    }
+    let attemptRes = null;
+    try {
+      // Follow redirects manually so every hop is re-checked against the private-host blocklist.
+      let currentUrl = candidateParsed;
+      for (let hop = 0; ; hop++) {
+        attemptRes = await fetchImpl(currentUrl.toString(), {
+          signal: AbortSignal.timeout(timeoutMs),
+          redirect: 'manual',
+          headers: {
+            Accept: 'model/gltf-binary,model/gltf+json,application/octet-stream,*/*;q=0.8',
+            'User-Agent': 'SPRAY.LAND/1.0 (+https://spray.land)'
+          }
+        });
+        const location =
+          attemptRes.status >= 300 && attemptRes.status < 400
+            ? attemptRes.headers?.get?.('location')
+            : null;
+        if (!location) break;
+        if (hop >= 3) return { valid: false, error: '3D model link redirects too many times.' };
+        currentUrl = new URL(location, currentUrl);
+        if (
+          !/^https?:$/.test(currentUrl.protocol) ||
+          (!allowPrivate && isBlockedModelHost(currentUrl.hostname))
+        ) {
+          return { valid: false, error: 'Model links must point to a public internet host.' };
+        }
+      }
+    } catch {
+      lastError = `Could not reach 3D model URL (${trimmed}). Check that the link is public.`;
+      continue;
+    }
+    if (attemptRes && attemptRes.ok) {
+      res = attemptRes;
+      break;
+    }
+    res = attemptRes;
+    lastError = `3D model link returned HTTP ${attemptRes?.status || 0}.`;
+  }
+
+  if (!res) {
+    return {
+      valid: false,
+      error: lastError || `Could not reach 3D model URL (${trimmed}). Check that the link is public.`
+    };
   }
   if (!res.ok) {
     return { valid: false, error: `3D model link returned HTTP ${res.status}.` };
@@ -1359,7 +1415,9 @@ function resolveSafeExternalModelUrl(rawUrl) {
  *   format?: string,
  *   maxBytes?: number,
  *   timeoutMs?: number,
- *   fetchImpl?: typeof fetch
+ *   fetchImpl?: typeof fetch,
+ *   readCatalogEmojiGlb?: ((emojiId: string) => Promise<Uint8Array | null>) | null,
+ *   writeCatalogEmojiGlb?: ((emojiId: string, bytes: Uint8Array) => Promise<void> | void) | null
  * }} [options]
  */
 export async function fetchModelBytesFromGateways({
@@ -1370,7 +1428,9 @@ export async function fetchModelBytesFromGateways({
   format = '',
   maxBytes = CUSTOM_MODEL_MAX_BYTES,
   timeoutMs = 12000,
-  fetchImpl = globalThis.fetch
+  fetchImpl = globalThis.fetch,
+  readCatalogEmojiGlb = null,
+  writeCatalogEmojiGlb = null
 } = {}) {
   if (typeof fetchImpl !== 'function') return null;
   const cleanCid = String(cid || '')
@@ -1404,9 +1464,17 @@ export async function fetchModelBytesFromGateways({
     const emojiId = extractCatalogEmojiId({ modelUrl: externalUrl });
     if (emojiId) {
       try {
-        const built = await buildCatalogEmojiGlb(emojiId, { fetchImpl });
+        const built = await buildCatalogEmojiGlb(emojiId, {
+          fetchImpl,
+          readCachedGlb: readCatalogEmojiGlb,
+          writeCachedGlb: writeCatalogEmojiGlb
+        });
         if (built?.bytes?.length > 0 && built.bytes.length <= maxBytes) {
-          return built.bytes;
+          return {
+            bytes: built.bytes,
+            contentType: FORMAT_MIME_TYPES.glb,
+            sourceUrl: built.pngUrl || externalUrl
+          };
         }
       } catch {
         // Fall through to gateway URLs
@@ -1414,7 +1482,9 @@ export async function fetchModelBytesFromGateways({
     }
     const resolvedExt = resolveSafeExternalModelUrl(externalUrl);
     if (resolvedExt) {
-      pushUrl(resolvedExt);
+      for (const expandedUrl of expandCatalogAssetFetchUrls(resolvedExt)) {
+        pushUrl(expandedUrl);
+      }
     }
   }
 

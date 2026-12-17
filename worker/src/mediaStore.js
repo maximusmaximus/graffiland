@@ -191,6 +191,54 @@ export async function getModelBinaryFromMedia(env, cid) {
   };
 }
 
+const CATALOG_EMOJI_R2_PREFIX = 'catalog-emoji/v1.0.2/';
+
+/**
+ * Reads a cached generated XeroEmoji 3D `.glb` binary from Cloudflare R2 (`MEDIA_BUCKET`)
+ * so emoji validation, placement, and viewing never repeatedly fetch upstream PNGs.
+ */
+export async function getCatalogEmojiGlbFromMedia(env, emojiId) {
+  const r2 = env?.MEDIA_BUCKET || null;
+  const safeId = String(emojiId || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^0-9a-f-]/g, '');
+  if (!r2 || !safeId) return null;
+  const obj = await r2.get(`${CATALOG_EMOJI_R2_PREFIX}${safeId}.glb`);
+  if (!obj) return null;
+  const buf = await obj.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (bytes.length < 20) return null;
+  return {
+    bytes,
+    contentType: obj.httpMetadata?.contentType || 'model/gltf-binary',
+    etag: obj.httpEtag || ''
+  };
+}
+
+/**
+ * Stores a generated XeroEmoji 3D `.glb` binary in Cloudflare R2 (`MEDIA_BUCKET`)
+ * with immutable cache headers for instant subsequent edge/Worker hits.
+ */
+export async function putCatalogEmojiGlbToMedia(env, { emojiId, bytes }) {
+  const r2 = env?.MEDIA_BUCKET || null;
+  const safeId = String(emojiId || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^0-9a-f-]/g, '');
+  if (!r2 || !safeId || !(bytes instanceof Uint8Array) || bytes.length < 20 || bytes.length > CUSTOM_MODEL_MAX_BYTES) {
+    return false;
+  }
+  await r2.put(`${CATALOG_EMOJI_R2_PREFIX}${safeId}.glb`, bytes, {
+    httpMetadata: {
+      contentType: 'model/gltf-binary',
+      cacheControl: 'public, max-age=31536000, immutable'
+    },
+    customMetadata: { emojiId: safeId, byteLength: String(bytes.length) }
+  });
+  return true;
+}
+
 /**
  * Stores fallback IPFS content-addressed bytes directly in R2 when PINATA_JWT is unset.
  */

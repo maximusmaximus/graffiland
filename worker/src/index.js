@@ -117,11 +117,13 @@ import {
 import { validateProfileImage } from '../../shared/profileRules.mjs';
 import {
   createWorkerStagedBlobStore,
+  getCatalogEmojiGlbFromMedia,
   getIpfsObjectFromMedia,
   getModelBinaryFromMedia,
   offloadDataUrlToR2,
   offloadLegacyD1MediaBatch,
   pruneExpiredStagedBlobs,
+  putCatalogEmojiGlbToMedia,
   putIpfsObjectToMedia,
   putModelBinaryToMedia,
   serveR2MediaResponse,
@@ -2692,6 +2694,20 @@ export default {
         if (value) return b64ToModelBytes(value);
       }
       return null;
+    };
+    d1Adapter.readCatalogEmojiGlb = async (emojiId) => {
+      if (!emojiId || !env.MEDIA_BUCKET) return null;
+      const r2Emoji = await getCatalogEmojiGlbFromMedia(env, emojiId).catch(() => null);
+      return r2Emoji?.bytes && r2Emoji.bytes.length > 0 ? r2Emoji.bytes : null;
+    };
+    d1Adapter.writeCatalogEmojiGlb = (emojiId, bytes) => {
+      if (!emojiId || !env.MEDIA_BUCKET || !(bytes instanceof Uint8Array) || bytes.length === 0) {
+        return;
+      }
+      const p = putCatalogEmojiGlbToMedia(env, { emojiId, bytes }).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === 'function') {
+        ctx.waitUntil(p);
+      }
     };
     const stagedBlobStore = createWorkerStagedBlobStore(env);
     const abuseSecret = String(env.ABUSE_GUARD_SECRET || cfg.sessionSecret || '');
@@ -5386,16 +5402,49 @@ export default {
     if (catalogEmojiMatch && request.method === 'GET') {
       try {
         const rawId = decodeURIComponent(catalogEmojiMatch[1]).replace(/\.glb$/i, '').trim();
-        const built = await buildCatalogEmojiGlb(rawId);
-        return new Response(built.bytes, {
+        const edgeCache =
+          typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+        const edgeCacheKey = edgeCache
+          ? new Request(
+              `https://spray.land/api/catalog/emoji/${encodeURIComponent(rawId.toLowerCase())}.glb`,
+              { method: 'GET' }
+            )
+          : null;
+        if (edgeCache && edgeCacheKey) {
+          const edgeHit = await edgeCache.match(edgeCacheKey).catch(() => null);
+          if (edgeHit) {
+            const hitHeaders = new Headers(edgeHit.headers);
+            hitHeaders.set('X-Emoji-Cache', 'edge');
+            for (const [hk, hv] of Object.entries(corsHeaders(request))) {
+              hitHeaders.set(hk, hv);
+            }
+            return new Response(edgeHit.body, {
+              status: edgeHit.status,
+              headers: hitHeaders
+            });
+          }
+        }
+        const built = await buildCatalogEmojiGlb(rawId, {
+          readCachedGlb: d1Adapter.readCatalogEmojiGlb,
+          writeCachedGlb: d1Adapter.writeCatalogEmojiGlb
+        });
+        const emojiResp = new Response(built.bytes, {
           status: 200,
           headers: {
             'Content-Type': 'model/gltf-binary',
-            'Cache-Control': 'public, max-age=86400',
+            'Cache-Control': 'public, max-age=604800, s-maxage=31536000, immutable',
             'X-Content-Type-Options': 'nosniff',
+            'X-Emoji-Cache': built.cacheHit || 'origin',
             ...corsHeaders(request)
           }
         });
+        if (edgeCache && edgeCacheKey) {
+          const edgePut = edgeCache.put(edgeCacheKey, emojiResp.clone()).catch(() => {});
+          if (ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(edgePut);
+          }
+        }
+        return emojiResp;
       } catch (err) {
         return jsonResponse({ error: err?.message || 'Could not generate 3D emoji model.' }, 400, request);
       }
@@ -9975,7 +10024,9 @@ export default {
             gatewayUrl: custom.gateway_url || '',
             externalUrl: custom.model_url || '',
             format: fmt,
-            maxBytes: CUSTOM_MODEL_MAX_BYTES
+            maxBytes: CUSTOM_MODEL_MAX_BYTES,
+            readCatalogEmojiGlb: d1Adapter.readCatalogEmojiGlb,
+            writeCatalogEmojiGlb: d1Adapter.writeCatalogEmojiGlb
           });
           if (fetched?.bytes && fetched.bytes.length > 0) {
             modelBytes = fetched.bytes;
