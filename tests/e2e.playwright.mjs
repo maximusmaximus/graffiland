@@ -1121,25 +1121,18 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
 
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
 
-    // 1) Swipe through all 4 illustrated walkthrough steps on first visit (no Next Step / Back buttons)
+    // 1) Navigate through all 4 illustrated walkthrough steps with single counter (1/4 -> 4/4) and Next button / swipe
     await page.waitForSelector('[data-testid="welcome-step-1"]');
-    assert.equal(await page.getByRole('button', { name: /Next Step/i }).count(), 0);
-    assert.equal(await page.getByRole('button', { name: /Back/i }).count(), 0);
-    const desktopSwipeBox = await page.getByTestId('welcome-swipe-viewport').boundingBox();
-    assert.ok(desktopSwipeBox && desktopSwipeBox.width > 200, 'Expected swipe viewport on desktop');
-    const swipeLeftDesktop = async () => {
-      const y = desktopSwipeBox.y + desktopSwipeBox.height * 0.45;
-      await page.mouse.move(desktopSwipeBox.x + desktopSwipeBox.width * 0.76, y);
-      await page.mouse.down();
-      await page.mouse.move(desktopSwipeBox.x + desktopSwipeBox.width * 0.2, y, { steps: 8 });
-      await page.mouse.up();
-    };
-    await swipeLeftDesktop();
+    assert.equal((await page.getByTestId('welcome-step-counter').textContent())?.trim(), '1/4');
+    await page.getByTestId('welcome-next-btn').click();
     await page.waitForSelector('[data-testid="welcome-step-2"]');
-    await swipeLeftDesktop();
+    assert.equal((await page.getByTestId('welcome-step-counter').textContent())?.trim(), '2/4');
+    await page.getByTestId('welcome-next-btn').click();
     await page.waitForSelector('[data-testid="welcome-step-3"]');
-    await swipeLeftDesktop();
+    assert.equal((await page.getByTestId('welcome-step-counter').textContent())?.trim(), '3/4');
+    await page.getByTestId('welcome-next-btn').click();
     await page.waitForSelector('[data-testid="welcome-step-4"]');
+    assert.equal((await page.getByTestId('welcome-step-counter').textContent())?.trim(), '4/4');
     await page.waitForSelector('[data-testid="welcome-sensors-checklist"]');
     await page.getByRole('button', { name: /Quick Start/i }).click();
     await page.waitForSelector('[aria-label="SPRAY.LAND first-visit overview"]', {

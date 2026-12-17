@@ -188,7 +188,6 @@ function WalkthroughIllustration({ step }) {
 const WALKTHROUGH_STEPS = [
   {
     stepNum: 1,
-    badge: 'Step 1 of 4',
     title: 'Claim Free 3D Land',
     summary: 'Pick a spot on the map and shape your space.',
     techTitle: '3D Land Controls & Free Claims',
@@ -196,7 +195,6 @@ const WALKTHROUGH_STEPS = [
   },
   {
     stepNum: 2,
-    badge: 'Step 2 of 4',
     title: 'Make Art — Mint Free Land',
     summary: 'Paint 3D art in person IRL or add 3D models.',
     techTitle: 'Mobile AR & 3D Model Formats',
@@ -205,7 +203,6 @@ const WALKTHROUGH_STEPS = [
   },
   {
     stepNum: 3,
-    badge: 'Step 3 of 4',
     title: 'Invite & Develop Together',
     summary: 'Invite friends IRL or connect AI agents to build.',
     techTitle: 'Sharing, Pairing & Sale Split',
@@ -214,7 +211,6 @@ const WALKTHROUGH_STEPS = [
   },
   {
     stepNum: 4,
-    badge: 'Step 4 of 4',
     title: 'Sensors Power Real-World AR',
     summary:
       'AR uses your Camera, Motion/Gyro, Compass & GPS so art locks accurately into real space.',
@@ -688,36 +684,19 @@ export default function FirstVisitWelcomeOverlay({
           </section>
         </div>
 
-        {/* Swipeable 4-Step Visual Walkthrough Deck (Steps 1–4) */}
+        {/* 4-Step Visual Walkthrough Deck (Steps 1–4) */}
         <div
           className="welcome-walkthrough-stage is-swipeable"
           data-testid={`welcome-step-${currentStep.stepNum}`}
           data-active-step={currentStep.stepNum}
           data-swipeable="true"
         >
-          <div className="welcome-step-top">
-            <span className="badge teal">{currentStep.badge}</span>
-            <div className="welcome-step-dots" role="tablist" aria-label="Walkthrough steps">
-              {WALKTHROUGH_STEPS.map((st, idx) => (
-                <button
-                  key={st.stepNum}
-                  type="button"
-                  role="tab"
-                  aria-selected={stepIndex === idx}
-                  aria-label={`Step ${st.stepNum}: ${st.title}`}
-                  className={`welcome-step-dot ${stepIndex === idx ? 'is-active' : ''}`}
-                  onClick={() => goToStep(idx)}
-                />
-              ))}
-            </div>
-          </div>
-
           <div
             className={`welcome-swipe-viewport ${isDragging ? 'is-dragging' : ''}`}
             data-testid="welcome-swipe-viewport"
             role="region"
             aria-roledescription="carousel"
-            aria-label="Swipe through intro steps 1 to 4"
+            aria-label="Intro walkthrough steps 1 to 4"
             onPointerDown={handleViewportPointerDown}
             onPointerMove={handleViewportPointerMove}
             onPointerUp={handleViewportPointerUp}
@@ -759,11 +738,6 @@ export default function FirstVisitWelcomeOverlay({
                         }
                       }}
                     >
-                      {!isActive && (
-                        <div className="welcome-slide-peek-badge" aria-hidden="true">
-                          <span>{st.badge}</span>
-                        </div>
-                      )}
                       <div className="welcome-illustration-frame">
                         <WalkthroughIllustration step={idx} />
                       </div>
@@ -813,44 +787,34 @@ export default function FirstVisitWelcomeOverlay({
             )}
           </div>
 
-          <div
-            className={`welcome-swipe-hint ${isLastStep ? 'is-complete' : ''}`}
-            data-testid="welcome-swipe-hint"
-            aria-live="polite"
-          >
-            {stepIndex === 0 ? (
-              <>
-                <span className="welcome-swipe-hand is-glide-left" aria-hidden="true">
-                  <XeroIcon emoji="👈" size={14} />
-                </span>
-                <span className="welcome-swipe-chevrons is-left" aria-hidden="true">
-                  ‹‹
-                </span>
-                <span>Swipe left for Step 2 of {totalSteps}</span>
-              </>
-            ) : !isLastStep ? (
-              <>
-                <span className="welcome-swipe-chevrons is-left" aria-hidden="true">
-                  ‹
-                </span>
-                <span className="welcome-swipe-hand is-glide-both" aria-hidden="true">
-                  <XeroIcon emoji="👆" size={14} />
-                </span>
-                <span>
-                  Swipe left or right · {stepIndex + 1} of {totalSteps}
-                </span>
-                <span className="welcome-swipe-chevrons is-right" aria-hidden="true">
-                  ›
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="welcome-swipe-chevrons is-right" aria-hidden="true">
-                  ›
-                </span>
-                <span>Swipe right to review · All {totalSteps} steps viewed</span>
-              </>
-            )}
+          <div className="welcome-step-nav" data-testid="welcome-step-nav">
+            <button
+              type="button"
+              className="btn btn-sm welcome-step-nav-btn"
+              data-testid="welcome-prev-btn"
+              aria-label="Previous step"
+              disabled={stepIndex === 0}
+              onClick={() => goToStep(stepIndex - 1)}
+            >
+              ‹ Prev
+            </button>
+            <span
+              className="welcome-step-counter mono"
+              data-testid="welcome-step-counter"
+              aria-live="polite"
+            >
+              {stepIndex + 1}/{totalSteps}
+            </span>
+            <button
+              type="button"
+              className={`btn btn-sm welcome-step-nav-btn${!isLastStep ? ' btn-primary' : ''}`}
+              data-testid="welcome-next-btn"
+              aria-label="Next step"
+              disabled={isLastStep}
+              onClick={() => goToStep(stepIndex + 1)}
+            >
+              Next ›
+            </button>
           </div>
         </div>
 

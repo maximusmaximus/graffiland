@@ -512,11 +512,13 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.ok(view.getByRole('tooltip').textContent.includes('graffiland-mcp'));
     assert.equal(exploreCalls.length, 0);
 
-    // Swipe through all 4 illustrated walkthrough steps (no Next Step / Back buttons) and verify Skip to Map
+    // Single step counter (1/4 -> 4/4) with Next/Prev buttons (zero duplicate/contradictory badges) and swipe support
     assert.ok(view.getByTestId('welcome-skip-to-map-btn'));
-    assert.equal(Boolean(view.queryByRole('button', { name: /Next Step/i })), false);
-    assert.equal(Boolean(view.queryByRole('button', { name: /Back/i })), false);
-    assert.ok(view.getByTestId('welcome-swipe-hint').textContent.includes('Swipe left'));
+    assert.equal(view.getByTestId('welcome-step-counter').textContent.trim(), '1/4');
+    assert.equal(view.queryByText(/Step \d+ of \d+/i), null);
+    assert.equal(view.queryByTestId('welcome-swipe-hint'), null);
+    assert.equal(view.getByTestId('welcome-prev-btn').disabled, true);
+    assert.equal(view.getByTestId('welcome-next-btn').disabled, false);
 
     const swipeViewport = view.getByTestId('welcome-swipe-viewport');
     const swipeStage = (el, fromX, toX) => {
@@ -525,27 +527,30 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
       RTL.fireEvent.touchEnd(el, { changedTouches: [{ clientX: toX, clientY: 162 }] });
     };
 
-    swipeStage(swipeViewport, 300, 140);
+    RTL.fireEvent.click(view.getByTestId('welcome-next-btn'));
     assert.ok(view.getByTestId('welcome-step-2'));
+    assert.equal(view.getByTestId('welcome-step-counter').textContent.trim(), '2/4');
     assert.equal(view.getByTestId('welcome-slide-2').getAttribute('data-active'), 'true');
     assert.ok(view.getByText(/Make Art — Mint Free Land/i));
-    assert.equal(Boolean(view.queryByRole('button', { name: /Next Step/i })), false);
-    assert.equal(Boolean(view.queryByRole('button', { name: /Back/i })), false);
 
     swipeStage(swipeViewport, 300, 140);
     assert.ok(view.getByTestId('welcome-step-3'));
+    assert.equal(view.getByTestId('welcome-step-counter').textContent.trim(), '3/4');
     assert.equal(view.getByTestId('welcome-slide-3').getAttribute('data-active'), 'true');
     assert.ok(view.getByText(/Invite & Develop Together/i));
 
-    swipeStage(swipeViewport, 300, 140);
+    RTL.fireEvent.click(view.getByTestId('welcome-next-btn'));
     assert.ok(view.getByTestId('welcome-step-4'));
+    assert.equal(view.getByTestId('welcome-step-counter').textContent.trim(), '4/4');
+    assert.equal(view.getByTestId('welcome-next-btn').disabled, true);
     assert.equal(view.getByTestId('welcome-slide-4').getAttribute('data-active'), 'true');
     assert.ok(view.getByText(/Sensors Power Real-World AR/i));
     assert.ok(view.getByTestId('welcome-sensors-checklist'));
 
-    // Swiping right returns to Step 3 cleanly
+    // Swiping right or clicking Prev returns to Step 3 cleanly
     swipeStage(swipeViewport, 120, 290);
     assert.ok(view.getByTestId('welcome-step-3'));
+    assert.equal(view.getByTestId('welcome-step-counter').textContent.trim(), '3/4');
     assert.equal(exploreCalls.length, 0);
 
     assert.ok(view.getByText(/^For Humans$/i));
@@ -611,8 +616,8 @@ describe('SPRAY.LAND React UI Components (jsdom + Testing Library)', () => {
     assert.equal(Boolean(mobileView.queryByRole('button', { name: /Quick Camera Guide/i })), false);
     assert.equal(Boolean(mobileView.queryByRole('button', { name: /Skip to Camera/i })), false);
     assert.equal(Boolean(mobileView.queryByRole('button', { name: /Guide & Help/i })), false);
-    assert.equal(Boolean(mobileView.queryByRole('button', { name: /Next Step/i })), false);
-    assert.equal(Boolean(mobileView.queryByRole('button', { name: /Back/i })), false);
+    assert.equal(mobileView.getByTestId('welcome-step-counter').textContent.trim(), '1/4');
+    assert.ok(mobileView.getByTestId('welcome-next-btn'));
     assert.ok(mobileView.getByTestId('welcome-skip-to-map-btn'));
     const mobileSwipeViewport = mobileView.getByTestId('welcome-swipe-viewport');
     swipeStage(mobileSwipeViewport, 300, 120);

@@ -9955,6 +9955,36 @@ html.publish-modal-open .webgl-overlay {
   user-select: none;
 }
 
+.welcome-step-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 2px 0;
+}
+
+.welcome-step-nav-btn {
+  min-width: 82px;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.welcome-step-counter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.12);
+  border: 1px solid rgba(0, 245, 212, 0.36);
+  color: #5eead4;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  user-select: none;
+}
+
 .welcome-swipe-hint.is-complete {
   background: rgba(0, 245, 212, 0.08);
   border-color: rgba(0, 245, 212, 0.24);

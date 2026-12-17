@@ -59,7 +59,7 @@ async function loadJsxModule(relPath) {
   return import(`${pathToFileURL(absOut).href}?v=${Date.now()}`);
 }
 
-describe('Intro Steps 1–4 Swipe Carousel (No Next/Back Buttons + Obvious Swipe Cues)', () => {
+describe('Intro Steps 1–4 Walkthrough (Single Step Counter + Next/Prev Buttons + Swipe Support)', () => {
   before(async () => {
     outTmpDir = fs.mkdtempSync(path.join(ROOT, '.welcome-swipe-test-'));
     dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -114,7 +114,7 @@ describe('Intro Steps 1–4 Swipe Carousel (No Next/Back Buttons + Obvious Swipe
     assert.equal(resolveWelcomeSwipeStep({ currentIndex: 3, totalSteps: 4, deltaX: -120, durationMs: 120 }), 3);
   });
 
-  test('2. FirstVisitWelcomeOverlay removes Next Step / Back buttons and renders obvious peeking cards + swipe cues across Steps 1–4', async () => {
+  test('2. FirstVisitWelcomeOverlay renders exactly ONE step counter (N/4) with Next/Prev buttons, zero contradictory badges, and preserves swipe navigation', async () => {
     const { default: FirstVisitWelcomeOverlay } = await loadJsxModule(
       'client/src/components/FirstVisitWelcomeOverlay.jsx'
     );
@@ -128,45 +128,43 @@ describe('Intro Steps 1–4 Swipe Carousel (No Next/Back Buttons + Obvious Swipe
       })
     );
 
-    // No Next Step or Back step-navigation buttons on Step 1
-    assert.equal(view.queryByRole('button', { name: /Next Step/i }), null);
-    assert.equal(view.queryByRole('button', { name: /Back/i }), null);
+    // Strictly ONE step indicator location (no top "Step 1 of 4" badge, no peeking "Step 2 of 4" badge, no "Swipe left for Step 2 of 4" hint)
+    assert.equal(view.container.querySelector('.welcome-step-top'), null);
+    assert.equal(view.container.querySelector('.welcome-slide-peek-badge'), null);
+    assert.equal(view.queryByTestId('welcome-swipe-hint'), null);
+    assert.equal(view.queryByText(/Step \d+ of \d+/i), null);
+    assert.equal(view.queryByText(/Swipe left for Step/i), null);
 
-    // Obvious swipe affordances: swipe viewport, all 4 slides in peeking deck, right edge cue, animated swipe hint
     const stage = view.getByTestId('welcome-step-1');
     assert.equal(stage.getAttribute('data-swipeable'), 'true');
     const viewport = view.getByTestId('welcome-swipe-viewport');
+    const prevBtn = view.getByTestId('welcome-prev-btn');
+    const nextBtn = view.getByTestId('welcome-next-btn');
+    const counter = view.getByTestId('welcome-step-counter');
+
+    assert.equal(counter.textContent.trim(), '1/4');
+    assert.equal(prevBtn.disabled, true);
+    assert.equal(nextBtn.disabled, false);
     assert.equal(view.getByTestId('welcome-slide-1').getAttribute('data-active'), 'true');
     assert.equal(view.getByTestId('welcome-slide-2').getAttribute('data-active'), 'false');
-    assert.equal(view.getByTestId('welcome-slide-3').getAttribute('data-active'), 'false');
-    assert.equal(view.getByTestId('welcome-slide-4').getAttribute('data-active'), 'false');
-    assert.ok(view.container.querySelector('.welcome-swipe-edge-cue.is-right'));
-    assert.equal(view.container.querySelector('.welcome-swipe-edge-cue.is-left'), null);
-    assert.ok(view.container.querySelector('.welcome-swipe-nudge-wrap.has-intro-nudge'));
-    assert.match(view.getByTestId('welcome-swipe-hint').textContent, /Swipe left for Step 2 of 4/i);
 
-    // Pointer/mouse drag swipe left -> Step 2 (and removes intro nudge + shows both left & right edge cues)
-    RTL.fireEvent.pointerDown(viewport, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 300, clientY: 160 });
-    RTL.fireEvent.pointerMove(viewport, { pointerId: 1, pointerType: 'mouse', clientX: 160, clientY: 164 });
-    RTL.fireEvent.pointerUp(viewport, { pointerId: 1, pointerType: 'mouse', clientX: 140, clientY: 164 });
-
+    // Clicking Next advances cleanly from 1/4 -> 2/4
+    RTL.fireEvent.click(nextBtn);
     assert.ok(view.getByTestId('welcome-step-2'));
     assert.equal(view.getByTestId('welcome-slide-2').getAttribute('data-active'), 'true');
-    assert.equal(view.queryByRole('button', { name: /Next Step/i }), null);
-    assert.equal(view.queryByRole('button', { name: /Back/i }), null);
-    assert.ok(view.container.querySelector('.welcome-swipe-edge-cue.is-left'));
-    assert.ok(view.container.querySelector('.welcome-swipe-edge-cue.is-right'));
-    assert.equal(view.container.querySelector('.welcome-swipe-nudge-wrap.has-intro-nudge'), null);
-    assert.match(view.getByTestId('welcome-swipe-hint').textContent, /Swipe left or right · 2 of 4/i);
+    assert.equal(counter.textContent.trim(), '2/4');
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(view.queryByText(/Step \d+ of \d+/i), null);
 
-    // Touch swipe left -> Step 3
+    // Touch swipe left -> 3/4 still works smoothly
     RTL.fireEvent.touchStart(viewport, { touches: [{ clientX: 280, clientY: 150 }] });
     RTL.fireEvent.touchMove(viewport, { touches: [{ clientX: 130, clientY: 155 }] });
     RTL.fireEvent.touchEnd(viewport, { changedTouches: [{ clientX: 120, clientY: 155 }] });
 
     assert.ok(view.getByTestId('welcome-step-3'));
     assert.equal(view.getByTestId('welcome-slide-3').getAttribute('data-active'), 'true');
-    assert.match(view.getByTestId('welcome-swipe-hint').textContent, /Swipe left or right · 3 of 4/i);
+    assert.equal(counter.textContent.trim(), '3/4');
 
     // Vertical scroll drag must NOT advance steps
     RTL.fireEvent.touchStart(viewport, { touches: [{ clientX: 200, clientY: 280 }] });
@@ -174,21 +172,21 @@ describe('Intro Steps 1–4 Swipe Carousel (No Next/Back Buttons + Obvious Swipe
     RTL.fireEvent.touchEnd(viewport, { changedTouches: [{ clientX: 192, clientY: 120 }] });
     assert.ok(view.getByTestId('welcome-step-3'));
 
-    // Horizontal trackpad wheel swipe -> Step 4
-    RTL.fireEvent.wheel(viewport, { deltaX: 60, deltaY: 2 });
+    // Clicking Next -> 4/4 (disables Next on final step and shows Activate Sensors CTA)
+    RTL.fireEvent.click(nextBtn);
     assert.ok(view.getByTestId('welcome-step-4'));
     assert.equal(view.getByTestId('welcome-slide-4').getAttribute('data-active'), 'true');
+    assert.equal(counter.textContent.trim(), '4/4');
+    assert.equal(nextBtn.disabled, true);
+    assert.equal(prevBtn.disabled, false);
     assert.ok(view.getByTestId('welcome-sensors-checklist'));
     assert.ok(view.getByTestId('welcome-get-started-btn'));
-    assert.equal(view.queryByRole('button', { name: /Next Step/i }), null);
-    assert.equal(view.queryByRole('button', { name: /Back/i }), null);
-    assert.equal(view.container.querySelector('.welcome-swipe-edge-cue.is-right'), null);
-    assert.ok(view.container.querySelector('.welcome-swipe-edge-cue.is-left'));
-    assert.match(view.getByTestId('welcome-swipe-hint').textContent, /Swipe right to review · All 4 steps viewed/i);
 
-    // Clicking peeking Step 3 card navigates smoothly back to Step 3
-    RTL.fireEvent.click(view.getByTestId('welcome-slide-3'));
+    // Clicking Prev navigates smoothly back to 3/4
+    RTL.fireEvent.click(prevBtn);
     assert.ok(view.getByTestId('welcome-step-3'));
+    assert.equal(counter.textContent.trim(), '3/4');
+    assert.equal(nextBtn.disabled, false);
 
     // Opening an InfoTip "i" inside Step 3 works cleanly and swiping closes it
     const stepInfoBtn = view.getByRole('button', { name: /Info: Sharing, Pairing & Sale Split/i });
@@ -198,6 +196,7 @@ describe('Intro Steps 1–4 Swipe Carousel (No Next/Back Buttons + Obvious Swipe
     RTL.fireEvent.touchMove(viewport, { touches: [{ clientX: 260, clientY: 152 }] });
     RTL.fireEvent.touchEnd(viewport, { changedTouches: [{ clientX: 270, clientY: 152 }] });
     assert.ok(view.getByTestId('welcome-step-2'));
+    assert.equal(counter.textContent.trim(), '2/4');
     assert.equal(view.queryByRole('tooltip'), null);
 
     cleanup();
