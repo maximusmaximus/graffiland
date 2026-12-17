@@ -8,7 +8,8 @@ import { LAND_VOLUME_LIMITS } from '../../../shared/constants.mjs';
 import {
   buildDefaultVolumeFromBounds,
   buildParcelShareUrl,
-  computeCameraAlignedDraftBox,
+  computeEdgeLinePreview,
+  computeEdgeSweptDraftBox,
   computeMaxHeightForFootprint,
   computeOrientedFootprintLngLat,
   normalizeRotationDeg,
@@ -872,6 +873,7 @@ export default function MapView3D({
   const [activeSearchIdx, setActiveSearchIdx] = useState(-1);
   const [liveCamera, setLiveCamera] = useState({ lat: null, lng: null, zoom: null });
   const [isGizmoDragging, setIsGizmoDragging] = useState(false);
+  const [drawStage, setDrawStage] = useState('idle'); // 'idle' | 'edge' | 'sweep'
   const [spacePanActive, setSpacePanActive] = useState(false);
   const isGizmoDraggingRef = useRef(false);
   isGizmoDraggingRef.current = isGizmoDragging;
@@ -951,6 +953,9 @@ export default function MapView3D({
   );
   const userMovePendingRef = useRef(false);
   const dragStartRef = useRef(null);
+  const edgePreviewRef = useRef(null);
+  const sweepDrawRef = useRef(null);
+  const suppressNextPointerUpRef = useRef(false);
   const dragPreviewRef = useRef(null);
   const hoverDrawPreviewRef = useRef(null);
   const lastPointerPosRef = useRef(null);
@@ -1780,9 +1785,109 @@ export default function MapView3D({
       }
     }
 
-    // 3) Live rectangle drag preview or draw-mode hover cursor footprint preview
+    // 3) Live 2-step oriented draw preview (Stage 1: bottom-left edge baseline; Stage 2: swept 3D prism) or hover footprint
+    const edgePreview = edgePreviewRef.current;
     const preview = dragPreviewRef.current;
-    if (preview) {
+    if (edgePreview) {
+      const startPt = projectLngLatAltToScreen(
+        map,
+        maplibregl,
+        edgePreview.startLng,
+        edgePreview.startLat,
+        0
+      );
+      const endPt = projectLngLatAltToScreen(
+        map,
+        maplibregl,
+        edgePreview.endLng,
+        edgePreview.endLat,
+        0
+      );
+      if (startPt?.visible && endPt?.visible) {
+        const edgeColor = edgePreview.hitLimit ? '#ffd166' : '#00f5d4';
+        const dxScreen = endPt.x - startPt.x;
+        const dyScreen = endPt.y - startPt.y;
+        const segLenPx = Math.hypot(dxScreen, dyScreen);
+
+        ctx.save();
+        // Subtle perpendicular wing guides at both ends so orientation is unmistakable
+        if (segLenPx >= 8) {
+          const perpX = (-dyScreen / segLenPx) * 26;
+          const perpY = (dxScreen / segLenPx) * 26;
+          ctx.strokeStyle = 'rgba(0, 245, 212, 0.42)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(startPt.x - perpX, startPt.y - perpY);
+          ctx.lineTo(startPt.x + perpX, startPt.y + perpY);
+          ctx.moveTo(endPt.x - perpX, endPt.y - perpY);
+          ctx.lineTo(endPt.x + perpX, endPt.y + perpY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Glowing baseline edge from bottom-left anchor A -> B
+        ctx.shadowColor = edgeColor;
+        ctx.shadowBlur = 16;
+        ctx.strokeStyle = edgeColor;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(startPt.x, startPt.y);
+        ctx.lineTo(endPt.x, endPt.y);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(startPt.x, startPt.y);
+        ctx.lineTo(endPt.x, endPt.y);
+        ctx.stroke();
+
+        // Bottom-left anchor corner ring (gold)
+        ctx.fillStyle = '#040a14';
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(startPt.x, startPt.y, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Edge end dot (cyan/white)
+        ctx.fillStyle = edgeColor;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(endPt.x, endPt.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Compact floating edge dimension + angle pill
+        const edgeLenTxt = formatShortLength(edgePreview.lengthMeters, unitSystemRef.current, {
+          decimals: 0
+        });
+        const pillText = `${edgeLenTxt} · ${Math.round(edgePreview.bearingDeg || 0)}° · Release to sweep width`;
+        const midX = (startPt.x + endPt.x) / 2;
+        const midY = Math.max(22, Math.min(startPt.y, endPt.y) - 24);
+        ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const pillW = Math.ceil(ctx.measureText(pillText).width) + 18;
+        const pillH = 24;
+        const pillX = Math.max(8, Math.min(w - pillW - 8, midX - pillW / 2));
+        const pillY = Math.max(8, midY - pillH / 2);
+        ctx.fillStyle = 'rgba(4, 10, 20, 0.92)';
+        ctx.strokeStyle = edgeColor;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#eafffc';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pillText, pillX + pillW / 2, pillY + pillH / 2);
+        ctx.restore();
+      }
+    } else if (preview) {
       const geom = computePrismScreenGeometry(map, maplibregl, preview);
       if (geom) {
         const previewDims = formatDimensionTriple(
@@ -1792,9 +1897,10 @@ export default function MapView3D({
           unitSystemRef.current,
           { compact: true }
         );
+        const previewSuffix = sweepDrawRef.current ? ' · Click to place' : '';
         const previewLabel = preview.hitLimit
-          ? `${previewDims} · MAX ${formatArea(LAND_VOLUME_LIMITS.maxFootprintAreaSqM, unitSystemRef.current)}`
-          : `${previewDims} · ${Math.round(preview.rotationDeg || 0)}°`;
+          ? `${previewDims} · MAX ${formatArea(LAND_VOLUME_LIMITS.maxFootprintAreaSqM, unitSystemRef.current)}${previewSuffix}`
+          : `${previewDims} · ${Math.round(preview.rotationDeg || 0)}°${previewSuffix}`;
         const outerColor = preview.hitLimit ? '#ffd166' : '#00f5d4';
         drawGlowingPrism(ctx, geom, {
           outerColor,
@@ -1802,6 +1908,43 @@ export default function MapView3D({
           lineWidth: 2.3,
           glowBlur: 18
         });
+        // Highlight the locked bottom-left anchor edge while sweeping width
+        if (preview.anchorEdge) {
+          const aPt = projectLngLatAltToScreen(
+            map,
+            maplibregl,
+            preview.anchorEdge.startLng,
+            preview.anchorEdge.startLat,
+            0
+          );
+          const bPt = projectLngLatAltToScreen(
+            map,
+            maplibregl,
+            preview.anchorEdge.endLng,
+            preview.anchorEdge.endLat,
+            0
+          );
+          if (aPt?.visible && bPt?.visible) {
+            ctx.save();
+            ctx.shadowColor = '#ffd166';
+            ctx.shadowBlur = 12;
+            ctx.strokeStyle = '#ffd166';
+            ctx.lineWidth = 3.2;
+            ctx.beginPath();
+            ctx.moveTo(aPt.x, aPt.y);
+            ctx.lineTo(bPt.x, bPt.y);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#040a14';
+            ctx.strokeStyle = '#ffd166';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(aPt.x, aPt.y, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
         pendingFloatingLabels.push({
           geom,
           label: previewLabel,
@@ -3270,6 +3413,8 @@ export default function MapView3D({
       shouldRestoreDisabled: () =>
         Boolean(
           drawModeRef.current ||
+            sweepDrawRef.current ||
+            dragStartRef.current ||
             (draftsRef.current.length > 0 && draftCanvasDragModeRef.current === 'orbit') ||
             gizmoDragRef.current ||
             orbitDragRef.current
@@ -3694,19 +3839,25 @@ export default function MapView3D({
       return;
     }
     const shouldOrbitDrafts = draftParcels.length > 0 && draftCanvasDragMode === 'orbit';
-    if (drawMode || shouldOrbitDrafts) {
+    if (drawMode || shouldOrbitDrafts || sweepDrawRef.current) {
       map.dragPan.disable();
-      if (!drawMode) {
+      if (!drawMode && !sweepDrawRef.current?.fromHold) {
         dragStartRef.current = null;
+        edgePreviewRef.current = null;
+        sweepDrawRef.current = null;
         dragPreviewRef.current = null;
         hoverDrawPreviewRef.current = null;
+        setDrawStage('idle');
         drawWireframes();
       }
     } else if (!gizmoDragRef.current && !orbitDragRef.current) {
       map.dragPan.enable();
       dragStartRef.current = null;
+      edgePreviewRef.current = null;
+      sweepDrawRef.current = null;
       dragPreviewRef.current = null;
       hoverDrawPreviewRef.current = null;
+      setDrawStage('idle');
       drawWireframes();
     }
   }, [drawMode, draftParcels.length, draftCanvasDragMode, drawWireframes]);
@@ -5735,12 +5886,29 @@ export default function MapView3D({
       if (e.button !== 0) return;
       return;
     }
-    if (e.button !== 0) return;
+    if (e.button !== 0) {
+      if (sweepDrawRef.current || dragStartRef.current || edgePreviewRef.current) {
+        dragStartRef.current = null;
+        edgePreviewRef.current = null;
+        sweepDrawRef.current = null;
+        dragPreviewRef.current = null;
+        setDrawStage('idle');
+        setHoldDrawActive(false);
+        setGizmoCursor('');
+        setGizmoHint('');
+        if (mapRef.current && !drawModeRef.current && !isSpacePanHeld()) {
+          mapRef.current.dragPan.enable();
+        }
+        drawWireframes();
+      }
+      return;
+    }
     if (e.target.closest('.map3d-ui-stop, .maplibregl-ctrl')) return;
     clearHoveredModelTooltip();
 
     // Priority 0: Universal Spacebar Hand-Pan — bypasses Draw Land, gizmo handles,
-    // orbit-around-draft, and click targets so dragging anywhere pans the map smoothly.
+    // orbit-around-draft, and click targets so dragging anywhere pans the map smoothly
+    // (without canceling or prematurely placing an active Stage 2 width sweep!).
     if (isSpacePanHeld()) {
       cancelPendingHoldDraw();
       pendingSculptureClickRef.current = null;
@@ -5763,6 +5931,45 @@ export default function MapView3D({
     const px = e.clientX - rect.left;
     const py = e.clientY - rect.top;
     lastPointerPosRef.current = { px, py };
+
+    // Priority 0.5: Active Stage 2 Width Sweep -> click locks width & places the oriented land!
+    if (sweepDrawRef.current) {
+      const sw = sweepDrawRef.current;
+      const llSweep = mapRef.current.unproject([px, py]);
+      if (!llSweep) return;
+      const box = computeEdgeSweptDraftBox({
+        startLat: sw.startLat,
+        startLng: sw.startLng,
+        edgeEndLat: sw.edgeEndLat,
+        edgeEndLng: sw.edgeEndLng,
+        sweepLat: llSweep.lat,
+        sweepLng: llSweep.lng,
+        defaultSweepSide: dragPreviewRef.current?.anchorEdge?.sweepSide ?? 1,
+        limits: LAND_VOLUME_LIMITS
+      });
+      sweepDrawRef.current = null;
+      edgePreviewRef.current = null;
+      dragPreviewRef.current = null;
+      suppressNextPointerUpRef.current = true;
+      setDrawStage('idle');
+      setHoldDrawActive(false);
+      setGizmoCursor('');
+      setGizmoHint('');
+      if (sw.fromHold && !drawModeRef.current && !isSpacePanHeld()) {
+        mapRef.current.dragPan.enable();
+      }
+      dismissFirstLandDrawTip();
+      onAddDraftRef.current?.({
+        lat: box.centerLat,
+        lng: box.centerLng,
+        widthMeters: box.widthMeters,
+        depthMeters: box.depthMeters,
+        heightMeters: box.heightMeters,
+        rotationDeg: box.rotationDeg
+      });
+      drawWireframes();
+      return;
+    }
 
     // Priority 1: Grab any existing unminted land or its gizmo handles (prevents drawing duplicate boxes on top!)
     const hit = hitTestGizmoAtScreenPt(px, py);
@@ -5838,15 +6045,30 @@ export default function MapView3D({
       setHoveredDraftId('');
     }
 
-    // Priority 2: Draw new land rectangle immediately when explicit Draw Land mode is active
+    // Priority 2: Draw new oriented land — Stage 1: click & hold bottom-left corner, drag edge
     const ll = mapRef.current.unproject([px, py]);
     if (!ll) return;
     if (drawModeRef.current) {
       cancelPendingHoldDraw();
       pendingSculptureClickRef.current = null;
       pendingParcelClickRef.current = null;
-      dragStartRef.current = { x: px, y: py, lng: ll.lng, lat: ll.lat, fromHold: false };
+      try {
+        e.currentTarget?.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore synthetic pointer capture errors
+      }
+      dragStartRef.current = {
+        x: px,
+        y: py,
+        lng: ll.lng,
+        lat: ll.lat,
+        fromHold: false,
+        pointerId: e.pointerId,
+        pointerType: e.pointerType || 'mouse'
+      };
+      edgePreviewRef.current = null;
       dragPreviewRef.current = null;
+      setDrawStage('edge');
       return;
     }
 
@@ -5948,8 +6170,9 @@ export default function MapView3D({
         hitLimit: false
       };
       setHoldDrawActive(true);
+      setDrawStage('edge');
       setGizmoCursor('crosshair');
-      setGizmoHint('Drawing 3D cube — drag to size, release to place');
+      setGizmoHint('Drag along bottom-left edge to set angle & length, release to sweep width');
       drawWireframes();
     }, HOLD_TO_DRAW_MS);
     holdDrawRef.current = holdState;
@@ -5964,6 +6187,7 @@ export default function MapView3D({
       !gizmoDragRef.current &&
       !orbitDragRef.current &&
       !dragStartRef.current &&
+      !sweepDrawRef.current &&
       !holdDrawRef.current &&
       e.target.closest('.map3d-ui-stop, .maplibregl-ctrl')
     ) {
@@ -6210,11 +6434,44 @@ export default function MapView3D({
       return;
     }
 
-    // Active drag-to-draw new land cube (either from toolbar Draw Mode OR hold-to-draw!)
+    // Active Stage 2 Width Sweep — cursor moves freely to sweep perpendicular width on either side
+    if (sweepDrawRef.current) {
+      const sw = sweepDrawRef.current;
+      const llSweep = mapRef.current.unproject([px, py]);
+      if (!llSweep) return;
+      const box = computeEdgeSweptDraftBox({
+        startLat: sw.startLat,
+        startLng: sw.startLng,
+        edgeEndLat: sw.edgeEndLat,
+        edgeEndLng: sw.edgeEndLng,
+        sweepLat: llSweep.lat,
+        sweepLng: llSweep.lng,
+        defaultSweepSide: dragPreviewRef.current?.anchorEdge?.sweepSide ?? 1,
+        limits: LAND_VOLUME_LIMITS
+      });
+      dragPreviewRef.current = box;
+      edgePreviewRef.current = null;
+      const dimsLabel = formatDimensionTriple(
+        box.widthMeters,
+        box.depthMeters,
+        null,
+        unitSystemRef.current,
+        { compact: true }
+      );
+      setGizmoCursor('crosshair');
+      setGizmoHint(
+        `${dimsLabel} · ${Math.round(box.rotationDeg || 0)}° — Click to place (Esc to cancel)`
+      );
+      drawWireframes();
+      return;
+    }
+
+    // Active Stage 1 Edge Drag — dragging from bottom-left corner A to B sets exact orientation & first side
     if ((drawModeRef.current || dragStartRef.current?.fromHold) && dragStartRef.current) {
       const dx = px - dragStartRef.current.x;
       const dy = py - dragStartRef.current.y;
       if (Math.hypot(dx, dy) < 6) {
+        edgePreviewRef.current = null;
         if (!dragStartRef.current.fromHold) {
           dragPreviewRef.current = null;
         }
@@ -6223,14 +6480,18 @@ export default function MapView3D({
       }
       const llEnd = mapRef.current.unproject([px, py]);
       if (!llEnd) return;
-      dragPreviewRef.current = computeCameraAlignedDraftBox({
+      const edge = computeEdgeLinePreview({
         startLat: dragStartRef.current.lat,
         startLng: dragStartRef.current.lng,
         endLat: llEnd.lat,
         endLng: llEnd.lng,
-        bearingDeg: mapRef.current.getBearing(),
         limits: LAND_VOLUME_LIMITS
       });
+      edgePreviewRef.current = edge;
+      dragPreviewRef.current = null;
+      const lenTxt = formatShortLength(edge.lengthMeters, unitSystemRef.current, { decimals: 0 });
+      setGizmoCursor('crosshair');
+      setGizmoHint(`Bottom-left edge ${lenTxt} · ${Math.round(edge.bearingDeg)}° — release to sweep width`);
       drawWireframes();
       return;
     }
@@ -6330,6 +6591,10 @@ export default function MapView3D({
   }
 
   function handleOverlayPointerUp(e) {
+    if (suppressNextPointerUpRef.current) {
+      suppressNextPointerUpRef.current = false;
+      return;
+    }
     if (shiftPanActiveRef.current) {
       shiftPanActiveRef.current = false;
       if (
@@ -6399,12 +6664,19 @@ export default function MapView3D({
 
     const start = dragStartRef.current;
     dragStartRef.current = null;
+    edgePreviewRef.current = null;
     dragPreviewRef.current = null;
-    if (start.fromHold && !drawModeRef.current) {
-      mapRef.current.dragPan.enable();
+    if (
+      start.pointerId !== undefined &&
+      start.pointerId !== null &&
+      typeof e.currentTarget?.releasePointerCapture === 'function'
+    ) {
+      try {
+        e.currentTarget.releasePointerCapture(start.pointerId);
+      } catch {
+        // ignore release errors
+      }
     }
-    setGizmoCursor('');
-    setGizmoHint('');
 
     const rect = mapHostRef.current.getBoundingClientRect();
     const px = e.clientX - rect.left;
@@ -6414,6 +6686,12 @@ export default function MapView3D({
     const camBearing = normalizeRotationDeg(mapRef.current.getBearing());
 
     if (dist < 6) {
+      if (start.fromHold && !drawModeRef.current && !isSpacePanHeld()) {
+        mapRef.current.dragPan.enable();
+      }
+      setDrawStage('idle');
+      setGizmoCursor('');
+      setGizmoHint('');
       const hit = hitTestGizmoAtScreenPt(px, py);
       if (hit) {
         onSelectDraftRef.current?.(hit.draft.id);
@@ -6432,23 +6710,45 @@ export default function MapView3D({
     } else {
       const llEnd = mapRef.current.unproject([px, py]);
       if (llEnd) {
-        const box = computeCameraAlignedDraftBox({
+        const edge = computeEdgeLinePreview({
           startLat: start.lat,
           startLng: start.lng,
           endLat: llEnd.lat,
           endLng: llEnd.lng,
-          bearingDeg: camBearing,
           limits: LAND_VOLUME_LIMITS
         });
-        dismissFirstLandDrawTip();
-        onAddDraftRef.current?.({
-          lat: box.centerLat,
-          lng: box.centerLng,
-          widthMeters: box.widthMeters,
-          depthMeters: box.depthMeters,
-          heightMeters: box.heightMeters,
-          rotationDeg: box.rotationDeg
+        sweepDrawRef.current = {
+          startLat: edge.startLat,
+          startLng: edge.startLng,
+          edgeEndLat: edge.endLat,
+          edgeEndLng: edge.endLng,
+          fromHold: Boolean(start.fromHold)
+        };
+        dragPreviewRef.current = computeEdgeSweptDraftBox({
+          startLat: edge.startLat,
+          startLng: edge.startLng,
+          edgeEndLat: edge.endLat,
+          edgeEndLng: edge.endLng,
+          sweepLat: edge.endLat,
+          sweepLng: edge.endLng,
+          defaultSweepSide: 1,
+          limits: LAND_VOLUME_LIMITS
         });
+        if (!isSpacePanHeld()) {
+          mapRef.current.dragPan.disable();
+        }
+        setDrawStage('sweep');
+        setGizmoCursor('crosshair');
+        setGizmoHint(
+          `Angle locked (${Math.round(edge.bearingDeg)}°) — move sideways to set width, click to place`
+        );
+      } else {
+        if (start.fromHold && !drawModeRef.current && !isSpacePanHeld()) {
+          mapRef.current.dragPan.enable();
+        }
+        setDrawStage('idle');
+        setGizmoCursor('');
+        setGizmoHint('');
       }
     }
     drawWireframes();
@@ -6565,7 +6865,11 @@ export default function MapView3D({
         finishOrbitDragRef.current?.(mapContainerRef.current);
       }
       const hadActiveDrag = Boolean(
-        dragStartRef.current || dragPreviewRef.current || holdDrawRef.current
+        dragStartRef.current ||
+          edgePreviewRef.current ||
+          sweepDrawRef.current ||
+          dragPreviewRef.current ||
+          holdDrawRef.current
       );
       if (!hadActiveDrag) return;
       e.preventDefault();
@@ -6575,10 +6879,14 @@ export default function MapView3D({
         holdDrawRef.current = null;
       }
       dragStartRef.current = null;
+      edgePreviewRef.current = null;
+      sweepDrawRef.current = null;
       dragPreviewRef.current = null;
+      setDrawStage('idle');
       setHoldDrawActive(false);
+      setGizmoCursor('');
       setGizmoHint('');
-      if (mapRef.current && !drawModeRef.current) {
+      if (mapRef.current && !drawModeRef.current && !isSpacePanHeld()) {
         try {
           mapRef.current.dragPan.enable();
         } catch {
@@ -6624,6 +6932,7 @@ export default function MapView3D({
       data-pitch={Math.round(pitchDeg)}
       data-bearing={Math.round(bearingDeg)}
       data-draw-mode={drawMode ? 'on' : 'off'}
+      data-draw-stage={drawStage}
       data-mint-land-mode={isMintLandView ? 'on' : 'off'}
       data-other-lands-opacity={isMintLandView ? String(OTHER_LANDS_MINT_OPACITY) : '1'}
       data-mint-lit-parcel-id={hasSelectedMintLitLand ? effectiveSelectedParcelId : ''}

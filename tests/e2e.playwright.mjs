@@ -762,14 +762,17 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     await page.getByRole('button', { name: /Close pairing modal/i }).click();
     await page.waitForSelector('[data-testid="pair-phone-modal"]', { state: 'detached' });
 
-    // Hold down in 1 location on the map (~450ms) WITHOUT clicking Draw Land -> activates Hold-to-Draw Cube & drags out a 3D cube!
+    // Hold down in 1 location on the map (~450ms) WITHOUT clicking Draw Land -> Stage 1 drag bottom-left edge -> release -> Stage 2 sweep width & click to place!
     const mapBox = await page.locator('.map-container').boundingBox();
     assert.ok(mapBox && mapBox.width > 200 && mapBox.height > 200);
-    await page.mouse.move(mapBox.x + mapBox.width * 0.36, mapBox.y + mapBox.height * 0.42);
+    await page.mouse.move(mapBox.x + mapBox.width * 0.36, mapBox.y + mapBox.height * 0.56);
     await page.mouse.down();
     await page.waitForSelector('.map3d-stage[data-hold-draw="active"]', { timeout: 4000 });
-    await page.mouse.move(mapBox.x + mapBox.width * 0.60, mapBox.y + mapBox.height * 0.64, { steps: 8 });
+    await page.mouse.move(mapBox.x + mapBox.width * 0.44, mapBox.y + mapBox.height * 0.40, { steps: 8 });
     await page.mouse.up();
+    await page.waitForSelector('.map3d-stage[data-draw-stage="sweep"]', { timeout: 4000 });
+    await page.mouse.move(mapBox.x + mapBox.width * 0.58, mapBox.y + mapBox.height * 0.48, { steps: 6 });
+    await page.mouse.click(mapBox.x + mapBox.width * 0.58, mapBox.y + mapBox.height * 0.48);
 
     await page.waitForSelector('.map3d-stage[data-draft-count="1"]');
     await page.waitForSelector('[data-testid="desktop-land-builder-panel"]');
@@ -968,10 +971,13 @@ describe('SPRAY.LAND Desktop Browser E2E (Playwright)', { skip: !hasChrome || !h
     await page.waitForTimeout(250);
     const cx = mapBox.x + mapBox.width * 0.54;
     const cy = mapBox.y + mapBox.height * 0.56;
-    await page.mouse.move(cx - 28, cy - 28);
+    await page.mouse.move(cx - 28, cy + 20);
     await page.mouse.down();
-    await page.mouse.move(cx + 34, cy + 34, { steps: 6 });
+    await page.mouse.move(cx - 28, cy - 28, { steps: 6 });
     await page.mouse.up();
+    await page.waitForSelector('.map3d-stage[data-draw-stage="sweep"]', { timeout: 4000 });
+    await page.mouse.move(cx + 34, cy - 10, { steps: 6 });
+    await page.mouse.click(cx + 34, cy - 10);
 
     await page.waitForSelector('.map3d-stage[data-draft-count="1"]');
     assert.equal(await stage.getAttribute('data-view-mode'), '3d');
