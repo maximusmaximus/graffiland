@@ -237,6 +237,233 @@ export function computePrismScreenGeometry(map, maplibregl, volume) {
 }
 
 /**
+ * Projects a single 3D [lng, lat, altitudeMeters] point into pre-divide homogeneous screen
+ * coordinates `{ ox, oy, ow, mode }` so edges crossing the camera near-plane (`ow <= eps`)
+ * can be clipped cleanly in 3D before perspective division.
+ */
+function projectLngLatAltHomogeneous(map, maplibregl, lng, lat, altitudeMeters = 0) {
+  if (!map || !Number.isFinite(Number(lng)) || !Number.isFinite(Number(lat))) {
+    return null;
+  }
+  const relAlt = Number(altitudeMeters || 0);
+  const groundAlt = resolveTerrainGroundMeters(map, lng, lat);
+  const alt = relAlt + groundAlt;
+  const canvas = map.getCanvas?.();
+  const width = canvas?.clientWidth || canvas?.width || 0;
+  const height = canvas?.clientHeight || canvas?.height || 0;
+  if (width <= 0 || height <= 0) return null;
+
+  const projectedCamera = map._camera?.projectedCamera || null;
+  const MC = maplibregl?.MercatorCoordinate;
+
+  const pixelMatrix3D =
+    projectedCamera?.pixelMatrix3D || projectedCamera?.mercator?.pixelMatrix3D || null;
+  const worldSize = Number(projectedCamera?.worldSize || projectedCamera?.mercator?.worldSize || 0);
+  if (pixelMatrix3D && worldSize > 0 && MC && typeof MC.fromLngLat === 'function') {
+    try {
+      const mc = MC.fromLngLat([Number(lng), Number(lat)], 0);
+      const px = mc.x * worldSize;
+      const py = mc.y * worldSize;
+      const ox =
+        pixelMatrix3D[0] * px + pixelMatrix3D[4] * py + pixelMatrix3D[8] * alt + pixelMatrix3D[12];
+      const oy =
+        pixelMatrix3D[1] * px + pixelMatrix3D[5] * py + pixelMatrix3D[9] * alt + pixelMatrix3D[13];
+      const ow =
+        pixelMatrix3D[3] * px + pixelMatrix3D[7] * py + pixelMatrix3D[11] * alt + pixelMatrix3D[15];
+      if (Number.isFinite(ox) && Number.isFinite(oy) && Number.isFinite(ow)) {
+        return { ox, oy, ow, mode: 'pixel', width, height };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const matrix = resolveMercatorMatrix(map);
+  if (matrix && MC && typeof MC.fromLngLat === 'function') {
+    const rawCamElev = Number(projectedCamera?.elevation ?? map?.transform?.elevation ?? 0);
+    const cameraElev =
+      Number.isFinite(rawCamElev) &&
+      (typeof map.getTerrain !== 'function' || Boolean(map.getTerrain()))
+        ? rawCamElev
+        : 0;
+    const mercatorAlt = alt - cameraElev;
+    try {
+      const mc = MC.fromLngLat([Number(lng), Number(lat)], mercatorAlt);
+      if (mc) {
+        const x = mc.x;
+        const y = mc.y;
+        const z = mc.z || 0;
+        const cx = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
+        const cy = matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13];
+        const cw = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
+        if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cw)) {
+          return { ox: cx, oy: cy, ow: cw, mode: 'ndc', width, height };
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const pt = projectLngLatAltToScreen(map, maplibregl, lng, lat, relAlt);
+  if (pt.visible) {
+    return { ox: pt.x, oy: pt.y, ow: 1, mode: 'pixel', width, height };
+  }
+  return null;
+}
+
+/**
+ * Clips a 2D line segment (x0, y0) -> (x1, y1) against a rectangular bounding box using
+ * Liang-Barsky so extreme off-screen vertices never cause Canvas2D blowups.
+ */
+function clipSegment2D(ax, ay, bx, by, minX, minY, maxX, maxY) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  let t0 = 0;
+  let t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [ax - minX, maxX - ax, ay - minY, maxY - ay];
+  for (let i = 0; i < 4; i += 1) {
+    if (Math.abs(p[i]) < 1e-9) {
+      if (q[i] < 0) return null;
+    } else {
+      const r = q[i] / p[i];
+      if (p[i] < 0) {
+        if (r > t1) return null;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return null;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  if (t1 < t0) return null;
+  return {
+    a: { x: ax + t0 * dx, y: ay + t0 * dy },
+    b: { x: ax + t1 * dx, y: ay + t1 * dy }
+  };
+}
+
+/**
+ * Projects a 3D prism's 12 edges with exact homogeneous near-plane clipping (`ow > eps`) so
+ * large or adjacent unminted draft lands KEEP crisp visible wireframe lines even when one or
+ * more corners pass behind the camera plane (where `computePrismScreenGeometry` returns null).
+ */
+export function projectClippedPrismEdges(map, maplibregl, volume) {
+  if (!volume || !Array.isArray(volume.corners) || volume.corners.length < 4) return null;
+  const baseAlt = Number(volume.baseAltitudeM || 0);
+  const topAlt = baseAlt + Number(volume.heightMeters || 18);
+
+  const bottomH = volume.corners
+    .slice(0, 4)
+    .map(([lng, lat]) => projectLngLatAltHomogeneous(map, maplibregl, lng, lat, baseAlt));
+  const topH = volume.corners
+    .slice(0, 4)
+    .map(([lng, lat]) => projectLngLatAltHomogeneous(map, maplibregl, lng, lat, topAlt));
+
+  const sample = bottomH.find(Boolean) || topH.find(Boolean);
+  if (!sample) return null;
+  const { width, height } = sample;
+  const padX = Math.max(160, width * 0.45);
+  const padY = Math.max(160, height * 0.45);
+  const minX = -padX;
+  const minY = -padY;
+  const maxX = width + padX;
+  const maxY = height + padY;
+  const NEAR_EPS = 0.002;
+
+  const toScreen = (hPt) => {
+    if (hPt.mode === 'ndc') {
+      return {
+        x: (hPt.ox / hPt.ow + 1) * 0.5 * width,
+        y: (1 - hPt.oy / hPt.ow) * 0.5 * height
+      };
+    }
+    return { x: hPt.ox / hPt.ow, y: hPt.oy / hPt.ow };
+  };
+
+  const rawDefs = [];
+  for (let i = 0; i < 4; i += 1) {
+    const next = (i + 1) % 4;
+    rawDefs.push({ hA: bottomH[i], hB: bottomH[next], kind: 'bottom' });
+    rawDefs.push({ hA: topH[i], hB: topH[next], kind: 'top' });
+    rawDefs.push({ hA: bottomH[i], hB: topH[i], kind: 'vertical' });
+  }
+
+  const edges = [];
+  let sumX = 0;
+  let sumY = 0;
+  let topMinY = Infinity;
+  let anchorCount = 0;
+
+  for (const def of rawDefs) {
+    const { hA, hB, kind } = def;
+    if (!hA || !hB) continue;
+    const inA = hA.ow > NEAR_EPS;
+    const inB = hB.ow > NEAR_EPS;
+    if (!inA && !inB) continue;
+
+    let pA = hA;
+    let pB = hB;
+    if (!inA || !inB) {
+      const denom = hB.ow - hA.ow;
+      if (Math.abs(denom) < 1e-9) continue;
+      const t = (NEAR_EPS - hA.ow) / denom;
+      if (!Number.isFinite(t) || t < 0 || t > 1) continue;
+      const clippedH = {
+        ox: hA.ox + t * (hB.ox - hA.ox),
+        oy: hA.oy + t * (hB.oy - hA.oy),
+        ow: NEAR_EPS,
+        mode: hA.mode,
+        width,
+        height
+      };
+      if (!inA) pA = clippedH;
+      else pB = clippedH;
+    }
+
+    const sA = toScreen(pA);
+    const sB = toScreen(pB);
+    if (!Number.isFinite(sA.x) || !Number.isFinite(sA.y) || !Number.isFinite(sB.x) || !Number.isFinite(sB.y)) {
+      continue;
+    }
+    const clipped2D = clipSegment2D(sA.x, sA.y, sB.x, sB.y, minX, minY, maxX, maxY);
+    if (!clipped2D) continue;
+    edges.push({ a: clipped2D.a, b: clipped2D.b, kind });
+
+    // Accumulate a clean on-screen label anchor along visible top/vertical edges
+    const clampX0 = Math.max(24, Math.min(width - 24, clipped2D.a.x));
+    const clampY0 = Math.max(24, Math.min(height - 24, clipped2D.a.y));
+    const clampX1 = Math.max(24, Math.min(width - 24, clipped2D.b.x));
+    const clampY1 = Math.max(24, Math.min(height - 24, clipped2D.b.y));
+    if (kind === 'top' || kind === 'vertical') {
+      sumX += (clampX0 + clampX1) * 0.5;
+      sumY += Math.min(clampY0, clampY1);
+      topMinY = Math.min(topMinY, clampY0, clampY1);
+      anchorCount += 1;
+    }
+  }
+
+  if (edges.length === 0) return null;
+
+  let labelAnchor = null;
+  if (anchorCount > 0) {
+    labelAnchor = {
+      x: sumX / anchorCount,
+      y: Number.isFinite(topMinY) ? topMinY : sumY / anchorCount
+    };
+  } else {
+    const first = edges[0];
+    labelAnchor = {
+      x: Math.max(24, Math.min(width - 24, (first.a.x + first.b.x) * 0.5)),
+      y: Math.max(24, Math.min(height - 24, Math.min(first.a.y, first.b.y)))
+    };
+  }
+
+  return { edges, labelAnchor };
+}
+
+/**
  * Ray-casting point-in-polygon check on 2D screen coordinates for selecting 3D prisms.
  */
 export function pointInPolygon2D(px, py, pts) {
