@@ -12,6 +12,7 @@ import {
   registerDesktopZoomableMap,
   zoomMapLibreByDelta
 } from '../utils/desktopMapPinchZoom.js';
+import { registerSpacebarMapPan } from '../utils/spacebarMapPan.js';
 import {
   buildParcelGeoSummary,
   computeIsometricCameraFit,
@@ -1662,6 +1663,13 @@ export default function LandIsometricPreview({
               setUserMovedCamera(true);
             })
         });
+        const unregisterSpacePan = registerSpacebarMapPan({
+          id: 'land-isometric-preview',
+          getContainer: () => stageRef.current || mapHostRef.current,
+          getMap: () => mapRef.current,
+          kind: 'maplibre',
+          onPanStart: () => setUserMovedCamera(true)
+        });
         const wheelStageEl = stageRef.current || mapHostRef.current;
         const onPreviewObjectWheel = createMapObjectWheelHandler({
           getMap: () => mapRef.current,
@@ -1838,6 +1846,7 @@ export default function LandIsometricPreview({
         glCanvas?.addEventListener?.('webglcontextrestored', onContextRestored, false);
         map.__graffilandCleanup = () => {
           wheelStageEl?.removeEventListener?.('wheel', onPreviewObjectWheel, { capture: true });
+          unregisterSpacePan();
           unregisterPinchZoom();
           clearTimeout(styleTimeout);
           clearTimeout(contextLostTimer);

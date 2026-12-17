@@ -12,6 +12,7 @@ import {
   registerDesktopZoomableMap,
   zoomLeafletByDelta
 } from '../utils/desktopMapPinchZoom.js';
+import { registerSpacebarMapPan } from '../utils/spacebarMapPan.js';
 import { notifySettingsSaved } from '../utils/toastNotice.js';
 import { buildDefaultHudReservedRects } from '../utils/canvasLabelLayout.js';
 import {
@@ -498,6 +499,13 @@ export default function MapView({
           markUserDrag();
         })
     });
+    const unregisterSpacePan = registerSpacebarMapPan({
+      id: 'map-view-2d',
+      getContainer: () => stageRef.current || mapHostRef.current,
+      getMap: () => mapRef.current,
+      kind: 'leaflet',
+      onPanStart: markUserDrag
+    });
 
     const refitAutoBounds = () => {
       if (
@@ -536,6 +544,7 @@ export default function MapView({
       clearTimeout(resizeTimer);
       clearSuppressAutoView();
       observer?.disconnect();
+      unregisterSpacePan();
       unregisterPinchZoom();
       map.off('dragstart', markUserDrag);
       map.off('drag', markUserDrag);

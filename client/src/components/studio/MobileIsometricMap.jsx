@@ -22,6 +22,7 @@ import {
   registerDesktopZoomableMap,
   zoomMapLibreByDelta
 } from '../../utils/desktopMapPinchZoom.js';
+import { registerSpacebarMapPan } from '../../utils/spacebarMapPan.js';
 import {
   createMapObjectWheelHandler,
   hitTestSculptureWorldAnchorAtScreenPt,
@@ -3251,6 +3252,18 @@ export default function MobileIsometricMap({
               userMovePendingRef.current = true;
             })
         });
+        const unregisterSpacePan = registerSpacebarMapPan({
+          id: 'mobile-isometric-map',
+          getContainer: () => rootRef.current || mapHostRef.current,
+          getMap: () => mapRef.current,
+          kind: 'maplibre',
+          onPanStart: () => {
+            clearSuppressMove();
+            userMovedRef.current = true;
+            userDraggedRef.current = true;
+            userMovePendingRef.current = true;
+          }
+        });
         const wheelStageEl = rootRef.current || mapHostRef.current;
         const onMobileIsoObjectWheel = createMapObjectWheelHandler({
           getMap: () => mapRef.current,
@@ -3465,6 +3478,7 @@ export default function MobileIsometricMap({
         glCanvas?.addEventListener?.('webglcontextrestored', onContextRestored, false);
         map.__graffilandCleanup = () => {
           wheelStageEl?.removeEventListener?.('wheel', onMobileIsoObjectWheel, { capture: true });
+          unregisterSpacePan();
           unregisterPinchZoom();
           clearTimeout(styleTimeout);
           clearTimeout(contextLostTimer);
