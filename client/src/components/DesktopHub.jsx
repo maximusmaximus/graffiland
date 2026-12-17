@@ -5197,6 +5197,14 @@ export default function DesktopHub({
                 focusLandForSculpture(sc, opts);
               }}
               onAddDraftRectangle={handleAddDraftRectangle}
+              onToggleDrawMode={() => {
+                setSidebarTab('land');
+                setDrawMode((cur) => {
+                  const next = !cur;
+                  resumeDrawAfterDeleteRef.current = next;
+                  return next;
+                });
+              }}
               onSelectDraft={(id) => {
                 selectedDraftIdRef.current = id;
                 setSelectedDraftId(id);
@@ -5470,6 +5478,10 @@ export default function DesktopHub({
                     return next;
                   })
                 }
+                onSelectDrawTool={() => {
+                  resumeDrawAfterDeleteRef.current = true;
+                  setDrawMode(true);
+                }}
                 onAddDraftAtCenter={handleAddDraftAtCenter}
                 onSelectDraft={(id) => {
                   selectedDraftIdRef.current = id;
