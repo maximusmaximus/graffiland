@@ -15402,6 +15402,7 @@ html.publish-modal-open .webgl-overlay {
 
 .username-onboarding-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 4px;
@@ -15451,11 +15452,13 @@ html.publish-modal-open .webgl-overlay {
   line-height: 1.35;
 }
 
-.profile-availability-status.is-available {
+.profile-availability-status.is-available,
+.profile-availability-status.is-ready {
   color: #5eead4;
 }
 
-.profile-availability-status.is-checking {
+.profile-availability-status.is-checking,
+.profile-availability-status.is-idle {
   color: var(--muted);
 }
 
@@ -15463,6 +15466,32 @@ html.publish-modal-open .webgl-overlay {
 .profile-availability-status.is-invalid,
 .profile-availability-status.is-error {
   color: #fda4af;
+}
+
+.username-suggestions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.username-suggestions-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.username-suggestion-chip {
+  padding: 3px 9px !important;
+  font-size: 11.5px !important;
+  border-radius: 999px !important;
+  border-color: rgba(0, 245, 212, 0.35) !important;
+  background: rgba(0, 245, 212, 0.1) !important;
+  color: #5eead4 !important;
+}
+
+.username-suggestion-chip:hover {
+  background: rgba(0, 245, 212, 0.2) !important;
 }
 
 .profile-link-preview {

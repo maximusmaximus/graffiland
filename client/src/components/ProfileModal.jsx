@@ -20,6 +20,7 @@ import {
 } from '../../../shared/profileRules.mjs';
 import {
   api,
+  isDatabaseBusyTechnicalMessage,
   isTemporaryRetryableError,
   resolveApiUrl,
   sanitizeApiErrorMessage
@@ -270,7 +271,8 @@ export default function ProfileModal({
   const [availability, setAvailability] = useState({
     state: 'idle',
     username: '',
-    message: ''
+    message: '',
+    suggestions: []
   });
   const [saving, setSaving] = useState(false);
   const [privacyBusy, setPrivacyBusy] = useState(false);
@@ -1029,43 +1031,69 @@ export default function ProfileModal({
     }
 
     let cancelled = false;
+    let retryTimer = null;
     setAvailability({
       state: 'checking',
       username: localUsernameValidation.username,
-      message: 'Checking availability...'
+      message: 'Checking availability...',
+      suggestions: []
     });
     const checker = checkUsernameFn || ((u) => api.checkUsername(u));
-    const timer = setTimeout(async () => {
+    const retryDelays = checkUsernameFn ? [100, 180, 260] : [1200, 2200, 3200];
+
+    const runCheck = async (attempt = 0) => {
       try {
         const res = await checker(localUsernameValidation.username);
         if (cancelled) return;
+        const available = Boolean(res?.available);
+        const serverSuggestions = Array.isArray(res?.suggestions)
+          ? res.suggestions.filter((s) => typeof s === 'string' && s.trim())
+          : [];
         setAvailability({
-          state: res?.available ? 'available' : 'taken',
+          state: available ? 'available' : 'taken',
           username: res?.username || localUsernameValidation.username,
           message:
             res?.reason ||
-            (res?.available
+            (available
               ? `@${localUsernameValidation.username} is available!`
-              : `@${localUsernameValidation.username} is already taken.`)
+              : `@${localUsernameValidation.username} is already taken.`),
+          suggestions: available ? [] : serverSuggestions.slice(0, 3)
         });
       } catch (err) {
         if (cancelled) return;
+        const isTransient =
+          isTemporaryRetryableError(err) ||
+          isDatabaseBusyTechnicalMessage(err?.message) ||
+          Number(err?.status || err?.statusCode || 0) === 503;
+        if (isTransient && attempt < retryDelays.length) {
+          setAvailability({
+            state: 'checking',
+            username: localUsernameValidation.username,
+            message: 'Checking availability... you can click Save now.',
+            suggestions: []
+          });
+          retryTimer = setTimeout(() => {
+            if (!cancelled) runCheck(attempt + 1);
+          }, retryDelays[attempt]);
+          return;
+        }
         setAvailability({
-          state: 'error',
+          state: 'ready',
           username: localUsernameValidation.username,
-          message:
-            sanitizeApiErrorMessage(
-              err?.message,
-              err?.status || err?.statusCode || 0,
-              err?.data?.code
-            ) || 'Unable to verify availability.'
+          message: `Ready to save @${localUsernameValidation.username}.`,
+          suggestions: []
         });
       }
-    }, 200);
+    };
+
+    const timer = setTimeout(() => {
+      runCheck(0);
+    }, 180);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [
     editing,
@@ -1347,10 +1375,11 @@ export default function ProfileModal({
   const usernameUnchanged = Boolean(
     currentUsernameNorm && localUsernameValidation.username === currentUsernameNorm
   );
+  const usernameConfirmedTaken =
+    availability.state === 'taken' &&
+    availability.username === localUsernameValidation.username;
   const usernameReadyToSave =
-    usernameUnchanged ||
-    (availability.state === 'available' &&
-      availability.username === localUsernameValidation.username);
+    usernameUnchanged || (localUsernameValidation.ok && !usernameConfirmedTaken);
 
   const canSaveEdit =
     !saving &&
@@ -1527,11 +1556,15 @@ export default function ProfileModal({
         sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
         'Failed to save profile.';
       setSaveError(msg);
-      if (/taken/i.test(msg)) {
+      if (/taken/i.test(msg) || Number(err?.status || err?.statusCode || 0) === 409) {
+        const serverSuggestions = Array.isArray(err?.data?.suggestions)
+          ? err.data.suggestions.filter((s) => typeof s === 'string' && s.trim())
+          : [];
         setAvailability({
           state: 'taken',
           username: localUsernameValidation.username,
-          message: msg
+          message: msg,
+          suggestions: serverSuggestions.slice(0, 3)
         });
       }
     } finally {
@@ -2919,18 +2952,42 @@ export default function ProfileModal({
                     role="status"
                     aria-live="polite"
                   >
-                    <XeroIcon
-                      emoji={
-                        availability.state === 'available'
-                          ? '✅'
-                          : availability.state === 'checking'
-                          ? '⏳'
-                          : '⚠️'
-                      }
-                      size={13}
-                    />
+                    {availability.state === 'checking' ? (
+                      <SprayCanPendingLoader size={13} />
+                    ) : (
+                      <XeroIcon
+                        emoji={
+                          availability.state === 'available' || availability.state === 'ready'
+                            ? '✅'
+                            : '⚠️'
+                        }
+                        size={13}
+                      />
+                    )}
                     <span>{availability.message}</span>
                   </div>
+                  {availability.state === 'taken' && availability.suggestions?.length > 0 && (
+                    <div
+                      className="username-suggestions-row"
+                      data-testid="profile-username-suggestions"
+                    >
+                      <span className="username-suggestions-label">Available now:</span>
+                      {availability.suggestions.map((handle) => (
+                        <button
+                          key={handle}
+                          type="button"
+                          className="btn btn-xs username-suggestion-chip"
+                          onClick={() => {
+                            setSaveError('');
+                            setUsernameDirty(true);
+                            setUsernameInput(handle);
+                          }}
+                        >
+                          @{handle}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div>

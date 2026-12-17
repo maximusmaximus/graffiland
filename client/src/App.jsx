@@ -114,6 +114,7 @@ export default function App() {
   const [directIntroOpen, setDirectIntroOpen] = useState(false);
   const [directIntroTriggered, setDirectIntroTriggered] = useState(false);
   const [directLoginOpen, setDirectLoginOpen] = useState(false);
+  const [onboardingSkippedForId, setOnboardingSkippedForId] = useState('');
   const [desktopAction, setDesktopAction] = useState(null);
   const [mobileOnboardingAction, setMobileOnboardingAction] = useState(null);
   const mobileActivateSensorsRef = useRef(null);
@@ -375,6 +376,7 @@ export default function App() {
 
   function handleLogout() {
     setStoredToken('');
+    setOnboardingSkippedForId('');
     setUser(null);
   }
 
@@ -415,11 +417,37 @@ export default function App() {
     setDirectIntroOpen(false);
   }
 
+  const isOnboardingSkipped = Boolean(
+    user?.id &&
+      (onboardingSkippedForId === user.id ||
+        (() => {
+          try {
+            return window.sessionStorage?.getItem(`sprayland_onboarding_skipped:${user.id}`) === '1';
+          } catch {
+            return false;
+          }
+        })())
+  );
+
+  function handleSkipOnboarding() {
+    if (!user?.id) return;
+    setOnboardingSkippedForId(user.id);
+    try {
+      window.sessionStorage?.setItem(`sprayland_onboarding_skipped:${user.id}`, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   const onboardingModal =
-    user && user.needsUsernameOnboarding ? (
+    user && user.needsUsernameOnboarding && !isOnboardingSkipped ? (
       <UsernameOnboardingModal
         user={user}
-        onComplete={(updatedUser) => setUser(updatedUser)}
+        onComplete={(updatedUser) => {
+          setOnboardingSkippedForId('');
+          setUser(updatedUser);
+        }}
+        onSkip={handleSkipOnboarding}
         onLogout={handleLogout}
       />
     ) : null;
