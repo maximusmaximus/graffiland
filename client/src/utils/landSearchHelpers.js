@@ -990,3 +990,94 @@ export function resolveZoomForSearchCategory(category = '') {
   if (c === 'land' || c === 'parcel') return 18.0;
   return 17.8;
 }
+
+/**
+ * Computes unobstructed MapLibre camera padding for the Desktop big map preview area
+ * so searched lands, sculptures, and geographic regions never clip behind the top search
+ * toolbar or get hidden behind the top-left active region card.
+ */
+export function computeDesktopMapFocusPadding({
+  viewportWidth = 840,
+  viewportHeight = 600,
+  activeRegionCardOpen = false
+} = {}) {
+  const vw = Math.max(240, Number(viewportWidth) || 840);
+  const vh = Math.max(200, Number(viewportHeight) || 600);
+  if (activeRegionCardOpen) {
+    const leftClear = vw >= 760 ? Math.min(350, Math.round(vw * 0.38)) : Math.min(48, Math.round(vw * 0.1));
+    return {
+      top: Math.min(96, Math.round(vh * 0.18)),
+      bottom: Math.min(64, Math.round(vh * 0.12)),
+      left: leftClear,
+      right: Math.min(48, Math.round(vw * 0.08))
+    };
+  }
+  return {
+    top: Math.min(76, Math.round(vh * 0.14)),
+    bottom: Math.min(44, Math.round(vh * 0.09)),
+    left: Math.min(28, Math.round(vw * 0.05)),
+    right: Math.min(28, Math.round(vw * 0.05))
+  };
+}
+
+/**
+ * Returns true when a search result is an exact case-insensitive Land or Sculpture match
+ * for the submitted query so pressing Find/Enter jumps straight to it even when remote
+ * geocoders append unrelated place suggestions.
+ */
+export function isExactSearchItemMatch(item, rawQuery = '') {
+  if (!item || typeof item !== 'object') return false;
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (q.length < 2) return false;
+  const isLand = Boolean(item.isVirtualLand || item.category === 'land');
+  const isArt = Boolean(!isLand && (item.isSculpture || item.category === 'art'));
+  if (!isLand && !isArt) return false;
+  const label = String(item.label || '').trim().toLowerCase();
+  const parcelId = String(item.parcelId || '').trim().toLowerCase();
+  return label === q || Boolean(parcelId && parcelId === q);
+}
+
+/**
+ * Builds a minimal navigable Land parcel object from a remote Land search result when
+ * the parcel is not yet in the client's local `parcels` cache (e.g. newly minted or stale tab).
+ */
+export function buildFallbackParcelFromSearchItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const parcelId = String(item.parcelId || '').trim().toUpperCase();
+  const lat = Number(item.lat);
+  const lng = Number(item.lng);
+  if (!parcelId && (!Number.isFinite(lat) || !Number.isFinite(lng))) return null;
+  const title = String(item.label || parcelId || 'Land').trim();
+  const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
+  return {
+    parcelId,
+    customName: title,
+    displayName: title,
+    ownerUsername: String(item.ownerUsername || '').trim(),
+    sculptureCount: Math.max(0, Number(item.sculptureCount || 0)),
+    ...(hasCoords ? { centerLat: lat, centerLng: lng, lat, lng } : {}),
+    isStubFromSearch: true
+  };
+}
+
+/**
+ * Builds a minimal navigable Sculpture object from a search result when the sculpture is
+ * not yet in the client's local `sculptures` cache.
+ */
+export function buildFallbackSculptureFromSearchItem(item) {
+  if (!item || typeof item !== 'object') return null;
+  const id = String(item.sculptureId || item.sculpture?.id || '').trim();
+  const parcelId = String(item.parcelId || '').trim().toUpperCase();
+  const lat = Number(item.lat);
+  const lng = Number(item.lng);
+  if (!id && !parcelId) return null;
+  const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
+  return {
+    id,
+    parcelId,
+    title: String(item.label || 'Artwork').trim(),
+    creatorUsername: String(item.creatorUsername || item.ownerUsername || '').trim(),
+    ...(hasCoords ? { lat, lng } : {}),
+    isStubFromSearch: true
+  };
+}

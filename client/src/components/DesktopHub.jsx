@@ -244,6 +244,12 @@ export default function DesktopHub({
 
   const [sculptures, setSculptures] = useState([]);
   const [parcels, setParcels] = useState([]);
+  const mapStageRef = useRef(null);
+  const searchHydrateInFlightRef = useRef(new Set());
+  const parcelsStateRef = useRef(parcels);
+  parcelsStateRef.current = parcels;
+  const sculpturesStateRef = useRef(sculptures);
+  sculpturesStateRef.current = sculptures;
   const [listings, setListings] = useState([]);
   const [dualLeaders, setDualLeaders] = useState({ aiStewards: [], humanArtists: [] });
   const [marketBusyId, setMarketBusyId] = useState('');
@@ -1181,13 +1187,17 @@ export default function DesktopHub({
     const neededUnparceledIds = [];
     const neededIds = [];
 
+    const loadedCountByPid = new Map();
     for (const sc of sculptures || []) {
       if (!sc?.id || sc.hidden || sc.isPendingPreview) continue;
+      const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
+      if (pidUpper) {
+        loadedCountByPid.set(pidUpper, (loadedCountByPid.get(pidUpper) || 0) + 1);
+      }
       if (sc.modelType === 'custom-3d' || sc.customModel?.format) continue;
       if (Array.isArray(sc.voxels) && sc.voxels.length > 0) continue;
       if (hydratedProximityVoxelIdsRef.current.has(sc.id)) continue;
 
-      const pidUpper = String(sc.parcelId || '').trim().toUpperCase();
       if (pidUpper) {
         if (!targetParcelIds.has(pidUpper)) continue;
         neededParcelIds.add(pidUpper);
@@ -1202,7 +1212,21 @@ export default function DesktopHub({
         }
       }
     }
-    if (neededIds.length === 0) return undefined;
+    const selPidUpper = String(selectedLandParcelId || '').trim().toUpperCase();
+    if (selPidUpper && targetParcelIds.has(selPidUpper) && !neededParcelIds.has(selPidUpper)) {
+      const selParcel = (parcels || []).find(
+        (p) => String(p?.parcelId || '').trim().toUpperCase() === selPidUpper
+      );
+      const declaredCount = Number(selParcel?.sculptureCount || 0);
+      const loadedCount = loadedCountByPid.get(selPidUpper) || 0;
+      if (
+        declaredCount > loadedCount &&
+        !hydratedProximityVoxelIdsRef.current.has(`parcel:${selPidUpper}`)
+      ) {
+        neededParcelIds.add(selPidUpper);
+      }
+    }
+    if (neededIds.length === 0 && neededParcelIds.size === 0) return undefined;
 
     const parcelList = Array.from(neededParcelIds).sort();
     const batchKey = `${parcelList.join(',')}|${neededUnparceledIds.slice().sort().join(',')}`;
@@ -1230,22 +1254,27 @@ export default function DesktopHub({
     Promise.all(fetches)
       .then((responses) => {
         if (cancelled) return;
-        const voxelMap = new Map();
+        const hydratedList = [];
         for (const res of responses) {
           const hydrated = Array.isArray(res?.sculptures) ? res.sculptures : [];
           for (const item of hydrated) {
-            if (item?.id && Array.isArray(item.voxels)) {
-              voxelMap.set(item.id, item.voxels);
-              hydratedProximityVoxelIdsRef.current.add(item.id);
+            if (item?.id) {
+              hydratedList.push(item);
+              if (Array.isArray(item.voxels) && item.voxels.length > 0) {
+                hydratedProximityVoxelIdsRef.current.add(item.id);
+              }
             }
           }
         }
         for (const id of neededIds) {
           hydratedProximityVoxelIdsRef.current.add(id);
         }
-        if (voxelMap.size > 0) {
+        for (const pid of parcelList) {
+          hydratedProximityVoxelIdsRef.current.add(`parcel:${pid}`);
+        }
+        if (hydratedList.length > 0) {
           setSculptures((prev) =>
-            prev.map((sc) => (voxelMap.has(sc.id) ? { ...sc, voxels: voxelMap.get(sc.id) } : sc))
+            mergeSculpturesPreservingVoxels(prev, hydratedList, { replaceAll: false })
           );
         }
       })
@@ -1270,7 +1299,8 @@ export default function DesktopHub({
     selectedLandParcelId,
     selected?.id,
     selected?.parcelId,
-    active3dLandIds
+    active3dLandIds,
+    mergeSculpturesPreservingVoxels
   ]);
 
   const refreshMyLands = useCallback(() => {
@@ -1743,29 +1773,212 @@ export default function DesktopHub({
     }
   }, []);
 
-  function focusLandForSculpture(sc) {
+  function getMapStageViewportSize() {
+    const el = mapStageRef.current;
+    const measuredW = Number(el?.clientWidth || 0);
+    const measuredH = Number(el?.clientHeight || 0);
+    if (measuredW >= 240 && measuredH >= 200) {
+      return { width: measuredW, height: measuredH };
+    }
+    const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const winH = typeof window !== 'undefined' ? window.innerHeight : 760;
+    const isSidebarMin = isWindowMinimized(desktopWinStateRef.current, SIDEBAR_WINDOW_ID);
+    return {
+      width: Math.max(420, winW - (isSidebarMin ? 32 : 430)),
+      height: Math.max(360, winH - 96)
+    };
+  }
+
+  const upsertParcelInState = useCallback((incomingParcel) => {
+    const pidUpper = String(incomingParcel?.parcelId || '').trim().toUpperCase();
+    if (!pidUpper) return;
+    setParcels((prev) => {
+      const idx = (prev || []).findIndex(
+        (p) => String(p?.parcelId || '').trim().toUpperCase() === pidUpper
+      );
+      if (idx >= 0) {
+        const existing = prev[idx];
+        const merged = incomingParcel.isStubFromSearch
+          ? { ...incomingParcel, ...existing }
+          : { ...existing, ...incomingParcel };
+        const next = prev.slice();
+        next[idx] = merged;
+        return next;
+      }
+      return [incomingParcel, ...(prev || [])];
+    });
+  }, []);
+
+  const hydrateLandForMapPreview = useCallback(
+    (parcelId, { initialParcel = null, initialSculptures = null, focusSculpture = null } = {}) => {
+      const pidUpper = String(parcelId || initialParcel?.parcelId || '').trim().toUpperCase();
+      if (!pidUpper) return;
+
+      if (initialParcel) {
+        upsertParcelInState(initialParcel);
+      }
+      if (Array.isArray(initialSculptures) && initialSculptures.length > 0) {
+        for (const item of initialSculptures) {
+          if (item?.id && Array.isArray(item.voxels) && item.voxels.length > 0) {
+            hydratedProximityVoxelIdsRef.current.add(item.id);
+          }
+        }
+        setSculptures((prev) =>
+          mergeSculpturesPreservingVoxels(prev, initialSculptures, { replaceAll: false })
+        );
+      }
+
+      const existingParcel =
+        (parcelsStateRef.current || []).find(
+          (p) => String(p?.parcelId || '').trim().toUpperCase() === pidUpper
+        ) || initialParcel;
+      const hasFullVolume = Boolean(
+        existingParcel && !existingParcel.isStubFromSearch && resolveParcelVolume(existingParcel)
+      );
+      const currentForParcel = (sculpturesStateRef.current || []).filter(
+        (s) => s && !s.hidden && !s.isPendingPreview && String(s.parcelId || '').trim().toUpperCase() === pidUpper
+      );
+      const declaredCount = Number(existingParcel?.sculptureCount || 0);
+      const missingSculptures =
+        (declaredCount > 0 && currentForParcel.length < declaredCount) ||
+        currentForParcel.some(
+          (s) =>
+            !(s.modelType === 'custom-3d' || s.customModel?.format) &&
+            !(Array.isArray(s.voxels) && s.voxels.length > 0) &&
+            !hydratedProximityVoxelIdsRef.current.has(s.id)
+        ) ||
+        (Boolean(focusSculpture?.id) &&
+          !(focusSculpture.modelType === 'custom-3d' || focusSculpture.customModel?.format) &&
+          !(Array.isArray(focusSculpture.voxels) && focusSculpture.voxels.length > 0));
+
+      if ((hasFullVolume && !missingSculptures) || searchHydrateInFlightRef.current.has(pidUpper)) {
+        return;
+      }
+
+      searchHydrateInFlightRef.current.add(pidUpper);
+      Promise.all([
+        !hasFullVolume && typeof api.getLandDetail === 'function'
+          ? api.getLandDetail(pidUpper).catch(() => null)
+          : Promise.resolve(null),
+        typeof api.listSculptures === 'function'
+          ? api.listSculptures({ parcel: pidUpper, includeVoxels: true }).catch(() => null)
+          : Promise.resolve(null)
+      ])
+        .then(([detailRes, scRes]) => {
+          const freshParcel = detailRes?.parcel || null;
+          if (freshParcel?.parcelId) {
+            upsertParcelInState(freshParcel);
+          }
+          const combinedSc = [
+            ...(Array.isArray(detailRes?.sculptures) ? detailRes.sculptures : []),
+            ...(Array.isArray(scRes?.sculptures) ? scRes.sculptures : [])
+          ];
+          if (combinedSc.length > 0) {
+            for (const item of combinedSc) {
+              if (item?.id && Array.isArray(item.voxels) && item.voxels.length > 0) {
+                hydratedProximityVoxelIdsRef.current.add(item.id);
+              }
+            }
+            hydratedProximityVoxelIdsRef.current.add(`parcel:${pidUpper}`);
+            setSculptures((prev) =>
+              mergeSculpturesPreservingVoxels(prev, combinedSc, { replaceAll: false })
+            );
+          }
+          // If the initial navigation used a coordinate-only stub, re-fit cleanly once real volume arrives
+          if (
+            !hasFullVolume &&
+            freshParcel &&
+            String(selectedLandParcelIdRef.current || '').trim().toUpperCase() === pidUpper
+          ) {
+            const freshVol = resolveParcelVolume(freshParcel);
+            const stageSize = getMapStageViewportSize();
+            const matchedFocusSc = focusSculpture?.id
+              ? combinedSc.find((s) => String(s?.id || '') === String(focusSculpture.id)) ||
+                focusSculpture
+              : null;
+            const fit = matchedFocusSc
+              ? computeSculptureIsometricCameraFit(matchedFocusSc, freshVol, {
+                  viewportWidth: stageSize.width,
+                  viewportHeight: stageSize.height,
+                  topInsetPx: 88,
+                  bottomInsetPx: 52
+                })
+              : freshVol
+                ? computeIsometricCameraFit(freshVol, {
+                    viewportWidth: stageSize.width,
+                    viewportHeight: stageSize.height,
+                    viewMode: viewMode === '2d' ? 'topdown' : 'isometric',
+                    topInsetPx: 88,
+                    bottomInsetPx: 52
+                  })
+                : null;
+            const coords = resolveLandCoords(freshParcel);
+            const lat = fit?.center?.[1] ?? coords?.lat;
+            const lng = fit?.center?.[0] ?? coords?.lng;
+            if (isRealGeoCoord(lat, lng)) {
+              const zoom = fit?.zoom ?? computeLandFocusZoom(freshParcel);
+              const pitch = viewMode === '2d' ? 0 : (fit?.pitch ?? 55);
+              const bearing = viewMode === '2d' ? 0 : (fit?.bearing ?? -45);
+              setMapFocusTarget({
+                lat,
+                lng,
+                zoom,
+                pitch,
+                bearing,
+                parcelId: freshParcel.parcelId,
+                ...(matchedFocusSc?.id ? { sculptureId: matchedFocusSc.id } : {}),
+                volume: freshVol || null,
+                ts: Date.now()
+              });
+            }
+          }
+        })
+        .finally(() => {
+          searchHydrateInFlightRef.current.delete(pidUpper);
+        });
+    },
+    [mergeSculpturesPreservingVoxels, upsertParcelInState, viewMode]
+  );
+
+  function focusLandForSculpture(sc, options = {}) {
     if (!sc) return;
-    const targetPid = String(sc.parcelId || '').toUpperCase();
-    const matchedParcel = targetPid
-      ? (groupedLands.allLands || []).find(
-          (l) => String(l.parcelId || '').toUpperCase() === targetPid
-        ) ||
-        (parcels || []).find((p) => String(p.parcelId || '').toUpperCase() === targetPid) ||
-        (myLands?.parcels || []).find(
-          (p) => String(p.parcelId || '').toUpperCase() === targetPid
-        ) ||
-        null
-      : null;
+    const { hydratedParcel = null, hydratedSculptures = null } = options || {};
+    if (sc.id) {
+      setSculptures((prev) =>
+        mergeSculpturesPreservingVoxels(prev, [sc], { replaceAll: false })
+      );
+    }
+    const targetPid = String(sc.parcelId || hydratedParcel?.parcelId || '').toUpperCase();
+    const matchedParcel =
+      hydratedParcel ||
+      (targetPid
+        ? (groupedLands.allLands || []).find(
+            (l) => String(l.parcelId || '').toUpperCase() === targetPid
+          ) ||
+          (parcels || []).find((p) => String(p.parcelId || '').toUpperCase() === targetPid) ||
+          (myLands?.parcels || []).find(
+            (p) => String(p.parcelId || '').toUpperCase() === targetPid
+          ) ||
+          null
+        : null);
 
     const resolvedParcelId = matchedParcel?.parcelId || sc.parcelId || '';
     if (resolvedParcelId) {
       updateSelectedLandParcelId(resolvedParcelId);
+      hydrateLandForMapPreview(resolvedParcelId, {
+        initialParcel: matchedParcel,
+        initialSculptures: hydratedSculptures,
+        focusSculpture: sc
+      });
     }
 
+    const stageSize = getMapStageViewportSize();
     const vol = matchedParcel ? resolveParcelVolume(matchedParcel) : null;
     const objFit = computeSculptureIsometricCameraFit(sc, vol, {
-      viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 900,
-      viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 600
+      viewportWidth: stageSize.width,
+      viewportHeight: stageSize.height,
+      topInsetPx: 88,
+      bottomInsetPx: 52
     });
     const parcelCoords = matchedParcel ? resolveLandCoords(matchedParcel) : null;
     let focusLat = objFit?.center?.[1] ?? parcelCoords?.lat;
@@ -1795,8 +2008,8 @@ export default function DesktopHub({
 
     if (isRealGeoCoord(focusLat, focusLng)) {
       const zoom = objFit?.zoom ?? computeLandFocusZoom(matchedParcel);
-      const pitch = objFit?.pitch ?? 55;
-      const bearing = objFit?.bearing ?? -45;
+      const pitch = viewMode === '2d' ? 0 : (objFit?.pitch ?? 55);
+      const bearing = viewMode === '2d' ? 0 : (objFit?.bearing ?? -45);
       setMapFocusTarget({
         lat: focusLat,
         lng: focusLng,
@@ -1805,6 +2018,7 @@ export default function DesktopHub({
         bearing,
         parcelId: resolvedParcelId,
         sculptureId: sc.id || '',
+        volume: vol || null,
         ts: Date.now()
       });
       setMapViewport((prev) => ({
@@ -2323,15 +2537,23 @@ export default function DesktopHub({
     setDrawMode(false);
   }
 
-  function focusLandOnMap(land) {
+  function focusLandOnMap(land, options = {}) {
     if (!land?.parcelId) return;
+    const { hydratedSculptures = null } = options || {};
     updateSelectedLandParcelId(land.parcelId);
+    hydrateLandForMapPreview(land.parcelId, {
+      initialParcel: land,
+      initialSculptures: hydratedSculptures
+    });
+    const stageSize = getMapStageViewportSize();
     const vol = resolveParcelVolume(land);
     const isoFit = vol
       ? computeIsometricCameraFit(vol, {
-          viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 900,
-          viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 600,
-          viewMode: 'isometric'
+          viewportWidth: stageSize.width,
+          viewportHeight: stageSize.height,
+          viewMode: viewMode === '2d' ? 'topdown' : 'isometric',
+          topInsetPx: 88,
+          bottomInsetPx: 52
         })
       : null;
     const coords = resolveLandCoords(land);
@@ -2339,8 +2561,8 @@ export default function DesktopHub({
     const targetLng = isoFit?.center?.[0] ?? coords?.lng;
     if (isRealGeoCoord(targetLat, targetLng)) {
       const zoom = isoFit?.zoom ?? computeLandFocusZoom(land);
-      const pitch = isoFit?.pitch ?? 55;
-      const bearing = isoFit?.bearing ?? -45;
+      const pitch = viewMode === '2d' ? 0 : (isoFit?.pitch ?? 55);
+      const bearing = viewMode === '2d' ? 0 : (isoFit?.bearing ?? -45);
       setMapFocusTarget({
         lat: targetLat,
         lng: targetLng,
@@ -2348,6 +2570,7 @@ export default function DesktopHub({
         pitch,
         bearing,
         parcelId: land.parcelId,
+        volume: vol || null,
         ts: Date.now()
       });
       setMapViewport((prev) => ({
@@ -4894,7 +5117,7 @@ export default function DesktopHub({
           data-sidebar-minimized={sidebarMinimized ? 'true' : 'false'}
           data-sidebar-expanded={sidebarExpanded ? 'true' : 'false'}
         >
-          <div className="desktop-map-stage">
+          <div className="desktop-map-stage" ref={mapStageRef}>
             <MapView3D
               sculptures={mapViewSculptures}
               parcels={parcels}
@@ -4967,11 +5190,11 @@ export default function DesktopHub({
               pendingActionSlowId={previewApprovalSlowId}
               onSelectParcel={handleLandNameActivate}
               onOpenLandPreview={openLandShowcase}
-              onNavigateParcel={focusLandOnMap}
-              onNavigateSculpture={(sc) => {
+              onNavigateParcel={(land, opts) => focusLandOnMap(land, opts)}
+              onNavigateSculpture={(sc, opts) => {
                 if (!sc) return;
                 setLastSculpture(sc);
-                focusLandForSculpture(sc);
+                focusLandForSculpture(sc, opts);
               }}
               onAddDraftRectangle={handleAddDraftRectangle}
               onSelectDraft={(id) => {
