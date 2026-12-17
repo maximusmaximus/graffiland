@@ -1738,6 +1738,183 @@ export function computeCameraAlignedDraftBox({
 }
 
 /**
+ * Computes Stage 1 (Edge Draw) geometry from the user's bottom-left anchor point `A`
+ * to the dragged endpoint `B`, clamping edge length cleanly to platform limits.
+ */
+export function computeEdgeLinePreview({
+  startLat,
+  startLng,
+  endLat,
+  endLng,
+  limits = LAND_VOLUME_LIMITS
+}) {
+  const sLat = Number(startLat);
+  const sLng = Number(startLng);
+  const eLat = Number(endLat);
+  const eLng = Number(endLng);
+  const midLat = (sLat + eLat) / 2;
+  const mPerDegLng = metersPerDegLngAtLat(midLat);
+  const dEast = (eLng - sLng) * mPerDegLng;
+  const dNorth = (eLat - sLat) * METERS_PER_DEG_LAT;
+  const rawLengthMeters = Math.hypot(dEast, dNorth);
+  const bearingDeg =
+    rawLengthMeters > 1e-6
+      ? Number(normalizeRotationDeg((Math.atan2(dEast, dNorth) * 180) / Math.PI).toFixed(1))
+      : 0;
+  const alphaRad = (bearingDeg * Math.PI) / 180;
+  const uEast = Math.sin(alphaRad);
+  const uNorth = Math.cos(alphaRad);
+  const minEdgeMeters = Math.max(Number(limits.minWidthMeters || 3), Number(limits.minDepthMeters || 3));
+  const maxEdgeMeters = Math.min(Number(limits.maxWidthMeters || 200), Number(limits.maxDepthMeters || 200));
+  const lengthMeters = Number(
+    Math.max(minEdgeMeters, Math.min(maxEdgeMeters, rawLengthMeters)).toFixed(1)
+  );
+  const hitLimit = rawLengthMeters >= maxEdgeMeters;
+  const clampedEndLng = Number((sLng + (uEast * lengthMeters) / mPerDegLng).toFixed(7));
+  const clampedEndLat = Number((sLat + (uNorth * lengthMeters) / METERS_PER_DEG_LAT).toFixed(7));
+
+  return {
+    startLat: Number(sLat.toFixed(7)),
+    startLng: Number(sLng.toFixed(7)),
+    endLat: clampedEndLat,
+    endLng: clampedEndLng,
+    lengthMeters,
+    rawLengthMeters: Number(rawLengthMeters.toFixed(1)),
+    bearingDeg,
+    hitLimit
+  };
+}
+
+/**
+ * Computes Stage 2 (Width Sweep) oriented 3D land footprint from:
+ * - Bottom-left corner anchor `A` (`startLat`, `startLng`)
+ * - Edge endpoint `B` (`edgeEndLat`, `edgeEndLng`) defining the orientation & first side length
+ * - Sweep cursor `C` (`sweepLat`, `sweepLng`) defining the perpendicular width and side to open toward.
+ *
+ * Point `A` is ALWAYS preserved as the oriented box's SW (bottom-left) corner (`corners[3]`):
+ * - Sweeping right (clockwise of A->B): A->B is the left edge (`SW->NW`), `rotationDeg = bearing(A->B)`
+ * - Sweeping left/up (counter-clockwise of A->B): A->B is the bottom edge (`SW->SE`), `rotationDeg = bearing(A->B) - 90°`
+ */
+export function computeEdgeSweptDraftBox({
+  startLat,
+  startLng,
+  edgeEndLat,
+  edgeEndLng,
+  sweepLat,
+  sweepLng,
+  defaultSweepSide = 1,
+  limits = LAND_VOLUME_LIMITS
+}) {
+  const edge = computeEdgeLinePreview({
+    startLat,
+    startLng,
+    endLat: edgeEndLat,
+    endLng: edgeEndLng,
+    limits
+  });
+  const sLat = edge.startLat;
+  const sLng = edge.startLng;
+  const cLat = Number.isFinite(Number(sweepLat)) ? Number(sweepLat) : edge.endLat;
+  const cLng = Number.isFinite(Number(sweepLng)) ? Number(sweepLng) : edge.endLng;
+
+  const refLat = (sLat + edge.endLat + cLat) / 3;
+  const mPerDegLng = metersPerDegLngAtLat(refLat);
+  const alphaDeg = edge.bearingDeg;
+  const alphaRad = (alphaDeg * Math.PI) / 180;
+  // Unit vector perpendicular to the right (90° clockwise) of A -> B
+  const rEast = Math.cos(alphaRad);
+  const rNorth = -Math.sin(alphaRad);
+
+  const cEast = (cLng - sLng) * mPerDegLng;
+  const cNorth = (cLat - sLat) * METERS_PER_DEG_LAT;
+  const signedPerp = cEast * rEast + cNorth * rNorth;
+  const sweepSide =
+    Math.abs(signedPerp) < 0.25 ? (defaultSweepSide >= 0 ? 1 : -1) : signedPerp >= 0 ? 1 : -1;
+  const rawSweepMeters = Math.abs(signedPerp);
+
+  const maxArea = Number(limits.maxFootprintAreaSqM || 5000);
+  const maxPerpFromArea = Math.floor((maxArea / Math.max(1, edge.lengthMeters)) * 10) / 10;
+
+  let rotationDeg;
+  let widthMeters;
+  let depthMeters;
+  let hitLimit = edge.hitLimit;
+
+  if (sweepSide >= 0) {
+    // Sweeping right of A->B: A->B is left side (depth along +Y), sweep is width along +X
+    rotationDeg = Number(normalizeRotationDeg(alphaDeg).toFixed(1));
+    depthMeters = Number(
+      Math.max(limits.minDepthMeters, Math.min(limits.maxDepthMeters, edge.lengthMeters)).toFixed(1)
+    );
+    const maxW = Math.min(limits.maxWidthMeters, maxPerpFromArea);
+    const targetW = rawSweepMeters < 0.25 ? Math.min(maxW, Math.max(limits.minWidthMeters, 6)) : rawSweepMeters;
+    widthMeters = Number(Math.max(limits.minWidthMeters, Math.min(maxW, targetW)).toFixed(1));
+    if (rawSweepMeters >= maxW) hitLimit = true;
+    while (widthMeters * depthMeters > maxArea && widthMeters > limits.minWidthMeters) {
+      widthMeters = Number((widthMeters - 0.1).toFixed(1));
+      hitLimit = true;
+    }
+  } else {
+    // Sweeping left/up of A->B: A->B is bottom side (width along +X), sweep is depth along +Y
+    rotationDeg = Number(normalizeRotationDeg(alphaDeg - 90).toFixed(1));
+    widthMeters = Number(
+      Math.max(limits.minWidthMeters, Math.min(limits.maxWidthMeters, edge.lengthMeters)).toFixed(1)
+    );
+    const maxD = Math.min(limits.maxDepthMeters, maxPerpFromArea);
+    const targetD = rawSweepMeters < 0.25 ? Math.min(maxD, Math.max(limits.minDepthMeters, 6)) : rawSweepMeters;
+    depthMeters = Number(Math.max(limits.minDepthMeters, Math.min(maxD, targetD)).toFixed(1));
+    if (rawSweepMeters >= maxD) hitLimit = true;
+    while (widthMeters * depthMeters > maxArea && depthMeters > limits.minDepthMeters) {
+      depthMeters = Number((depthMeters - 0.1).toFixed(1));
+      hitLimit = true;
+    }
+  }
+
+  // Since A is ALWAYS local SW corner (-width/2, -depth/2), center is ALWAYS (+width/2, +depth/2) in local frame
+  const rotRad = (rotationDeg * Math.PI) / 180;
+  const cosR = Math.cos(rotRad);
+  const sinR = Math.sin(rotRad);
+  const halfW = widthMeters / 2;
+  const halfD = depthMeters / 2;
+  const centerEastM = halfW * cosR + halfD * sinR;
+  const centerNorthM = -halfW * sinR + halfD * cosR;
+  const centerLng = Number((sLng + centerEastM / mPerDegLng).toFixed(7));
+  const centerLat = Number((sLat + centerNorthM / METERS_PER_DEG_LAT).toFixed(7));
+
+  const heightMeters = limits.defaultHeightMeters;
+  const footprintAreaSqM = Number((widthMeters * depthMeters).toFixed(2));
+  const { corners, ring } = computeOrientedFootprintLngLat({
+    lat: centerLat,
+    lng: centerLng,
+    widthMeters,
+    depthMeters,
+    rotationDeg
+  });
+
+  return {
+    centerLat,
+    centerLng,
+    widthMeters,
+    depthMeters,
+    heightMeters,
+    baseAltitudeM: 0,
+    rotationDeg,
+    footprintAreaSqM,
+    hitLimit,
+    corners,
+    ring,
+    anchorEdge: {
+      startLat: sLat,
+      startLng: sLng,
+      endLat: edge.endLat,
+      endLng: edge.endLng,
+      bearingDeg: edge.bearingDeg,
+      sweepSide
+    }
+  };
+}
+
+/**
  * Scales a parcel footprint proportionally (preserving aspect ratio) along [0..1]
  * between its minimum legal size and maximum legal footprint (maxWidth/maxDepth/maxFootprintAreaSqM),
  * while clamping heightMeters so 3D volume stays within maxVolumeCubicM.
