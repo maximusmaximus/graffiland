@@ -18,7 +18,12 @@ import {
   validateProfileImage,
   validateUsername
 } from '../../../shared/profileRules.mjs';
-import { api, resolveApiUrl } from '../utils/api.js';
+import {
+  api,
+  isTemporaryRetryableError,
+  resolveApiUrl,
+  sanitizeApiErrorMessage
+} from '../utils/api.js';
 import { getSculptureChainLinks } from '../utils/chainLinks.js';
 import { buildSculptureShareUrl, copyToClipboard } from '../utils/clipboard.js';
 import { openShareHub } from '../utils/shareHistory.js';
@@ -78,6 +83,110 @@ function formatMonthYear(iso) {
   const ms = Date.parse(String(iso));
   if (!Number.isFinite(ms)) return '';
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+}
+
+const PROFILE_AUTO_REFRESH_DELAYS_MS = [2000, 3000, 4500, 6000];
+
+function buildLocalOwnerFallbackData(curUser, origin = '', pathname = '/') {
+  if (!curUser?.id) return null;
+  const username = String(curUser.username || '').trim();
+  const userNumber = Number(curUser.userNumber || curUser.user_number || 0) || 1;
+  const isProfilePublic = curUser.profilePublic !== false;
+  const avatarImage = String(curUser.avatarImage || curUser.picture || '');
+  const headerImage = String(curUser.headerImage || '');
+  return {
+    isPrivate: false,
+    partialProfileRefresh: true,
+    user: curUser,
+    profile: {
+      id: String(curUser.id),
+      userNumber,
+      userNumberLabel: formatUserNumber(userNumber),
+      username,
+      displayName: username ? `@${username}` : `Creator ${formatUserNumber(userNumber)}`,
+      bio: String(curUser.bio || ''),
+      picture: avatarImage,
+      avatarImage,
+      headerImage,
+      walletAddress: String(curUser.customPayoutAddress || curUser.walletAddress || ''),
+      accountType: String(curUser.id).startsWith('agent:') ? 'agent' : 'human',
+      joinedAt: String(curUser.createdAt || ''),
+      profilePublic: isProfilePublic,
+      showAgentNames: Boolean(curUser.showAgentNames),
+      ...(curUser.email ? { email: String(curUser.email) } : {}),
+      isPrivate: false,
+      profileUrl:
+        username && isProfilePublic
+          ? buildPublicProfileUrl({ origin, pathname, username })
+          : ''
+    },
+    stats: {
+      landCount: 0,
+      contributedLandCount: 0,
+      starredLandCount: 0,
+      sculptureCount: 0,
+      activeListingCount: 0,
+      questCount: 0,
+      landsVisitedIrl: 0,
+      actionCount: 0,
+      snapshotCount: 0,
+      totalBlocks: 0,
+      awakenedLands: 0,
+      totalXp: 0
+    },
+    triedFeatureIds: [],
+    lands: [],
+    contributedLands: [],
+    starredLands: [],
+    sculptures: [],
+    listings: [],
+    quests: [],
+    actions: [],
+    snapshots: [],
+    snapshotStatus: null
+  };
+}
+
+function mergeProfileRefreshPayload(prev, next) {
+  if (!next) return prev;
+  if (
+    !next.partialProfileRefresh ||
+    !prev?.profile?.id ||
+    String(prev.profile.id) !== String(next?.profile?.id || '')
+  ) {
+    return next;
+  }
+  const hasPrevRichData =
+    (prev.lands?.length || 0) > 0 ||
+    (prev.sculptures?.length || 0) > 0 ||
+    (prev.actions?.length || 0) > 0 ||
+    (prev.snapshots?.length || 0) > 0 ||
+    Number(prev.stats?.landCount || 0) > 0 ||
+    Number(prev.stats?.sculptureCount || 0) > 0;
+  if (!hasPrevRichData) return next;
+  return {
+    ...prev,
+    ...next,
+    profile: { ...(prev.profile || {}), ...(next.profile || {}) },
+    lands: (next.lands?.length || 0) > 0 ? next.lands : prev.lands || [],
+    contributedLands:
+      (next.contributedLands?.length || 0) > 0
+        ? next.contributedLands
+        : prev.contributedLands || [],
+    starredLands:
+      (next.starredLands?.length || 0) > 0 ? next.starredLands : prev.starredLands || [],
+    sculptures: (next.sculptures?.length || 0) > 0 ? next.sculptures : prev.sculptures || [],
+    listings: (next.listings?.length || 0) > 0 ? next.listings : prev.listings || [],
+    quests: (next.quests?.length || 0) > 0 ? next.quests : prev.quests || [],
+    actions: (next.actions?.length || 0) > 0 ? next.actions : prev.actions || [],
+    snapshots: (next.snapshots?.length || 0) > 0 ? next.snapshots : prev.snapshots || [],
+    snapshotStatus: next.snapshotStatus || prev.snapshotStatus || null,
+    triedFeatureIds:
+      (next.triedFeatureIds?.length || 0) > 0
+        ? next.triedFeatureIds
+        : prev.triedFeatureIds || [],
+    stats: prev.stats || next.stats
+  };
 }
 
 export default function ProfileModal({
@@ -387,7 +496,10 @@ export default function ProfileModal({
         setStarredSearchResults([]);
         onShowHint?.(`★ Starred ${res?.item?.displayName || cleanId}`);
       } catch (err) {
-        setStarredError(err?.message || `Could not star ${cleanId}.`);
+        setStarredError(
+          sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+            `Could not star ${cleanId}.`
+        );
       } finally {
         setStarredBusyId('');
       }
@@ -418,7 +530,10 @@ export default function ProfileModal({
         setEditingStarParcelId('');
         setEditingStarNote('');
       } catch (err) {
-        setStarredError(err?.message || 'Could not update bookmark note.');
+        setStarredError(
+          sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+            'Could not update bookmark note.'
+        );
       } finally {
         setStarredBusyId('');
       }
@@ -449,7 +564,10 @@ export default function ProfileModal({
         }
         onShowHint?.(`Removed ${label || cleanId} from Starred Lands`);
       } catch (err) {
-        setStarredError(err?.message || `Could not unstar ${label || cleanId}.`);
+        setStarredError(
+          sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+            `Could not unstar ${label || cleanId}.`
+        );
       } finally {
         setStarredBusyId('');
       }
@@ -670,62 +788,180 @@ export default function ProfileModal({
     );
   }, [isOwner, localActions, actions]);
 
-  const loadProfile = useCallback(async () => {
-    if (!targetHandle) {
-      setLoading(false);
-      setLoadError('No profile specified.');
-      return;
-    }
-    setLoading(true);
-    setLoadError('');
-    try {
-      const curUser = userRef.current;
-      const fetcher =
-        fetchProfileFn ||
-        ((id) =>
-          curUser?.id &&
-          (id === curUser.id ||
-            id.toLowerCase() === String(curUser.username || '').toLowerCase())
-            ? api.getMyProfile()
-            : api.getPublicProfile(id));
-      const res = await fetcher(targetHandle);
-      setData(res);
-      const isSelfLoaded = Boolean(
-        curUser?.id && res?.profile?.id && String(curUser.id) === String(res.profile.id)
-      );
-      setUsernameInput(
-        String(res?.profile?.username || (isSelfLoaded ? curUser?.username || '' : ''))
-      );
-      setBioInput(
-        res?.profile?.bio !== undefined
-          ? String(res.profile.bio)
-          : isSelfLoaded
-          ? String(curUser?.bio || '')
-          : ''
-      );
-      setAvatarInput(
-        String(res?.profile?.avatarImage || (isSelfLoaded ? curUser?.avatarImage || '' : ''))
-      );
-      setHeaderInput(
-        String(res?.profile?.headerImage || (isSelfLoaded ? curUser?.headerImage || '' : ''))
-      );
-      setUsernameDirty(false);
-      setBioDirty(false);
-      setAvatarDirty(false);
-      setHeaderDirty(false);
-      setMediaError('');
-      if (
-        (res?.lands?.length || 0) === 0 &&
-        (res?.sculptures?.length || 0) > 0
-      ) {
-        setActiveTab('sculptures');
+  const autoRefreshTimerRef = useRef(null);
+  const mountedRef = useRef(true);
+  const dataRef = useRef(null);
+  dataRef.current = data;
+  const dirtyFlagsRef = useRef({
+    usernameDirty: false,
+    bioDirty: false,
+    avatarDirty: false,
+    headerDirty: false
+  });
+  dirtyFlagsRef.current = { usernameDirty, bioDirty, avatarDirty, headerDirty };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (autoRefreshTimerRef.current) {
+        clearTimeout(autoRefreshTimerRef.current);
+        autoRefreshTimerRef.current = null;
       }
-    } catch (err) {
-      setLoadError(err?.message || 'Could not load profile.');
-    } finally {
-      setLoading(false);
-    }
-  }, [targetHandle, fetchProfileFn]);
+    };
+  }, []);
+
+  const loadProfile = useCallback(
+    async ({ silent = false, retryAttempt = 0 } = {}) => {
+      if (autoRefreshTimerRef.current) {
+        clearTimeout(autoRefreshTimerRef.current);
+        autoRefreshTimerRef.current = null;
+      }
+      if (!targetHandle) {
+        setLoading(false);
+        setLoadError('No profile specified.');
+        return;
+      }
+      if (!silent) {
+        setLoading(true);
+        setLoadError('');
+      }
+      let keepLoadingForRetry = false;
+      try {
+        const curUser = userRef.current;
+        const fetcher =
+          fetchProfileFn ||
+          ((id) =>
+            curUser?.id &&
+            (id === curUser.id ||
+              id.toLowerCase() === String(curUser.username || '').toLowerCase())
+              ? api.getMyProfile()
+              : api.getPublicProfile(id));
+        const res = await fetcher(targetHandle);
+        if (!mountedRef.current) return;
+        setData((prev) => mergeProfileRefreshPayload(prev, res));
+        setLoadError('');
+        const isSelfLoaded = Boolean(
+          curUser?.id && res?.profile?.id && String(curUser.id) === String(res.profile.id)
+        );
+        const dirty = dirtyFlagsRef.current;
+        if (!silent || !dirty.usernameDirty) {
+          setUsernameInput(
+            String(res?.profile?.username || (isSelfLoaded ? curUser?.username || '' : ''))
+          );
+          if (!silent) setUsernameDirty(false);
+        }
+        if (!silent || !dirty.bioDirty) {
+          setBioInput(
+            res?.profile?.bio !== undefined
+              ? String(res.profile.bio)
+              : isSelfLoaded
+                ? String(curUser?.bio || '')
+                : ''
+          );
+          if (!silent) setBioDirty(false);
+        }
+        if (!silent || !dirty.avatarDirty) {
+          setAvatarInput(
+            String(res?.profile?.avatarImage || (isSelfLoaded ? curUser?.avatarImage || '' : ''))
+          );
+          if (!silent) setAvatarDirty(false);
+        }
+        if (!silent || !dirty.headerDirty) {
+          setHeaderInput(
+            String(res?.profile?.headerImage || (isSelfLoaded ? curUser?.headerImage || '' : ''))
+          );
+          if (!silent) setHeaderDirty(false);
+        }
+        if (!silent) setMediaError('');
+        if (
+          !silent &&
+          (res?.lands?.length || 0) === 0 &&
+          (res?.sculptures?.length || 0) > 0
+        ) {
+          setActiveTab('sculptures');
+        }
+        // If server returned an immediate partial profile while concurrent land writes were busy,
+        // silently auto-refresh full lands & stats once the land update settles.
+        if (res?.partialProfileRefresh && retryAttempt < PROFILE_AUTO_REFRESH_DELAYS_MS.length) {
+          const waitMs = PROFILE_AUTO_REFRESH_DELAYS_MS[retryAttempt] || 3000;
+          autoRefreshTimerRef.current = setTimeout(() => {
+            if (mountedRef.current) {
+              loadProfile({ silent: true, retryAttempt: retryAttempt + 1 });
+            }
+          }, waitMs);
+        }
+      } catch (err) {
+        if (!mountedRef.current) return;
+        const isTransient =
+          isTemporaryRetryableError(err) ||
+          Number(err?.status || err?.statusCode || 0) === 503;
+        const curUser = userRef.current;
+        const isSelfTarget = Boolean(
+          curUser?.id &&
+            (!targetHandle ||
+              String(targetHandle) === String(curUser.id) ||
+              String(targetHandle).replace(/^@+/, '').toLowerCase() ===
+                String(curUser.username || '').toLowerCase())
+        );
+        if (isTransient) {
+          if (isSelfTarget && curUser?.id) {
+            // Keep the signed-in user's profile immediately open & editable while lands update,
+            // and silently refresh full stats in the background without showing any error banner.
+            const curOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+            const curPathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+            setData(
+              (prev) => prev || buildLocalOwnerFallbackData(curUser, curOrigin, curPathname)
+            );
+            setLoadError('');
+            if (retryAttempt < PROFILE_AUTO_REFRESH_DELAYS_MS.length) {
+              const waitMs = PROFILE_AUTO_REFRESH_DELAYS_MS[retryAttempt] || 3000;
+              autoRefreshTimerRef.current = setTimeout(() => {
+                if (mountedRef.current) {
+                  loadProfile({ silent: true, retryAttempt: retryAttempt + 1 });
+                }
+              }, waitMs);
+            }
+          } else if (dataRef.current) {
+            setLoadError('');
+            if (retryAttempt < PROFILE_AUTO_REFRESH_DELAYS_MS.length) {
+              const waitMs = PROFILE_AUTO_REFRESH_DELAYS_MS[retryAttempt] || 3000;
+              autoRefreshTimerRef.current = setTimeout(() => {
+                if (mountedRef.current) {
+                  loadProfile({ silent: true, retryAttempt: retryAttempt + 1 });
+                }
+              }, waitMs);
+            }
+          } else if (retryAttempt < PROFILE_AUTO_REFRESH_DELAYS_MS.length) {
+            // Keep the friendly SprayCan loader active while silently retrying for the user
+            keepLoadingForRetry = true;
+            setLoadError('');
+            const waitMs = PROFILE_AUTO_REFRESH_DELAYS_MS[retryAttempt] || 2500;
+            autoRefreshTimerRef.current = setTimeout(() => {
+              if (mountedRef.current) {
+                loadProfile({ silent: false, retryAttempt: retryAttempt + 1 });
+              }
+            }, waitMs);
+          } else {
+            setLoadError(
+              sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 503, err?.data?.code) ||
+                'Could not load profile right now.'
+            );
+          }
+        } else if (!silent) {
+          setLoadError(
+            sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+              'Could not load profile.'
+          );
+        }
+      } finally {
+        if (mountedRef.current && !silent && !keepLoadingForRetry) {
+          setLoading(false);
+        }
+      }
+    },
+    [targetHandle, fetchProfileFn]
+  );
 
   useEffect(() => {
     loadProfile();
@@ -804,7 +1040,12 @@ export default function ProfileModal({
         setAvailability({
           state: 'error',
           username: localUsernameValidation.username,
-          message: err?.message || 'Unable to verify availability.'
+          message:
+            sanitizeApiErrorMessage(
+              err?.message,
+              err?.status || err?.statusCode || 0,
+              err?.data?.code
+            ) || 'Unable to verify availability.'
         });
       }
     }, 200);
@@ -883,6 +1124,25 @@ export default function ProfileModal({
     return buildPublicProfileUrl({ origin, pathname, username: profile.username });
   }, [origin, pathname, profile?.username, isProfilePublic]);
 
+  async function runProfileSaveWithAutoRetry(saver, payload) {
+    const delays = saveProfileFn ? [120, 240] : [1500, 2500];
+    let attempt = 0;
+    while (true) {
+      try {
+        return await saver(payload);
+      } catch (err) {
+        const isTransient =
+          isTemporaryRetryableError(err) ||
+          Number(err?.status || err?.statusCode || 0) === 503;
+        if (!isTransient || attempt >= delays.length) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+        attempt += 1;
+      }
+    }
+  }
+
   async function handleTogglePublicProfile() {
     if (!isOwner || privacyBusy) return;
     const nextPublic = !isProfilePublic;
@@ -890,12 +1150,17 @@ export default function ProfileModal({
     setSaveError('');
     try {
       const saver = saveProfileFn || ((payload) => api.updateProfile(payload));
-      const res = await saver({ profilePublic: nextPublic });
+      const res = await runProfileSaveWithAutoRetry(saver, { profilePublic: nextPublic });
       if (res?.user) {
         onUserUpdate?.(res.user);
       }
       if (res?.profile) {
-        setData(res);
+        setData((prev) => mergeProfileRefreshPayload(prev, res));
+        if (res?.partialProfileRefresh) {
+          autoRefreshTimerRef.current = setTimeout(() => {
+            if (mountedRef.current) loadProfile({ silent: true, retryAttempt: 0 });
+          }, 2000);
+        }
       } else {
         setData((prev) =>
           prev
@@ -925,7 +1190,10 @@ export default function ProfileModal({
       setSaveNotice(msg);
       notifySettingsSaved(msg);
     } catch (err) {
-      setSaveError(err?.message || 'Could not update public profile setting.');
+      setSaveError(
+        sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+          'Could not update public profile setting.'
+      );
     } finally {
       setPrivacyBusy(false);
     }
@@ -938,12 +1206,17 @@ export default function ProfileModal({
     setSaveError('');
     try {
       const saver = saveProfileFn || ((payload) => api.updateProfile(payload));
-      const res = await saver({ showAgentNames: nextShow });
+      const res = await runProfileSaveWithAutoRetry(saver, { showAgentNames: nextShow });
       if (res?.user) {
         onUserUpdate?.(res.user);
       }
       if (res?.profile) {
-        setData(res);
+        setData((prev) => mergeProfileRefreshPayload(prev, res));
+        if (res?.partialProfileRefresh) {
+          autoRefreshTimerRef.current = setTimeout(() => {
+            if (mountedRef.current) loadProfile({ silent: true, retryAttempt: 0 });
+          }, 2000);
+        }
       } else {
         setData((prev) =>
           prev
@@ -970,7 +1243,10 @@ export default function ProfileModal({
       setSaveNotice(msg);
       notifySettingsSaved(msg);
     } catch (err) {
-      setSaveError(err?.message || 'Could not update AI agent name setting.');
+      setSaveError(
+        sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+          'Could not update AI agent name setting.'
+      );
     } finally {
       setAgentNamePrefBusy(false);
     }
@@ -1124,18 +1400,23 @@ export default function ProfileModal({
       if (headerDirty) {
         payload.headerImage = localHeaderValidation.value;
       }
-      const res = await saver(payload);
+      const res = await runProfileSaveWithAutoRetry(saver, payload);
       if (res?.user) {
         onUserUpdate?.(res.user);
       }
       if (res?.profile) {
-        setData(res);
+        setData((prev) => mergeProfileRefreshPayload(prev, res));
         setUsernameInput(res.profile.username || localUsernameValidation.username);
         setBioInput(res.profile.bio !== undefined ? String(res.profile.bio) : localBioValidation.bio);
         setAvatarInput(res.profile.avatarImage || '');
         setHeaderInput(res.profile.headerImage || '');
+        if (res?.partialProfileRefresh) {
+          autoRefreshTimerRef.current = setTimeout(() => {
+            if (mountedRef.current) loadProfile({ silent: true, retryAttempt: 0 });
+          }, 2000);
+        }
       } else {
-        await loadProfile();
+        await loadProfile({ silent: true });
       }
       setUsernameDirty(false);
       setBioDirty(false);
@@ -1164,7 +1445,9 @@ export default function ProfileModal({
       }
       setTimeout(() => setSaveNotice(''), 2500);
     } catch (err) {
-      const msg = err?.message || 'Failed to save profile.';
+      const msg =
+        sanitizeApiErrorMessage(err?.message, err?.status || err?.statusCode || 0, err?.data?.code) ||
+        'Failed to save profile.';
       setSaveError(msg);
       if (/taken/i.test(msg)) {
         setAvailability({
@@ -1521,8 +1804,22 @@ export default function ProfileModal({
         </div>
 
         {loading ? (
-          <div className="card" style={{ padding: 18, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
-            Loading public profile...
+          <div
+            className="card"
+            style={{
+              padding: 24,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: 'var(--muted)',
+              fontSize: 13
+            }}
+          >
+            <SprayCanPendingLoader
+              size={30}
+              label="Loading profile…"
+              testId="profile-loading-spray-loader"
+            />
           </div>
         ) : loadError || !profile ? (
           <div className="card" style={{ padding: 16, textAlign: 'center', color: '#fda4af', fontSize: 13 }}>
