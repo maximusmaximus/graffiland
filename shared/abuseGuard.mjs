@@ -1490,6 +1490,7 @@ async function evaluateSingleActorGuard(
     level,
     strikes: effectiveStrikes,
     trust,
+    minSpacingSec: effectiveMinSpacingSec,
     remainingBurst: Math.max(0, burstLimit - burstRes.count),
     remainingSustained: Math.max(0, sustainedLimit - sustainedRes.count),
     rollbackContext: {

@@ -4295,7 +4295,7 @@ export default {
           maxRequests: 100
         });
         const body = await request.json().catch(() => ({}));
-        await guardWorkerWrite('land_create', {
+        const guardRes = await guardWorkerWrite('land_create', {
           user,
           duplicatePayload: [
             String(body?.customName || ''),
@@ -4315,7 +4315,12 @@ export default {
           txHash: body?.txHash || '',
           chainCfg: cfg
         });
-        return jsonResponse(out, 201, request);
+        const nextMintSpacingSec = Math.max(0, Number(guardRes?.minSpacingSec || 0));
+        return jsonResponse(
+          nextMintSpacingSec > 0 ? { ...out, nextMintSpacingSec } : out,
+          201,
+          request
+        );
       } catch (err) {
         return workerWriteError(err, 'Land claim failed', { user, scope: 'land_create' });
       }

@@ -19846,6 +19846,18 @@ button.profile-stat-box.is-interactive.is-active-tab .profile-stat-lbl {
   line-height: 1.45;
 }
 
+.land-cooldown-alert-card.is-auto-resuming {
+  border-color: rgba(0, 245, 212, 0.58);
+  background: linear-gradient(180deg, rgba(13, 74, 72, 0.36), rgba(15, 23, 42, 0.94));
+}
+
+.land-cooldown-timer-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .land-cooldown-timer-pill {
   align-self: flex-start;
   padding: 4px 10px;
@@ -19857,10 +19869,36 @@ button.profile-stat-box.is-interactive.is-active-tab .profile-stat-lbl {
   border: 1px solid rgba(251, 191, 36, 0.52);
 }
 
+.land-cooldown-timer-pill.is-auto-minting {
+  color: #ccfbf1;
+  background: rgba(0, 245, 212, 0.16);
+  border-color: rgba(0, 245, 212, 0.58);
+  box-shadow: 0 0 12px rgba(0, 245, 212, 0.18);
+}
+
 .land-cooldown-timer-pill.is-ready {
   color: #d1fae5;
   background: rgba(16, 185, 129, 0.2);
   border-color: rgba(52, 211, 153, 0.52);
+}
+
+.land-cooldown-pause-btn {
+  border: 1px solid rgba(248, 250, 252, 0.2);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.land-cooldown-pause-btn:hover {
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #fef3c7;
+}
+
+.land-batch-auto-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .land-cooldown-slots-note {
