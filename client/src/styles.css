@@ -6981,6 +6981,40 @@ html.publish-modal-open .webgl-overlay {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23040a14' stroke-width='4.5'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%2300f5d4' stroke-width='2.4'/%3E%3Cpath d='M16 2v7M16 23v7M2 16h7M23 16h7' stroke='%23040a14' stroke-width='4.2' stroke-linecap='round'/%3E%3Cpath d='M16 2v7M16 23v7M2 16h7M23 16h7' stroke='%2300f5d4' stroke-width='2.2' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='2.6' fill='%23ffd166' stroke='%23040a14' stroke-width='1.2'/%3E%3C/svg%3E") 16 16, crosshair !important;
 }
 
+/* Universal Spacebar Hand-Pan cursor & pass-through across all 2D & 3D maps */
+.is-space-pan-ready,
+.is-space-pan-ready canvas,
+.is-space-pan-ready .maplibregl-canvas-container,
+.is-space-pan-ready .maplibregl-canvas,
+.is-space-pan-ready .leaflet-container,
+.is-space-pan-ready .leaflet-grab,
+.is-space-pan-ready .leaflet-interactive,
+.map-container.is-draw-mode.is-space-pan-ready,
+.map-container.is-draw-mode.is-space-pan-ready canvas {
+  cursor: grab !important;
+}
+
+.is-space-pan-dragging,
+.is-space-pan-dragging canvas,
+.is-space-pan-dragging .maplibregl-canvas-container,
+.is-space-pan-dragging .maplibregl-canvas,
+.is-space-pan-dragging .leaflet-container,
+.is-space-pan-dragging .leaflet-grab,
+.is-space-pan-dragging .leaflet-dragging,
+.is-space-pan-dragging .leaflet-interactive,
+.map-container.is-draw-mode.is-space-pan-dragging,
+.map-container.is-draw-mode.is-space-pan-dragging canvas {
+  cursor: grabbing !important;
+}
+
+.is-space-pan-ready .map3d-floating-pins-layer *,
+.is-space-pan-ready .map3d-floating-artwork-layer *,
+.is-space-pan-ready .leaflet-marker-pane *,
+.is-space-pan-ready .leaflet-overlay-pane *,
+.is-space-pan-ready .land-preview-label-layer * {
+  pointer-events: none !important;
+}
+
 .map3d-draw-target-btn,
 .land-draw-target-btn {
   position: relative;

@@ -26,6 +26,7 @@ import {
   ERC721_TRANSFER_ABI
 } from '../../../shared/transferMessage.mjs';
 import { api, API_BASE, resolveApiUrl } from '../utils/api.js';
+import { registerSpacebarMapPan } from '../utils/spacebarMapPan.js';
 import {
   isLandOwnedByUser,
   isLandPubliclyAddable,
@@ -906,6 +907,12 @@ export default function SculptureModal({
 
     const overlay = L.layerGroup().addTo(map);
     miniMapOverlayRef.current = overlay;
+    const unregisterSpacePan = registerSpacebarMapPan({
+      id: 'sculpture-mini-map',
+      getContainer: () => host,
+      getMap: () => miniMapRef.current,
+      kind: 'leaflet'
+    });
 
     const timer = setTimeout(() => {
       map.invalidateSize();
@@ -926,6 +933,7 @@ export default function SculptureModal({
     return () => {
       clearTimeout(timer);
       ro?.disconnect();
+      unregisterSpacePan();
       miniMapOverlayRef.current = null;
       miniMapRef.current = null;
       map.remove();

@@ -36,6 +36,10 @@ import {
   zoomMapLibreByDelta
 } from '../utils/desktopMapPinchZoom.js';
 import {
+  isSpacePanHeld,
+  registerSpacebarMapPan
+} from '../utils/spacebarMapPan.js';
+import {
   createMapObjectWheelHandler,
   hitTestSculptureWorldAnchorAtScreenPt,
   interpolateTargetAltitude,
@@ -868,6 +872,7 @@ export default function MapView3D({
   const [activeSearchIdx, setActiveSearchIdx] = useState(-1);
   const [liveCamera, setLiveCamera] = useState({ lat: null, lng: null, zoom: null });
   const [isGizmoDragging, setIsGizmoDragging] = useState(false);
+  const [spacePanActive, setSpacePanActive] = useState(false);
   const isGizmoDraggingRef = useRef(false);
   isGizmoDraggingRef.current = isGizmoDragging;
   const searchSeqRef = useRef(0);
@@ -955,6 +960,8 @@ export default function MapView3D({
   const pendingParcelClickRef = useRef(null);
   const gizmoDragRef = useRef(null);
   const orbitDragRef = useRef(null);
+  const finishGizmoDragRef = useRef(null);
+  const finishOrbitDragRef = useRef(null);
   const shiftPanActiveRef = useRef(false);
   const draftCanvasDragModeRef = useRef('orbit');
   const jumpToSearchResultRef = useRef(null);
@@ -3255,6 +3262,35 @@ export default function MapView3D({
           userAdjustedRef.current = true;
         })
     });
+    const unregisterSpacePan = registerSpacebarMapPan({
+      id: 'map-view-3d',
+      getContainer: () => mapContainerRef.current || stageRef.current || mapHostRef.current,
+      getMap: () => mapRef.current,
+      kind: 'maplibre',
+      shouldRestoreDisabled: () =>
+        Boolean(
+          drawModeRef.current ||
+            (draftsRef.current.length > 0 && draftCanvasDragModeRef.current === 'orbit') ||
+            gizmoDragRef.current ||
+            orbitDragRef.current
+        ),
+      onSpacePanChange: (active) => {
+        setSpacePanActive(active);
+        if (active) {
+          setGizmoHint('✋ Hand Pan — drag to pan map');
+        } else {
+          setGizmoHint((prev) => (prev.startsWith('✋') ? '' : prev));
+        }
+      },
+      onPanStart: () => {
+        userAdjustedRef.current = true;
+        cancelPendingHoldDraw();
+        pendingSculptureClickRef.current = null;
+        pendingParcelClickRef.current = null;
+        if (gizmoDragRef.current) finishGizmoDragRef.current?.();
+        if (orbitDragRef.current) finishOrbitDragRef.current?.();
+      }
+    });
     const wheelStageEl = mapContainerRef.current || stageRef.current;
     const onMapObjectWheel = createMapObjectWheelHandler({
       getMap: () => mapRef.current,
@@ -3455,6 +3491,7 @@ export default function MapView3D({
       searchPinMarkerRef.current?.remove();
       searchPinMarkerRef.current = null;
       wheelStageEl?.removeEventListener?.('wheel', onMapObjectWheel, { capture: true });
+      unregisterSpacePan();
       unregisterPinchZoom();
       map.remove();
       mapRef.current = null;
@@ -3652,6 +3689,10 @@ export default function MapView3D({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    if (isSpacePanHeld()) {
+      map.dragPan.enable();
+      return;
+    }
     const shouldOrbitDrafts = draftParcels.length > 0 && draftCanvasDragMode === 'orbit';
     if (drawMode || shouldOrbitDrafts) {
       map.dragPan.disable();
@@ -5610,9 +5651,10 @@ export default function MapView3D({
     const orb = orbitDragRef.current;
     if (!orb) return;
     orbitDragRef.current = null;
-    if (orb.active && targetEl && typeof targetEl.releasePointerCapture === 'function') {
+    const captureHost = targetEl || mapContainerRef.current;
+    if (orb.active && captureHost && typeof captureHost.releasePointerCapture === 'function') {
       try {
-        targetEl.releasePointerCapture(orb.pointerId);
+        captureHost.releasePointerCapture(orb.pointerId);
       } catch {
         // ignore release errors
       }
@@ -5628,14 +5670,86 @@ export default function MapView3D({
       });
     }
     setGizmoCursor('');
-    setGizmoHint('');
+    setGizmoHint(isSpacePanHeld() ? '✋ Hand Pan — drag to pan map' : '');
     drawWireframes();
   }
+  finishOrbitDragRef.current = finishOrbitDrag;
+
+  function finishGizmoDrag(targetEl = null) {
+    const g = gizmoDragRef.current;
+    if (!g) return;
+    gizmoDragRef.current = null;
+    const captureHost = targetEl || mapContainerRef.current;
+    if (
+      g.pointerId !== undefined &&
+      g.pointerId !== null &&
+      captureHost &&
+      typeof captureHost.releasePointerCapture === 'function'
+    ) {
+      try {
+        captureHost.releasePointerCapture(g.pointerId);
+      } catch {
+        // ignore release errors
+      }
+    }
+    setIsGizmoDragging(false);
+    setActiveHandle('');
+    onDraftGestureEndRef.current?.();
+    const finishedDraftId = g.draft?.id || '';
+    const finishedDraft = (draftsRef.current || []).find((d) => d.id === finishedDraftId);
+    const committedHeight =
+      g.type === 'height' && Number.isFinite(Number(g.currentHeightMeters))
+        ? Number(g.currentHeightMeters)
+        : Number(finishedDraft?.heightMeters || g.origHeightMeters || 0);
+    if (finishedDraft || finishedDraftId) {
+      lastDraftAutoFitRef.current = {
+        id: finishedDraft?.id || finishedDraftId,
+        width: Number(finishedDraft?.widthMeters || g.startDraft?.widthMeters || 0),
+        depth: Number(finishedDraft?.depthMeters || g.startDraft?.depthMeters || 0),
+        height: committedHeight,
+        baseAlt: Number(finishedDraft?.baseAltitudeM || g.startDraft?.baseAltitudeM || 0)
+      };
+    }
+    if (mapRef.current) {
+      if (isSpacePanHeld()) {
+        mapRef.current.dragPan.enable();
+      } else if (
+        !drawModeRef.current &&
+        !(draftsRef.current.length > 0 && draftCanvasDragModeRef.current === 'orbit')
+      ) {
+        mapRef.current.dragPan.enable();
+      }
+    }
+    setGizmoCursor('');
+    setGizmoHint(isSpacePanHeld() ? '✋ Hand Pan — drag to pan map' : '');
+    drawWireframes();
+  }
+  finishGizmoDragRef.current = finishGizmoDrag;
 
   function handleOverlayPointerDown(e) {
-    if (e.button !== 0 || !mapRef.current || !mapHostRef.current) return;
+    if (!mapRef.current || !mapHostRef.current) return;
+    // If a previous gizmo drag was somehow still open, clicking anywhere commits and locks
+    // the desired height/transform immediately instead of mutating it further.
+    if (gizmoDragRef.current) {
+      finishGizmoDrag(e.currentTarget);
+      if (e.button !== 0) return;
+      return;
+    }
+    if (e.button !== 0) return;
     if (e.target.closest('.map3d-ui-stop, .maplibregl-ctrl')) return;
     clearHoveredModelTooltip();
+
+    // Priority 0: Universal Spacebar Hand-Pan — bypasses Draw Land, gizmo handles,
+    // orbit-around-draft, and click targets so dragging anywhere pans the map smoothly.
+    if (isSpacePanHeld()) {
+      cancelPendingHoldDraw();
+      pendingSculptureClickRef.current = null;
+      pendingParcelClickRef.current = null;
+      if (orbitDragRef.current) finishOrbitDrag(e.currentTarget);
+      mapRef.current.dragPan?.enable?.();
+      return;
+    }
+
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (
       activeEl &&
@@ -5668,6 +5782,12 @@ export default function MapView3D({
       setGizmoHint(hit.hint);
       mapRef.current.dragPan.disable();
 
+      try {
+        e.currentTarget?.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore synthetic pointer capture errors
+      }
+
       const centerScreen = mapRef.current.project([hit.draft.centerLng, hit.draft.centerLat]);
       const startAngleRad = Math.atan2(py - centerScreen.y, px - centerScreen.x);
       const origHeightMeters = Number(hit.draft.heightMeters || LAND_VOLUME_LIMITS.defaultHeightMeters);
@@ -5687,6 +5807,8 @@ export default function MapView3D({
 
       gizmoDragRef.current = {
         ...hit,
+        pointerId: e.pointerId,
+        pointerType: e.pointerType || 'mouse',
         startPx: px,
         startPy: py,
         lastPy: py,
@@ -5706,6 +5828,14 @@ export default function MapView3D({
       onDraftGestureStartRef.current?.(hit.draft.id, hit.type);
       drawWireframes();
       return;
+    }
+
+    // Clicking off a draft keeps its current height & transform cleanly without active handle highlights
+    if (activeHandleRef.current) {
+      setActiveHandle('');
+    }
+    if (hoveredDraftIdRef.current) {
+      setHoveredDraftId('');
     }
 
     // Priority 2: Draw new land rectangle immediately when explicit Draw Land mode is active
@@ -5827,6 +5957,9 @@ export default function MapView3D({
 
   function handleOverlayPointerMove(e) {
     if (!mapRef.current || !mapHostRef.current) return;
+    if (isSpacePanHeld() && !gizmoDragRef.current) {
+      return;
+    }
     if (
       !gizmoDragRef.current &&
       !orbitDragRef.current &&
@@ -5929,6 +6062,13 @@ export default function MapView3D({
     // Active gizmo handle manipulation
     if (gizmoDragRef.current) {
       const g = gizmoDragRef.current;
+      // Never mutate height, rotation, or size when the primary mouse button is no longer held down
+      // (prevents sticky drag dropping land height back down after releasing outside the map).
+      const isMouseLike = (e.pointerType || g.pointerType || 'mouse') !== 'touch';
+      if (isMouseLike && typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
+        finishGizmoDrag(e.currentTarget);
+        return;
+      }
 
       if (g.type === 'vbar') {
         const curAngle = Math.atan2(py - g.centerScreenY, px - g.centerScreenX);
@@ -6218,30 +6358,7 @@ export default function MapView3D({
     }
 
     if (gizmoDragRef.current) {
-      const finishedDraftId = gizmoDragRef.current.draft?.id || '';
-      gizmoDragRef.current = null;
-      setIsGizmoDragging(false);
-      onDraftGestureEndRef.current?.();
-      const finishedDraft = (draftsRef.current || []).find((d) => d.id === finishedDraftId);
-      if (finishedDraft) {
-        lastDraftAutoFitRef.current = {
-          id: finishedDraft.id,
-          width: Number(finishedDraft.widthMeters || 0),
-          depth: Number(finishedDraft.depthMeters || 0),
-          height: Number(finishedDraft.heightMeters || 0),
-          baseAlt: Number(finishedDraft.baseAltitudeM || 0)
-        };
-      }
-      if (
-        mapRef.current &&
-        !drawModeRef.current &&
-        !(draftsRef.current.length > 0 && draftCanvasDragModeRef.current === 'orbit')
-      ) {
-        mapRef.current.dragPan.enable();
-      }
-      setGizmoCursor('');
-      setGizmoHint('');
-      drawWireframes();
+      finishGizmoDrag(e.currentTarget);
       return;
     }
 
@@ -6418,8 +6535,35 @@ export default function MapView3D({
 
   // Cancel an active in-progress draw drag immediately on Escape
   useEffect(() => {
+    const onGlobalPointerEnd = () => {
+      if (gizmoDragRef.current) {
+        finishGizmoDragRef.current?.(mapContainerRef.current);
+      }
+      if (orbitDragRef.current) {
+        finishOrbitDragRef.current?.(mapContainerRef.current);
+      }
+    };
+    window.addEventListener('pointerup', onGlobalPointerEnd, true);
+    window.addEventListener('pointercancel', onGlobalPointerEnd, true);
+    window.addEventListener('mouseup', onGlobalPointerEnd, true);
+    window.addEventListener('blur', onGlobalPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalPointerEnd, true);
+      window.removeEventListener('pointercancel', onGlobalPointerEnd, true);
+      window.removeEventListener('mouseup', onGlobalPointerEnd, true);
+      window.removeEventListener('blur', onGlobalPointerEnd);
+    };
+  }, []);
+
+  useEffect(() => {
     const onEscCancelDraw = (e) => {
       if (e.key !== 'Escape') return;
+      if (gizmoDragRef.current) {
+        finishGizmoDragRef.current?.(mapContainerRef.current);
+      }
+      if (orbitDragRef.current) {
+        finishOrbitDragRef.current?.(mapContainerRef.current);
+      }
       const hadActiveDrag = Boolean(
         dragStartRef.current || dragPreviewRef.current || holdDrawRef.current
       );
@@ -6517,14 +6661,30 @@ export default function MapView3D({
         } ${isMintLandView ? 'is-mint-land-view' : ''} ${
           hasSelectedMintLitLand ? 'has-mint-lit-land' : ''
         }`.trim()}
-        style={gizmoCursor ? { cursor: gizmoCursor } : undefined}
+        style={!spacePanActive && gizmoCursor ? { cursor: gizmoCursor } : undefined}
         onPointerDown={handleOverlayPointerDown}
         onPointerMove={handleOverlayPointerMove}
         onPointerUp={handleOverlayPointerUp}
         onPointerCancel={handleOverlayPointerUp}
-        onPointerLeave={() => {
+        onLostPointerCapture={() => {
+          if (gizmoDragRef.current) {
+            finishGizmoDrag(mapContainerRef.current);
+          }
+          if (orbitDragRef.current) {
+            finishOrbitDrag(mapContainerRef.current);
+          }
+        }}
+        onPointerLeave={(e) => {
           lastPointerPosRef.current = null;
           clearHoveredModelTooltip();
+          if (
+            gizmoDragRef.current &&
+            (e.pointerType || gizmoDragRef.current.pointerType || 'mouse') !== 'touch' &&
+            typeof e.buttons === 'number' &&
+            (e.buttons & 1) === 0
+          ) {
+            finishGizmoDrag(e.currentTarget);
+          }
           if (hoverDrawPreviewRef.current) {
             hoverDrawPreviewRef.current = null;
             drawWireframes();

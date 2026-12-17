@@ -23,6 +23,7 @@ import {
   copyToClipboard
 } from '../utils/clipboard.js';
 import { openShareHub } from '../utils/shareHistory.js';
+import { registerSpacebarMapPan } from '../utils/spacebarMapPan.js';
 import { dispatchErrorResolveAction } from '../utils/errorResolution.js';
 import {
   buildLandChatLockNoticeOptions,
@@ -2228,6 +2229,13 @@ export default function PlotVisitView({
     const layer = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerRef.current = layer;
+    const unregisterSpacePan = registerSpacebarMapPan({
+      id: 'plot-visit-2d',
+      getContainer: () => mapHostRef.current,
+      getMap: () => mapRef.current,
+      kind: 'leaflet',
+      onPanStart: markMoved
+    });
 
     let observer = null;
     if (typeof ResizeObserver === 'function' && mapHostRef.current) {
@@ -2245,6 +2253,7 @@ export default function PlotVisitView({
     return () => {
       clearTimeout(t);
       observer?.disconnect();
+      unregisterSpacePan();
       map.off('dragstart', markMoved);
       map.off('zoomstart', markMoved);
       map.off('move', recompute2dOverlay);
