@@ -55,7 +55,11 @@ import {
   resolveMintViewLandHighlight
 } from '../utils/landMapHelpers.js';
 import { evaluateMobileLandDirectionsAccess } from '../utils/landDirectionsQr.js';
-import { computeDraft3DAutoFit } from '../utils/landPreviewHelpers.js';
+import {
+  computeDraft3DAutoFit,
+  computeIsometricCameraFit,
+  resolveParcelVolume
+} from '../utils/landPreviewHelpers.js';
 import {
   computePrismScreenGeometry,
   hitTestMintedParcelPrism,
@@ -119,14 +123,18 @@ import {
   scaleVolumeForOverview
 } from '../utils/prismDepthFade.js';
 import {
+  buildFallbackParcelFromSearchItem,
+  buildFallbackSculptureFromSearchItem,
   buildLocalRegionSearchCandidates,
   buildRegionDisplayTitle,
   buildRegionShareHubPayload,
+  computeDesktopMapFocusPadding,
   filterParcelsAndObjectsInRegion,
   formatLocationCategoryBadge,
   formatRegionCountsLabel,
   formatSearchItemMetaSubtitle,
   isAreaSearchCategory,
+  isExactSearchItemMatch,
   isShareableLocationResult,
   matchSculpturesLocally,
   matchVirtualLandsLocally,
@@ -708,6 +716,8 @@ export default function MapView3D({
   const styleReadyRef = useRef(false);
   const fallbackAppliedRef = useRef(false);
   const initialViewModeRef = useRef(viewMode);
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
   const firstViewModeSyncRef = useRef(true);
 
   const initPitchVal = viewMode === 'isometric' ? 52 : viewMode === '3d' ? 56 : 0;
@@ -956,20 +966,69 @@ export default function MapView3D({
     if (!focusTarget || !isRealGeoCoord(focusTarget.lat, focusTarget.lng)) {
       return;
     }
-    const targetLat = Number(focusTarget.lat);
-    const targetLng = Number(focusTarget.lng);
-    const targetZoom = Number(focusTarget.zoom || 17.8);
-    const targetPitch = Number.isFinite(Number(focusTarget.pitch))
+    if (focusTarget.parcelId || focusTarget.sculptureId) {
+      setActiveRegion(null);
+      setRegionLinkCopied(false);
+      syncRegionUrlParams(null);
+      searchPinMarkerRef.current?.remove();
+      searchPinMarkerRef.current = null;
+    }
+    const map = mapRef.current;
+    const hostCanvas = map?.getCanvas?.();
+    const vw = hostCanvas?.clientWidth || mapHostRef.current?.clientWidth || 840;
+    const vh = hostCanvas?.clientHeight || mapHostRef.current?.clientHeight || 540;
+    const focusPadding = computeDesktopMapFocusPadding({
+      viewportWidth: vw,
+      viewportHeight: vh,
+      activeRegionCardOpen: false
+    });
+    let targetLat = Number(focusTarget.lat);
+    let targetLng = Number(focusTarget.lng);
+    let targetZoom = Number(focusTarget.zoom || 17.8);
+    let targetPitch = Number.isFinite(Number(focusTarget.pitch))
       ? Number(focusTarget.pitch)
       : undefined;
-    const targetBearing = Number.isFinite(Number(focusTarget.bearing))
+    let targetBearing = Number.isFinite(Number(focusTarget.bearing))
       ? Number(focusTarget.bearing)
       : undefined;
-    const map = mapRef.current;
+
+    if (!focusTarget.sculptureId && (focusTarget.volume || focusTarget.parcelId)) {
+      const pidUpper = String(focusTarget.parcelId || '').trim().toUpperCase();
+      const matchedParcel = pidUpper
+        ? (parcelsRef.current || []).find(
+            (p) => String(p?.parcelId || '').trim().toUpperCase() === pidUpper
+          ) || null
+        : null;
+      const vol = focusTarget.volume || (matchedParcel ? resolveParcelVolume(matchedParcel) : null);
+      if (vol) {
+        const liveFit = computeIsometricCameraFit(vol, {
+          viewportWidth: vw,
+          viewportHeight: vh,
+          viewMode: viewModeRef.current === '2d' ? 'topdown' : 'isometric',
+          topInsetPx: focusPadding.top + 12,
+          bottomInsetPx: focusPadding.bottom + 8
+        });
+        if (liveFit && Number.isFinite(liveFit.zoom)) {
+          targetLat = liveFit.center?.[1] ?? targetLat;
+          targetLng = liveFit.center?.[0] ?? targetLng;
+          targetZoom = Math.min(targetZoom, liveFit.zoom);
+          if (viewModeRef.current === '2d') {
+            targetPitch = 0;
+            targetBearing = 0;
+          } else {
+            if (targetPitch === undefined) targetPitch = liveFit.pitch;
+            if (targetBearing === undefined) targetBearing = liveFit.bearing;
+          }
+        }
+      }
+    }
+
     userAdjustedRef.current = true;
+    appliedDraftPaddingRef.current = false;
     const camOpts = {
       center: [targetLng, targetLat],
       zoom: targetZoom,
+      padding: focusPadding,
       ...(targetPitch !== undefined ? { pitch: targetPitch } : {}),
       ...(targetBearing !== undefined ? { bearing: targetBearing } : {})
     };
@@ -4265,7 +4324,16 @@ export default function MapView3D({
       preferLandsBounds && isArea && match.totalLands > 0 && match.fittedViewport
         ? match.fittedViewport
         : norm.viewport;
+    const hostCanvas = map.getCanvas?.();
+    const vw = hostCanvas?.clientWidth || mapHostRef.current?.clientWidth || 840;
+    const vh = hostCanvas?.clientHeight || mapHostRef.current?.clientHeight || 540;
+    const regionPadding = computeDesktopMapFocusPadding({
+      viewportWidth: vw,
+      viewportHeight: vh,
+      activeRegionCardOpen: true
+    });
     userAdjustedRef.current = true;
+    appliedDraftPaddingRef.current = false;
 
     if (
       targetVp &&
@@ -4282,7 +4350,7 @@ export default function MapView3D({
           [targetVp.neLng, targetVp.neLat]
         ],
         {
-          padding: { top: 132, bottom: 72, left: 68, right: 68 },
+          padding: regionPadding,
           maxZoom: match.totalLands === 1 ? 17.6 : 17.2,
           pitch: 54,
           bearing: -28,
@@ -4293,6 +4361,7 @@ export default function MapView3D({
       map.flyTo({
         center: [Number(norm.lng), Number(norm.lat)],
         zoom: resolveZoomForSearchCategory(norm.kind),
+        padding: regionPadding,
         pitch: 54,
         bearing: -28,
         duration
@@ -4479,7 +4548,10 @@ export default function MapView3D({
         setSearchOpen(true);
         if (merged.length === 0) {
           setSearchError('No matching land, city, county, state, business, or address found.');
-        } else if (autoJumpIfSubmit && merged.length === 1) {
+        } else if (
+          autoJumpIfSubmit &&
+          (merged.length === 1 || isExactSearchItemMatch(merged[0], q))
+        ) {
           jumpToSearchResultRef.current?.(merged[0]);
         }
       } catch (err) {
@@ -4488,7 +4560,10 @@ export default function MapView3D({
           setSearchResults(instantLocal);
           setActiveSearchIdx(0);
           setSearchOpen(true);
-          if (autoJumpIfSubmit && instantLocal.length === 1) {
+          if (
+            autoJumpIfSubmit &&
+            (instantLocal.length === 1 || isExactSearchItemMatch(instantLocal[0], q))
+          ) {
             jumpToSearchResultRef.current?.(instantLocal[0]);
           }
         } else {
@@ -4558,50 +4633,141 @@ export default function MapView3D({
     setActiveSearchIdx(-1);
     userAdjustedRef.current = true;
 
-    // Selecting an individual 3D artwork focuses its land & highlights it on the map
+    // Selecting an individual 3D artwork focuses its land & highlights it on the map.
+    // Never fall through to a generic Location region card if the sculpture or parcel
+    // isn't in the local client cache yet — fetch and hydrate it on demand.
     if (item.isSculpture || item.category === 'art') {
       handleClearActiveRegion();
       const sid = String(item.sculptureId || item.sculpture?.id || '').trim();
-      const matchedSc =
+      const pidUpper = String(item.parcelId || item.sculpture?.parcelId || '').trim().toUpperCase();
+      let matchedSc =
         item.sculpture ||
         (sculpturesRef.current || []).find((s) => String(s?.id || '') === sid) ||
         null;
+      let hydratedParcel =
+        (pidUpper
+          ? (parcelsRef.current || []).find(
+              (p) => String(p?.parcelId || '').trim().toUpperCase() === pidUpper
+            )
+          : null) || null;
+      let hydratedSculptures = null;
       searchPinMarkerRef.current?.remove();
       searchPinMarkerRef.current = null;
-      if (matchedSc) {
+      if ((!matchedSc && sid) || (!hydratedParcel && pidUpper)) {
+        setSearchBusy(true);
+        try {
+          const [scRes, landRes] = await Promise.all([
+            !matchedSc && sid && typeof api.getSculpture === 'function'
+              ? api.getSculpture(sid).catch(() => null)
+              : Promise.resolve(null),
+            !hydratedParcel && pidUpper && typeof api.getLandDetail === 'function'
+              ? api.getLandDetail(pidUpper).catch(() => null)
+              : Promise.resolve(null)
+          ]);
+          if (scRes?.sculpture) matchedSc = scRes.sculpture;
+          if (landRes?.parcel) hydratedParcel = landRes.parcel;
+          if (Array.isArray(landRes?.sculptures)) {
+            hydratedSculptures = landRes.sculptures;
+            if (!matchedSc && sid) {
+              matchedSc = landRes.sculptures.find((s) => String(s?.id || '') === sid) || null;
+            }
+          }
+        } finally {
+          setSearchBusy(false);
+        }
+      }
+      const resolvedSc = matchedSc || buildFallbackSculptureFromSearchItem(item);
+      if (resolvedSc) {
         if (typeof onNavigateSculptureRef.current === 'function') {
-          onNavigateSculptureRef.current(matchedSc);
+          onNavigateSculptureRef.current(resolvedSc, {
+            hydratedParcel,
+            hydratedSculptures
+          });
           return;
         }
         if (typeof onSelectSculptureRef.current === 'function') {
-          onSelectSculptureRef.current(matchedSc);
+          onSelectSculptureRef.current(resolvedSc);
           return;
         }
       }
+      const artMap = mapRef.current;
+      if (artMap && typeof artMap.flyTo === 'function') {
+        const hostCanvas = artMap.getCanvas?.();
+        const vw = hostCanvas?.clientWidth || mapHostRef.current?.clientWidth || 840;
+        const vh = hostCanvas?.clientHeight || mapHostRef.current?.clientHeight || 540;
+        artMap.flyTo({
+          center: [Number(item.lng), Number(item.lat)],
+          zoom: 18.2,
+          padding: computeDesktopMapFocusPadding({
+            viewportWidth: vw,
+            viewportHeight: vh,
+            activeRegionCardOpen: false
+          }),
+          pitch: viewModeRef.current === '2d' ? 0 : 54,
+          bearing: viewModeRef.current === '2d' ? 0 : -45,
+          duration: 550
+        });
+      }
+      return;
     }
 
-    // Selecting a Land directly focuses & selects that land on the 3D/2D map
+    // Selecting a Land directly focuses & selects that land on the 3D/2D map.
+    // Never fall through to a generic Location region card when the land is missing from
+    // the local cache (e.g. newly minted or stale tab) — fetch and hydrate it on demand.
     if (item.isVirtualLand || item.category === 'land') {
       handleClearActiveRegion();
-      const pidUpper = String(item.parcelId || '').toUpperCase();
-      const matchedParcel =
+      const pidUpper = String(item.parcelId || '').trim().toUpperCase();
+      let matchedParcel =
         item.parcel ||
         (parcelsRef.current || []).find(
-          (p) => String(p?.parcelId || '').toUpperCase() === pidUpper
+          (p) => String(p?.parcelId || '').trim().toUpperCase() === pidUpper
         ) ||
         null;
+      let hydratedSculptures = null;
       searchPinMarkerRef.current?.remove();
       searchPinMarkerRef.current = null;
-      if (matchedParcel) {
+      if (!matchedParcel && pidUpper && typeof api.getLandDetail === 'function') {
+        setSearchBusy(true);
+        try {
+          const detail = await api.getLandDetail(pidUpper).catch(() => null);
+          if (detail?.parcel) matchedParcel = detail.parcel;
+          if (Array.isArray(detail?.sculptures)) {
+            hydratedSculptures = detail.sculptures;
+          }
+        } finally {
+          setSearchBusy(false);
+        }
+      }
+      const resolvedParcel = matchedParcel || buildFallbackParcelFromSearchItem(item);
+      if (resolvedParcel) {
         if (typeof onNavigateParcelRef.current === 'function') {
-          onNavigateParcelRef.current(matchedParcel);
+          onNavigateParcelRef.current(resolvedParcel, { hydratedSculptures });
           return;
         }
         if (typeof onSelectParcelRef.current === 'function') {
-          onSelectParcelRef.current(matchedParcel);
+          onSelectParcelRef.current(resolvedParcel);
           return;
         }
       }
+      const landMap = mapRef.current;
+      if (landMap && typeof landMap.flyTo === 'function') {
+        const hostCanvas = landMap.getCanvas?.();
+        const vw = hostCanvas?.clientWidth || mapHostRef.current?.clientWidth || 840;
+        const vh = hostCanvas?.clientHeight || mapHostRef.current?.clientHeight || 540;
+        landMap.flyTo({
+          center: [Number(item.lng), Number(item.lat)],
+          zoom: 18,
+          padding: computeDesktopMapFocusPadding({
+            viewportWidth: vw,
+            viewportHeight: vh,
+            activeRegionCardOpen: false
+          }),
+          pitch: viewModeRef.current === '2d' ? 0 : 54,
+          bearing: viewModeRef.current === '2d' ? 0 : -45,
+          duration: 550
+        });
+      }
+      return;
     }
 
     const regionSpec = normalizeRegionSpec({
@@ -6292,6 +6458,9 @@ export default function MapView3D({
                           type="button"
                           className="map3d-active-region-land-chip"
                           onClick={() => {
+                            handleClearActiveRegion();
+                            skipNextAutoSearchRef.current = true;
+                            setSearchQuery(entry.displayName || '');
                             if (onNavigateParcelRef.current) onNavigateParcelRef.current(entry.parcel);
                             else onSelectParcelRef.current?.(entry.parcel);
                           }}
