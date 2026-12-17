@@ -42,6 +42,7 @@ import {
 } from '../utils/pendingChatAfterCalibration.js';
 import { subscribeErrorResolveAction } from '../utils/errorResolution.js';
 import { formatDistance, setLastKnownUnitLocation, useMeasurementUnits } from '../utils/measurementUnits.js';
+import { useKeyMenuPrefs } from '../utils/menuPrefs.js';
 import { recordToolUsage } from '../utils/toolUsageOrder.js';
 import {
   describeApiErrorForMobile,
@@ -245,6 +246,7 @@ export default function MobileStudio({
   const [activityTargetParcelId, setActivityTargetParcelId] = useState('');
   const [activityBuilderOpen, setActivityBuilderOpen] = useState(false);
   const [activityBuilderTemplate, setActivityBuilderTemplate] = useState(null);
+  const { showActivitiesMenu, showGovernanceMenu } = useKeyMenuPrefs(user);
   const [arLandTriggers, setArLandTriggers] = useState([]);
   const [arLandLinks, setArLandLinks] = useState([]);
   const firedProximityTriggersRef = useRef(new Set());
@@ -6030,7 +6032,19 @@ export default function MobileStudio({
             }
           }}
           onNotificationAction={handleMobileNotificationAction}
-          onOpenGovernance={() => openMobileGovernance('', governancePendingCount > 0 ? 'manage' : 'lands')}
+          onOpenActivities={
+            showActivitiesMenu
+              ? () => {
+                  setActivityTargetParcelId(governanceParcelId || '');
+                  setActivitiesOpen(true);
+                }
+              : null
+          }
+          onOpenGovernance={
+            showGovernanceMenu
+              ? () => openMobileGovernance('', governancePendingCount > 0 ? 'manage' : 'lands')
+              : null
+          }
           arLandTriggers={arLandTriggers}
           arLandLinks={arLandLinks}
           onFireArTrigger={handleFireArTrigger}

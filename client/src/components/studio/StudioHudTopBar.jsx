@@ -116,6 +116,7 @@ export default function StudioHudTopBar({
   onApprovalResolved = null,
   onPreviewPending = null,
   onNavigateToLand = null,
+  onOpenActivities = null,
   onOpenGovernance = null,
   arLandTriggers = [],
   arLandLinks = [],
@@ -329,6 +330,18 @@ export default function StudioHudTopBar({
       {isInteractingWithLand || isSnapshotMode ? (
       <div className="mobile-top-hud-right hud-interactive" data-testid="ar-land-top-right-hud">
         <div className="mobile-top-hud-row">
+          {!isSnapshotMode && typeof onOpenActivities === 'function' && (
+            <button
+              type="button"
+              className="mobile-gov-btn"
+              data-testid="mobile-activities-btn"
+              onClick={() => onOpenActivities()}
+              aria-label="Activities and Games Gallery"
+              title="Playable Activities, Starter Gallery & Visual Activity Builder"
+            >
+              <XeroIcon emoji="🎮" size={16} />
+            </button>
+          )}
           {!isSnapshotMode && typeof onOpenGovernance === 'function' && (
             <button
               type="button"
@@ -354,6 +367,18 @@ export default function StudioHudTopBar({
       ) : (
       <div className="mobile-top-hud-right hud-interactive">
         <div className="mobile-top-hud-row">
+          {typeof onOpenActivities === 'function' && (
+            <button
+              type="button"
+              className="mobile-gov-btn"
+              data-testid="mobile-activities-btn"
+              onClick={() => onOpenActivities()}
+              aria-label="Activities and Games Gallery"
+              title="Playable Activities, Starter Gallery & Visual Activity Builder"
+            >
+              <XeroIcon emoji="🎮" size={16} />
+            </button>
+          )}
           {typeof onOpenGovernance === 'function' && (
             <button
               type="button"

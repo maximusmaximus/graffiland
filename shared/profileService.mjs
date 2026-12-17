@@ -387,7 +387,7 @@ export async function searchPublicAccounts(
  * Update an authenticated user's unique username, bio, custom bio image (avatar), and/or profile header.
  * Enforces format rules + case-insensitive uniqueness across all accounts + strict raster image validation.
  * @param {any} db
- * @param {{ user?: any, username?: string, bio?: string, avatarImage?: string, headerImage?: string, profilePublic?: boolean, showAgentNames?: boolean, strictAbuseGuard?: boolean, env?: any }} [params]
+ * @param {{ user?: any, username?: string, bio?: string, avatarImage?: string, headerImage?: string, profilePublic?: boolean, showAgentNames?: boolean, showActivitiesMenu?: boolean, showGovernanceMenu?: boolean, strictAbuseGuard?: boolean, env?: any }} [params]
  */
 export async function updateUserProfile(
   db,
@@ -399,6 +399,8 @@ export async function updateUserProfile(
     headerImage,
     profilePublic,
     showAgentNames,
+    showActivitiesMenu,
+    showGovernanceMenu,
     strictAbuseGuard,
     env
   } = {}
@@ -459,7 +461,13 @@ export async function updateUserProfile(
       }
     }
     nextUsername = check.username;
-  } else if (!nextUsername && profilePublic === undefined && showAgentNames === undefined) {
+  } else if (
+    !nextUsername &&
+    profilePublic === undefined &&
+    showAgentNames === undefined &&
+    showActivitiesMenu === undefined &&
+    showGovernanceMenu === undefined
+  ) {
     throw makeError('Username is required to complete onboarding.', 400);
   }
 
@@ -503,6 +511,22 @@ export async function updateUserProfile(
   const nextShowAgentNames =
     typeof showAgentNames === 'boolean' ? (showAgentNames ? 1 : 0) : currentShowAgentNames;
 
+  const currentShowActivitiesMenu = Number(currentRow.show_activities_menu || 0) === 1 ? 1 : 0;
+  const nextShowActivitiesMenu =
+    typeof showActivitiesMenu === 'boolean'
+      ? showActivitiesMenu
+        ? 1
+        : 0
+      : currentShowActivitiesMenu;
+
+  const currentShowGovernanceMenu = Number(currentRow.show_governance_menu || 0) === 1 ? 1 : 0;
+  const nextShowGovernanceMenu =
+    typeof showGovernanceMenu === 'boolean'
+      ? showGovernanceMenu
+        ? 1
+        : 0
+      : currentShowGovernanceMenu;
+
   const ensuredUserNumber = await ensureUserNumber(db, currentRow);
 
   const now = new Date().toISOString();
@@ -513,7 +537,7 @@ export async function updateUserProfile(
   try {
     await db.run(
       `UPDATE users
-       SET username = ?, bio = ?, avatar_image = ?, header_image = ?, profile_public = ?, show_agent_names = ?, user_number = ?, username_updated_at = ?
+       SET username = ?, bio = ?, avatar_image = ?, header_image = ?, profile_public = ?, show_agent_names = ?, show_activities_menu = ?, show_governance_menu = ?, user_number = ?, username_updated_at = ?
        WHERE id = ?`,
       [
         nextUsername,
@@ -522,6 +546,8 @@ export async function updateUserProfile(
         nextHeaderImage,
         nextProfilePublic,
         nextShowAgentNames,
+        nextShowActivitiesMenu,
+        nextShowGovernanceMenu,
         ensuredUserNumber,
         nextUpdatedAt,
         user.id
@@ -529,7 +555,24 @@ export async function updateUserProfile(
     );
   } catch (err) {
     const msg = String(err?.message || '');
-    if (/no such column.*show_agent_names/i.test(msg)) {
+    if (/no such column.*show_(activities|governance)_menu/i.test(msg)) {
+      await db.run(
+        `UPDATE users
+         SET username = ?, bio = ?, avatar_image = ?, header_image = ?, profile_public = ?, show_agent_names = ?, user_number = ?, username_updated_at = ?
+         WHERE id = ?`,
+        [
+          nextUsername,
+          nextBio,
+          nextAvatarImage,
+          nextHeaderImage,
+          nextProfilePublic,
+          nextShowAgentNames,
+          ensuredUserNumber,
+          nextUpdatedAt,
+          user.id
+        ]
+      );
+    } else if (/no such column.*show_agent_names/i.test(msg)) {
       await db.run(
         `UPDATE users
          SET username = ?, bio = ?, avatar_image = ?, header_image = ?, profile_public = ?, user_number = ?, username_updated_at = ?
@@ -591,6 +634,10 @@ export function buildMinimalOwnerProfilePayload(
       : Number(userRow.profile_public) !== 0;
   const showAgentNames =
     Number(userRow?.show_agent_names || 0) === 1 || Boolean(userRow?.showAgentNames);
+  const showActivitiesMenu =
+    Number(userRow?.show_activities_menu || 0) === 1 || Boolean(userRow?.showActivitiesMenu);
+  const showGovernanceMenu =
+    Number(userRow?.show_governance_menu || 0) === 1 || Boolean(userRow?.showGovernanceMenu);
   const avatarImage = String(userRow?.avatar_image ?? userRow?.avatarImage ?? '');
   const headerImage = String(userRow?.header_image ?? userRow?.headerImage ?? '');
   const safeDisplayName = publicHandle
@@ -626,6 +673,8 @@ export function buildMinimalOwnerProfilePayload(
       joinedAt: String(userRow?.created_at || userRow?.createdAt || ''),
       profilePublic: isProfilePublic,
       showAgentNames,
+      showActivitiesMenu,
+      showGovernanceMenu,
       ...(userRow?.email ? { email: String(userRow.email) } : {}),
       isPrivate: false,
       profileUrl:
@@ -688,12 +737,23 @@ export async function getPublicProfile(
   const loadUserRow = async (whereSql, param) => {
     try {
       return await db.get(
-        `SELECT id, email, name, username, bio, picture, avatar_image, header_image, profile_public, show_agent_names, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
+        `SELECT id, email, name, username, bio, picture, avatar_image, header_image, profile_public, show_agent_names, show_activities_menu, show_governance_menu, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
         [param]
       );
     } catch (err) {
       const msg = String(err?.message || '');
-      if (/no such column.*show_agent_names/i.test(msg)) {
+      if (/no such column.*show_(activities|governance)_menu/i.test(msg)) {
+        try {
+          return await db.get(
+            `SELECT id, email, name, username, bio, picture, avatar_image, header_image, profile_public, show_agent_names, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
+            [param]
+          );
+        } catch (errMenu) {
+          if (!/no such column.*(show_agent_names|profile_public)/i.test(String(errMenu?.message || ''))) {
+            throw errMenu;
+          }
+        }
+      } else if (/no such column.*show_agent_names/i.test(msg)) {
         try {
           return await db.get(
             `SELECT id, email, name, username, bio, picture, avatar_image, header_image, profile_public, user_number, wallet_address, custom_payout_address, created_at FROM users WHERE ${whereSql} LIMIT 1`,
@@ -731,6 +791,8 @@ export async function getPublicProfile(
       ? true
       : Number(userRow.profile_public) !== 0;
   const showAgentNames = Number(userRow.show_agent_names || 0) === 1;
+  const showActivitiesMenu = Number(userRow.show_activities_menu || 0) === 1;
+  const showGovernanceMenu = Number(userRow.show_governance_menu || 0) === 1;
   const isViewerOwner = Boolean(viewerUserId && String(viewerUserId) === userId);
   const publicHandle = String(userRow.username || '').trim();
 
@@ -1072,6 +1134,8 @@ export async function getPublicProfile(
         collaboratorNote: profileAttribution?.collaboratorNote || '',
         profilePublic: isProfilePublic,
         showAgentNames,
+        showActivitiesMenu,
+        showGovernanceMenu,
         ...(isViewerOwner && userRow.email ? { email: String(userRow.email) } : {})
       },
       stats: {
@@ -1726,6 +1790,8 @@ export async function getPublicProfile(
       joinedAt: userRow.created_at,
       profilePublic: isProfilePublic,
       showAgentNames,
+      showActivitiesMenu,
+      showGovernanceMenu,
       ...(isViewerOwner && userRow.email ? { email: String(userRow.email) } : {}),
       isPrivate: false,
       profileUrl:

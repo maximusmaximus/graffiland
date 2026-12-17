@@ -125,6 +125,8 @@ export function sanitizeUser(userRow) {
         ? true
         : Number(userRow.profile_public) !== 0,
     showAgentNames: Number(userRow.show_agent_names || 0) === 1,
+    showActivitiesMenu: Number(userRow.show_activities_menu || 0) === 1,
+    showGovernanceMenu: Number(userRow.show_governance_menu || 0) === 1,
     userNumber,
     walletAddress: userRow.wallet_address,
     customPayoutAddress: userRow.custom_payout_address || '',

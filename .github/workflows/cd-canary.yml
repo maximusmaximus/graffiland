@@ -127,6 +127,8 @@ jobs:
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0029_public_snapshot_gallery_index.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0030_user_starred_lands.sql --yes
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0031_land_engagement_analytics.sql --yes
+          retry_d1 run_d1_alter_cmd "ALTER TABLE users ADD COLUMN show_activities_menu INTEGER NOT NULL DEFAULT 0;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE users ADD COLUMN show_governance_menu INTEGER NOT NULL DEFAULT 0;"
 
       - name: Upload immutable Worker + Static Assets version
         id: upload

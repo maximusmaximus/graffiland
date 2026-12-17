@@ -47,6 +47,7 @@ import {
   formatRadiusLabel,
   useMeasurementUnits
 } from '../utils/measurementUnits.js';
+import { useKeyMenuPrefs } from '../utils/menuPrefs.js';
 import {
   cloneDrafts,
   createPastedDraftFromTemplate,
@@ -348,6 +349,7 @@ export default function DesktopHub({
   const [activityTargetParcelId, setActivityTargetParcelId] = useState('');
   const [activityBuilderOpen, setActivityBuilderOpen] = useState(false);
   const [activityBuilderTemplate, setActivityBuilderTemplate] = useState(null);
+  const { showActivitiesMenu, showGovernanceMenu } = useKeyMenuPrefs(user);
   const refreshGovernancePending = useCallback(() => {
     if (!user?.id || typeof api.listGovernedLands !== 'function') {
       setGovernancePendingCount(0);
@@ -5320,33 +5322,37 @@ export default function DesktopHub({
               <XeroIcon emoji="🛡️" size={15} /> Admin
             </button>
           )}
-          <button
-            type="button"
-            className="btn desktop-gov-btn"
-            data-testid="desktop-activities-btn"
-            onClick={() => {
-              setActivityTargetParcelId(governanceParcelId || landManageParcelId || '');
-              setActivitiesOpen(true);
-              restoreDesktopWin('activities');
-            }}
-            aria-label="Activities and Games Gallery"
-            title="Playable Activities, Starter Gallery & Visual Activity Builder"
-          >
-            <XeroIcon emoji="🎮" size={15} />
-            <span className="desktop-gov-label">Activities</span>
-          </button>
-          <button
-            type="button"
-            className="btn desktop-gov-btn desktop-gov-icon-btn"
-            data-testid="desktop-governance-btn"
-            onClick={() =>
-              openDesktopGovernance('', governancePendingCount > 0 ? 'manage' : 'lands')
-            }
-            aria-label="Land Governance & Proposals"
-            title="Land DAO Governance, Governed Lands & Proposals"
-          >
-            <XeroIcon emoji="🏛️" size={17} />
-          </button>
+          {showActivitiesMenu && (
+            <button
+              type="button"
+              className="btn desktop-gov-btn"
+              data-testid="desktop-activities-btn"
+              onClick={() => {
+                setActivityTargetParcelId(governanceParcelId || landManageParcelId || '');
+                setActivitiesOpen(true);
+                restoreDesktopWin('activities');
+              }}
+              aria-label="Activities and Games Gallery"
+              title="Playable Activities, Starter Gallery & Visual Activity Builder"
+            >
+              <XeroIcon emoji="🎮" size={15} />
+              <span className="desktop-gov-label">Activities</span>
+            </button>
+          )}
+          {showGovernanceMenu && (
+            <button
+              type="button"
+              className="btn desktop-gov-btn desktop-gov-icon-btn"
+              data-testid="desktop-governance-btn"
+              onClick={() =>
+                openDesktopGovernance('', governancePendingCount > 0 ? 'manage' : 'lands')
+              }
+              aria-label="Land Governance & Proposals"
+              title="Land DAO Governance, Governed Lands & Proposals"
+            >
+              <XeroIcon emoji="🏛️" size={17} />
+            </button>
+          )}
           <NotificationCenter
             user={user}
             variant="desktop"
