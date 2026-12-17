@@ -1,6 +1,17 @@
 import xeroemoji from 'xeroemoji';
+import {
+  expandCatalogAssetFetchUrls,
+  resolveGithubRawToJsDelivrUrl,
+  resolveJsDelivrGithubFallbackUrl
+} from './catalogAssetUrls.mjs';
 import { CATALOG_MANIFEST } from './catalogManifest.mjs';
 import { buildEmojiGlbFromPngBytes } from './glb.mjs';
+
+export {
+  expandCatalogAssetFetchUrls,
+  resolveGithubRawToJsDelivrUrl,
+  resolveJsDelivrGithubFallbackUrl
+};
 
 /** @type {Record<string, any>} */
 const MANIFEST_SOURCES = CATALOG_MANIFEST?.sources || {};
@@ -96,7 +107,9 @@ export const CATALOG_SOURCES = Object.freeze({
     license: 'Open Catalog',
     description: 'Top 500 ranked 3D extruded Xero Emojis',
     indexUrl: 'https://raw.githubusercontent.com/maximusmaximus/xeroemoji-pile/main/src/data/top500.ts',
-    cdnBaseUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/xeroemoji@v1.0.2'
+    rawBaseUrl: 'https://raw.githubusercontent.com/maximusmaximus/xeroemoji/v1.0.2',
+    cdnBaseUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/xeroemoji@v1.0.2',
+    fastlyCdnBaseUrl: 'https://fastly.jsdelivr.net/gh/maximusmaximus/xeroemoji@v1.0.2'
   }
 });
 
@@ -389,6 +402,26 @@ function normalizeXeroEmojiKey(rawId) {
     .replace(/[^0-9a-f-]/g, '');
 }
 
+/**
+ * Builds ordered asset URLs for a XeroEmoji file (`png` or `svg`) using GitHub raw as primary
+ * (immune to jsDelivr's 50 MB GitHub repo cap on the 340 MB xeroemoji repo) with jsDelivr mirrors
+ * as automatic fallbacks.
+ *
+ * @param {string} file
+ * @param {'png' | 'svg'} [kind]
+ * @returns {string[]}
+ */
+export function buildXeroEmojiAssetUrls(file, kind = 'png') {
+  const cleanFile = normalizeXeroEmojiKey(file);
+  if (!cleanFile) return [];
+  const ext = kind === 'svg' ? 'svg' : 'png';
+  const dir = ext;
+  const rawPrimary = `${CATALOG_SOURCES.xeroemoji.rawBaseUrl}/${dir}/${cleanFile}.${ext}`;
+  const jsdFallback = `${CATALOG_SOURCES.xeroemoji.cdnBaseUrl}/${dir}/${cleanFile}.${ext}`;
+  const fastlyFallback = `${CATALOG_SOURCES.xeroemoji.fastlyCdnBaseUrl}/${dir}/${cleanFile}.${ext}`;
+  return [rawPrimary, jsdFallback, fastlyFallback];
+}
+
 function buildXeroEmojiLookupByFile() {
   const byFile = new Map();
   const mapObj = typeof xeroemoji?.map === 'function' ? xeroemoji.map() : xeroemoji?.map || {};
@@ -419,8 +452,8 @@ function buildXeroEmojiLookupByFile() {
       name,
       group,
       subgroup,
-      svgUrl: `${CATALOG_SOURCES.xeroemoji.cdnBaseUrl}/svg/${file}.svg`,
-      pngUrl: `${CATALOG_SOURCES.xeroemoji.cdnBaseUrl}/png/${file}.png`
+      svgUrl: `${CATALOG_SOURCES.xeroemoji.rawBaseUrl}/svg/${file}.svg`,
+      pngUrl: `${CATALOG_SOURCES.xeroemoji.rawBaseUrl}/png/${file}.png`
     });
   }
   return byFile;
@@ -530,8 +563,8 @@ function buildXeroEmojiEntry(rawId, rank = 9999, apiOrigin = '') {
     name: file,
     group: 'Emoji',
     subgroup: '',
-    svgUrl: `${CATALOG_SOURCES.xeroemoji.cdnBaseUrl}/svg/${file}.svg`,
-    pngUrl: `${CATALOG_SOURCES.xeroemoji.cdnBaseUrl}/png/${file}.png`
+    svgUrl: `${CATALOG_SOURCES.xeroemoji.rawBaseUrl}/svg/${file}.svg`,
+    pngUrl: `${CATALOG_SOURCES.xeroemoji.rawBaseUrl}/png/${file}.png`
   };
   const cleanTitle = meta.name
     .split(/[\s\-_]+/)
@@ -1013,10 +1046,34 @@ async function loadXeroEmojiEntries(fetchImpl = globalThis.fetch) {
   return slot.promise;
 }
 
+const EMOJI_GLB_MEM_CACHE_MAX = 64;
+const emojiGlbMemoryCache = new Map();
+
+function readEmojiGlbFromMemory(file) {
+  const hit = emojiGlbMemoryCache.get(file);
+  if (!hit) return null;
+  // Refresh LRU order
+  emojiGlbMemoryCache.delete(file);
+  emojiGlbMemoryCache.set(file, hit);
+  return hit;
+}
+
+function writeEmojiGlbToMemory(file, bytes) {
+  if (!file || !(bytes instanceof Uint8Array) || bytes.length === 0) return;
+  if (emojiGlbMemoryCache.has(file)) emojiGlbMemoryCache.delete(file);
+  emojiGlbMemoryCache.set(file, bytes);
+  while (emojiGlbMemoryCache.size > EMOJI_GLB_MEM_CACHE_MAX) {
+    const oldestKey = emojiGlbMemoryCache.keys().next().value;
+    if (!oldestKey) break;
+    emojiGlbMemoryCache.delete(oldestKey);
+  }
+}
+
 export function resetCatalogCacheForTests() {
   for (const key of Object.keys(indexCache)) {
     indexCache[key] = { loadedAt: 0, entries: null, promise: null };
   }
+  emojiGlbMemoryCache.clear();
 }
 
 function scoreSingleToken(tok, tokStem, entry) {
@@ -1986,11 +2043,51 @@ export function resolveCatalogItemReference({ catalogItemId = '', apiOrigin = ''
   return null;
 }
 
+function hasValidPngSignature(bytes) {
+  return (
+    bytes instanceof Uint8Array &&
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  );
+}
+
+function hasValidGlbSignature(bytes) {
+  return (
+    bytes instanceof Uint8Array &&
+    bytes.length >= 20 &&
+    bytes[0] === 0x67 &&
+    bytes[1] === 0x6c &&
+    bytes[2] === 0x54 &&
+    bytes[3] === 0x46
+  );
+}
+
 /**
  * Builds a real glTF 2.0 binary (.glb) for a XeroEmoji ID by fetching its crisp PNG
- * from jsDelivr (maximusmaximus/xeroemoji) and packaging it with buildEmojiGlbFromPngBytes.
+ * from GitHub raw (primary, immune to jsDelivr's 50 MB repo cap) with automatic jsDelivr
+ * CDN fallbacks, packaging it with buildEmojiGlbFromPngBytes, and supporting in-memory +
+ * persistent R2/edge caching so repeat validations & placements are instantaneous.
+ *
+ * @param {string} rawEmojiId
+ * @param {{
+ *   fetchImpl?: typeof fetch,
+ *   readCachedGlb?: ((emojiId: string) => Promise<Uint8Array | null>) | null,
+ *   writeCachedGlb?: ((emojiId: string, bytes: Uint8Array) => Promise<void> | void) | null,
+ *   useMemoryCache?: boolean
+ * }} [options]
  */
-export async function buildCatalogEmojiGlb(rawEmojiId, { fetchImpl = globalThis.fetch } = {}) {
+export async function buildCatalogEmojiGlb(
+  rawEmojiId,
+  {
+    fetchImpl = globalThis.fetch,
+    readCachedGlb = null,
+    writeCachedGlb = null,
+    useMemoryCache = fetchImpl === globalThis.fetch
+  } = {}
+) {
   const key = normalizeXeroEmojiKey(rawEmojiId);
   if (!key || !/^[0-9a-f]{2,8}(?:-[0-9a-f]{2,8})*$/i.test(key)) {
     throw new Error('Invalid XeroEmoji ID.');
@@ -1998,7 +2095,12 @@ export async function buildCatalogEmojiGlb(rawEmojiId, { fetchImpl = globalThis.
   const lookup = getXeroLookup();
   const meta = lookup.get(key);
   const file = meta?.file || key;
-  const pngUrl = meta?.pngUrl || `${CATALOG_SOURCES.xeroemoji.cdnBaseUrl}/png/${file}.png`;
+  const candidatePngUrls = buildXeroEmojiAssetUrls(file, 'png');
+  if (meta?.pngUrl && !candidatePngUrls.includes(meta.pngUrl)) {
+    candidatePngUrls.unshift(meta.pngUrl);
+  }
+  const pngUrl = candidatePngUrls[0];
+  const svgUrl = meta?.svgUrl || buildXeroEmojiAssetUrls(file, 'svg')[0];
   const title = meta?.name
     ? meta.name
         .split(/[\s\-_]+/)
@@ -2007,29 +2109,113 @@ export async function buildCatalogEmojiGlb(rawEmojiId, { fetchImpl = globalThis.
         .join(' ')
     : `Emoji ${file}`;
 
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
-  let pngBytes;
-  try {
-    const res = await fetchImpl(pngUrl, { redirect: 'follow', signal: controller?.signal });
-    if (!res.ok) {
-      throw new Error(`Could not fetch XeroEmoji artwork (${res.status}).`);
+  // Layer 1: Isolate in-memory LRU cache (eliminates back-to-back validate + create double-fetches)
+  if (useMemoryCache) {
+    const memHit = readEmojiGlbFromMemory(file);
+    if (hasValidGlbSignature(memHit)) {
+      return {
+        bytes: memHit,
+        emojiId: file,
+        title,
+        emoji: meta?.emoji || '',
+        pngUrl,
+        svgUrl,
+        cacheHit: 'memory'
+      };
     }
-    pngBytes = new Uint8Array(await res.arrayBuffer());
-  } finally {
-    if (timer) clearTimeout(timer);
+  }
+
+  // Layer 2: Persistent R2 / external binary cache
+  if (typeof readCachedGlb === 'function') {
+    try {
+      const cached = await readCachedGlb(file);
+      const cachedBytes = cached instanceof Uint8Array ? cached : cached ? new Uint8Array(cached) : null;
+      if (hasValidGlbSignature(cachedBytes)) {
+        if (useMemoryCache) writeEmojiGlbToMemory(file, cachedBytes);
+        return {
+          bytes: cachedBytes,
+          emojiId: file,
+          title,
+          emoji: meta?.emoji || '',
+          pngUrl,
+          svgUrl,
+          cacheHit: 'r2'
+        };
+      }
+    } catch {
+      // Cache miss or transient R2 read error — proceed to origin fetch
+    }
+  }
+
+  // Layer 3: Multi-origin PNG fetch (GitHub raw primary -> cdn.jsdelivr.net -> fastly.jsdelivr.net)
+  let pngBytes = null;
+  let resolvedPngUrl = pngUrl;
+  let lastStatus = 0;
+  let lastNetworkErr = null;
+
+  for (const candidateUrl of candidatePngUrls) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+    try {
+      const res = await fetchImpl(candidateUrl, {
+        redirect: 'follow',
+        signal: controller?.signal,
+        headers: {
+          Accept: 'image/png,image/*;q=0.8,*/*;q=0.5',
+          'User-Agent': 'SPRAY.LAND/1.0 (+https://spray.land)'
+        }
+      });
+      if (!res || !res.ok) {
+        lastStatus = Number(res?.status || 0);
+        continue;
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (!hasValidPngSignature(bytes)) {
+        lastStatus = 502;
+        continue;
+      }
+      pngBytes = bytes;
+      resolvedPngUrl = candidateUrl;
+      break;
+    } catch (err) {
+      lastNetworkErr = err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  if (!pngBytes) {
+    if (lastStatus > 0) {
+      throw new Error(`Could not fetch XeroEmoji artwork (${lastStatus}).`);
+    }
+    throw new Error(
+      lastNetworkErr?.message
+        ? `Could not fetch XeroEmoji artwork (${lastNetworkErr.message}).`
+        : 'Could not fetch XeroEmoji artwork.'
+    );
   }
 
   const glbBytes = buildEmojiGlbFromPngBytes(pngBytes, {
     emojiId: file,
     title
   });
+  if (useMemoryCache) {
+    writeEmojiGlbToMemory(file, glbBytes);
+  }
+  if (typeof writeCachedGlb === 'function') {
+    try {
+      await Promise.resolve(writeCachedGlb(file, glbBytes)).catch(() => {});
+    } catch {
+      // Never fail placement on background cache write
+    }
+  }
   return {
     bytes: glbBytes,
     emojiId: file,
     title,
     emoji: meta?.emoji || '',
-    pngUrl,
-    svgUrl: meta?.svgUrl || `${CATALOG_SOURCES.xeroemoji.cdnBaseUrl}/svg/${file}.svg`
+    pngUrl: resolvedPngUrl,
+    svgUrl,
+    cacheHit: 'origin'
   };
 }

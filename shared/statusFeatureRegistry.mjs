@@ -137,9 +137,9 @@ export const MODEL_SOURCE_PROBE_SAMPLES = Object.freeze({
     defaultCount: 6194
   },
   xeroemoji: {
-    cdnHost: 'cdn.jsdelivr.net',
+    cdnHost: 'raw.githubusercontent.com',
     kind: 'dynamic-index',
-    sampleUrl: 'https://cdn.jsdelivr.net/gh/maximusmaximus/xeroemoji@v1.0.2/package.json',
+    sampleUrl: 'https://raw.githubusercontent.com/maximusmaximus/xeroemoji/v1.0.2/package.json',
     defaultCount: 500
   }
 });

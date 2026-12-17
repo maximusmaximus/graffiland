@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { expandCatalogAssetFetchUrls } from '../../../shared/catalogAssetUrls.mjs';
 import { api, API_BASE } from '../utils/api.js';
 import { requestGlbThumbnail } from '../utils/catalogThumbnailRenderer.js';
 import InfoTip from './InfoTip.jsx';
@@ -84,12 +85,21 @@ function CatalogItemThumb({ item, onThumbReady = null }) {
   }, [item, onThumbReady]);
 
   if (item?.previewImageUrl) {
+    const previewCandidates = expandCatalogAssetFetchUrls(item.previewImageUrl);
     return (
       <img
-        src={item.previewImageUrl}
+        src={previewCandidates[0]}
         alt={item.title}
         className={`catalog-card-thumb-img ${item.source === 'xeroemoji' ? 'is-emoji' : 'is-glb'}`}
         loading="lazy"
+        onError={(e) => {
+          const img = e.currentTarget;
+          const idx = Number(img.dataset.fallbackIdx || 0) + 1;
+          if (idx < previewCandidates.length) {
+            img.dataset.fallbackIdx = String(idx);
+            img.src = previewCandidates[idx];
+          }
+        }}
       />
     );
   }

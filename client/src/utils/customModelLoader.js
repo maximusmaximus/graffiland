@@ -6,6 +6,7 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { expandCatalogAssetFetchUrls } from '../../../shared/catalogAssetUrls.mjs';
 import { haversineMeters } from '../../../shared/chatPolicy.mjs';
 import { computeLegacyAutoFitCompensation } from '../../../shared/model3d.mjs';
 import { extractSculptureScale } from '../../../shared/sculpturePlacement.mjs';
@@ -695,12 +696,23 @@ async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn, { sign
   };
 
   const candidates = [];
-  if (primaryUrl) candidates.push({ url: primaryUrl, auth: false });
-  if (proxyUrl) candidates.push({ url: proxyUrl, auth: true });
+  const seenCandidateUrls = new Set();
+  const pushCandidate = (url, auth = false) => {
+    const s = String(url || '').trim();
+    if (!s || seenCandidateUrls.has(s)) return;
+    seenCandidateUrls.add(s);
+    candidates.push({ url: s, auth });
+  };
+  if (primaryUrl) {
+    for (const expanded of expandCatalogAssetFetchUrls(primaryUrl)) {
+      pushCandidate(expanded, false);
+    }
+  }
+  if (proxyUrl) pushCandidate(proxyUrl, true);
   if (cid && /^[a-zA-Z0-9_-]{16,128}$/.test(cid)) {
-    candidates.push({ url: `https://gateway.pinata.cloud/ipfs/${cid}`, auth: false });
-    candidates.push({ url: `https://ipfs.filebase.io/ipfs/${cid}`, auth: false });
-    candidates.push({ url: `https://dweb.link/ipfs/${cid}`, auth: false });
+    pushCandidate(`https://gateway.pinata.cloud/ipfs/${cid}`, false);
+    pushCandidate(`https://ipfs.filebase.io/ipfs/${cid}`, false);
+    pushCandidate(`https://dweb.link/ipfs/${cid}`, false);
   }
 
   if (cacheKey) {
