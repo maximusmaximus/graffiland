@@ -102,6 +102,7 @@ export function DesktopLandBuilderPanel({
   selectedDraftId = '',
   drawMode = false,
   onToggleDrawMode,
+  onSelectDrawTool = null,
   onAddDraftAtCenter,
   onSelectDraft,
   onUpdateDraft,
@@ -556,17 +557,38 @@ export function DesktopLandBuilderPanel({
   const statusText = typeof landStatus === 'string' ? landStatus : landStatus?.text || '';
   const statusIsError = typeof landStatus === 'object' ? Boolean(landStatus?.isError) : false;
   const isDrawActive = drawMode === true || drawMode === 'draw';
+  const hasNamedActiveLand = Boolean(
+    (activeMode === 'draft' && String(activeDraft?.customName || '').trim().length >= 2) ||
+      (activeMode === 'owned' && Boolean(activeOwned?.parcelId))
+  );
+  const canDrawMoreDrafts = draftParcels.length < limits.maxSelectionBatch;
+  const handleSelectDrawAgain = () => {
+    if (typeof onSelectDrawTool === 'function') {
+      onSelectDrawTool();
+    } else if (!isDrawActive) {
+      onToggleDrawMode?.();
+    }
+  };
 
   return (
     <div className="land-builder-panel" data-testid="desktop-land-builder-panel">
       <div className="land-builder-actions">
         <button
           type="button"
-          className={`btn btn-sm ${isDrawActive ? 'btn-primary' : 'btn-outline'}`}
+          className={`btn btn-sm land-draw-target-btn ${
+            isDrawActive ? 'btn-primary is-active' : 'btn-outline is-ready'
+          } ${hasNamedActiveLand && !isDrawActive ? 'is-named-ready' : ''}`.trim()}
+          data-testid="land-draw-tool-btn"
           aria-pressed={isDrawActive}
+          title={
+            isDrawActive
+              ? 'Land drawing target active — click or drag on the map to place a 3D land'
+              : 'Select the bold target land drawing tool to draw a land on the map'
+          }
           onClick={onToggleDrawMode}
         >
-          {isDrawActive ? '✏️ Drawing on Map' : '✏️ Draw Land'}
+          <XeroIcon emoji="🎯" size={14} alt="" />
+          <span>{isDrawActive ? 'Drawing on Map' : 'Draw Land'}</span>
         </button>
         <button
           type="button"
@@ -911,12 +933,12 @@ export function DesktopLandBuilderPanel({
         >
           {isDrawActive ? (
             <>
-              <strong>Draw mode active!</strong> Click or drag anywhere on the map to place a 3D
-              plot, or press <strong>+ Add Square</strong>.
+              <strong>Target draw mode active!</strong> Click or drag anywhere on the map to draw
+              your 3D land, or press <strong>+ Add Square</strong>.
             </>
           ) : (
             <>
-              Click <strong>✏️ Draw Land</strong> and drag on the map, or press{' '}
+              Click <strong>🎯 Draw Land</strong> and drag on the map, or press{' '}
               <strong>+ Add Square</strong>.
             </>
           )}
@@ -1370,21 +1392,47 @@ export function DesktopLandBuilderPanel({
 
           <div className="land-editor-actions">
             {activeMode === 'draft' ? (
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                style={{ flex: 1 }}
-                disabled={!canMintActiveDraft}
-                onClick={() => onMintDraft?.(activeDraft)}
-              >
-                {mintBusy ? (
-                  <SprayCanPendingLoader size={16} label="Minting…" testId="land-mint-spray-loader" />
-                ) : (
-                  'Mint This Land'
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  style={{ flex: 1 }}
+                  disabled={!canMintActiveDraft}
+                  onClick={() => onMintDraft?.(activeDraft)}
+                >
+                  {mintBusy ? (
+                    <SprayCanPendingLoader size={16} label="Minting…" testId="land-mint-spray-loader" />
+                  ) : (
+                    'Mint This Land'
+                  )}
+                </button>
+                {hasNamedActiveLand && !isDrawActive && canDrawMoreDrafts && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline land-draw-target-btn land-editor-draw-again-btn is-named-ready"
+                    data-testid="land-editor-draw-again-btn"
+                    title="Re-select the target land drawing tool to draw another land on the map"
+                    onClick={handleSelectDrawAgain}
+                  >
+                    <XeroIcon emoji="🎯" size={14} alt="" />
+                    <span>Draw Another</span>
+                  </button>
                 )}
-              </button>
+              </>
             ) : (
               <>
+                {!isDrawActive && canDrawMoreDrafts && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline land-draw-target-btn land-editor-draw-again-btn is-named-ready"
+                    data-testid="land-editor-draw-again-btn"
+                    title="Re-select the target land drawing tool to draw a new land on the map"
+                    onClick={handleSelectDrawAgain}
+                  >
+                    <XeroIcon emoji="🎯" size={14} alt="" />
+                    <span>Draw Another</span>
+                  </button>
+                )}
                 {onOpenAddLandItem && (
                   <button
                     type="button"

@@ -147,6 +147,13 @@ import {
   syncRegionUrlParams
 } from '../utils/landSearchHelpers.js';
 import { buildSculptures3DGeoJson } from '../utils/sculpture3dGeoJson.js';
+import {
+  drawTargetHoverPrismOverlay,
+  getMouseDrawHoverLabel,
+  hasSeenFirstLandDrawTip,
+  markFirstLandDrawTipSeen,
+  shouldShowFirstLandDrawPrompt
+} from '../utils/mintLandDrawGuidance.js';
 import { buildBarcodeIconSvgHtml } from './BarcodeIcon.jsx';
 import ShareIcon, { buildShareIconSvgHtml } from './ShareIcon.jsx';
 import InfoTip from './InfoTip.jsx';
@@ -681,6 +688,7 @@ export default function MapView3D({
   pendingActionSlowId = '',
   onSelectParcel = null,
   onOpenLandPreview = null,
+  onToggleDrawMode = null,
   onAddDraftRectangle = null,
   onSelectDraft = null,
   onUpdateDraft = null,
@@ -736,6 +744,17 @@ export default function MapView3D({
 
   // Interactive hover, hold-to-draw, & gizmo cursor state
   const [hoveredDraftId, setHoveredDraftId] = useState('');
+  const [firstLandTipSeen, setFirstLandTipSeen] = useState(() => hasSeenFirstLandDrawTip());
+  const firstLandTipSeenRef = useRef(firstLandTipSeen);
+  firstLandTipSeenRef.current = firstLandTipSeen;
+  const [mouseDrawHoverSeen, setMouseDrawHoverSeen] = useState(false);
+  const mouseDrawHoverSeenRef = useRef(mouseDrawHoverSeen);
+  mouseDrawHoverSeenRef.current = mouseDrawHoverSeen;
+  const dismissFirstLandDrawTip = useCallback(() => {
+    markFirstLandDrawTipSeen();
+    firstLandTipSeenRef.current = true;
+    setFirstLandTipSeen(true);
+  }, []);
   const [activeHandle, setActiveHandle] = useState('');
   const [hoveredModelTooltip, setHoveredModelTooltip] = useState(null);
   const hoveredModelIdRef = useRef('');
@@ -1549,18 +1568,30 @@ export default function MapView3D({
     } else if (drawModeRef.current && hoverDrawPreviewRef.current && !hoveredDraftIdRef.current) {
       const hoverGeom = computePrismScreenGeometry(map, maplibregl, hoverDrawPreviewRef.current);
       if (hoverGeom) {
+        const showFirstPrompt = shouldShowFirstLandDrawPrompt({
+          hasSeenTip: firstLandTipSeenRef.current,
+          isDrawModeActive: true,
+          hasMouseHoverPreview: true,
+          existingDraftCount: (draftsRef.current || []).length
+        });
         drawGlowingPrism(ctx, hoverGeom, {
-          outerColor: 'rgba(0, 245, 212, 0.72)',
-          innerColor: 'rgba(234, 255, 252, 0.85)',
-          lineWidth: 1.5,
-          glowBlur: 10
+          outerColor: '#00f5d4',
+          innerColor: '#ffffff',
+          lineWidth: 3.0,
+          glowBlur: 20,
+          litHighlight: true
+        });
+        drawTargetHoverPrismOverlay(ctx, hoverGeom, {
+          outerColor: '#00f5d4',
+          accentColor: '#ffd166',
+          showTargetReticle: true
         });
         pendingFloatingLabels.push({
           geom: hoverGeom,
-          label: 'Click or drag to place',
-          outerColor: 'rgba(0, 245, 212, 0.85)',
-          innerColor: '#eafffc',
-          liftPx: 18,
+          label: getMouseDrawHoverLabel({ showFirstLandPrompt: showFirstPrompt }),
+          outerColor: showFirstPrompt ? '#ffd166' : '#00f5d4',
+          innerColor: '#ffffff',
+          liftPx: 22,
           minY: 16
         });
       }
@@ -3318,6 +3349,10 @@ export default function MapView3D({
             heightMeters: LAND_VOLUME_LIMITS.defaultHeightMeters,
             rotationDeg: normalizeRotationDeg(mapRef.current.getBearing())
           };
+          if (!mouseDrawHoverSeenRef.current) {
+            mouseDrawHoverSeenRef.current = true;
+            setMouseDrawHoverSeen(true);
+          }
           drawWireframes();
           return;
         }
@@ -5742,6 +5777,10 @@ export default function MapView3D({
             heightMeters: LAND_VOLUME_LIMITS.defaultHeightMeters,
             rotationDeg: normalizeRotationDeg(mapRef.current.getBearing())
           };
+          if (!mouseDrawHoverSeenRef.current) {
+            mouseDrawHoverSeenRef.current = true;
+            setMouseDrawHoverSeen(true);
+          }
           drawWireframes();
         }
       } else {
@@ -5911,6 +5950,7 @@ export default function MapView3D({
         drawWireframes();
         return;
       }
+      dismissFirstLandDrawTip();
       onAddDraftRef.current?.({
         lat: start.lat,
         lng: start.lng,
@@ -5930,6 +5970,7 @@ export default function MapView3D({
           bearingDeg: camBearing,
           limits: LAND_VOLUME_LIMITS
         });
+        dismissFirstLandDrawTip();
         onAddDraftRef.current?.({
           lat: box.centerLat,
           lng: box.centerLng,
@@ -6503,6 +6544,20 @@ export default function MapView3D({
             >
               3D
             </button>
+            {mintLandMode && typeof onToggleDrawMode === 'function' && (
+              <button
+                type="button"
+                className={`btn map3d-draw-target-btn ${drawMode ? 'btn-primary is-active' : 'is-ready'}`}
+                data-testid="map3d-draw-tool-btn"
+                aria-pressed={Boolean(drawMode)}
+                aria-label={drawMode ? 'Land drawing target active — click to pause' : 'Select land drawing target tool'}
+                title={drawMode ? 'Target draw cursor active — click or drag on the map to outline a land' : 'Re-select the target land drawing tool'}
+                onClick={() => onToggleDrawMode()}
+              >
+                <XeroIcon emoji="🎯" size={14} alt="" />
+                <span>{drawMode ? 'Drawing' : 'Draw Tool'}</span>
+              </button>
+            )}
             {draftParcels.length > 0 && (
               <button
                 type="button"
@@ -6549,6 +6604,39 @@ export default function MapView3D({
             </InfoTip>
           </div>
         </div>
+
+        {/* First-time Mouse Target Guidance Pill — appears the first time user sees the mouse draw item */}
+        {shouldShowFirstLandDrawPrompt({
+          hasSeenTip: firstLandTipSeen,
+          isDrawModeActive: Boolean(drawMode),
+          hasMouseHoverPreview: mouseDrawHoverSeen,
+          existingDraftCount: draftParcels.length
+        }) && (
+          <div
+            className="map3d-first-land-draw-hint-wrap"
+            data-testid="map3d-first-land-draw-hint"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="map3d-first-land-draw-hint map3d-ui-stop">
+              <span className="map3d-first-land-draw-hint-icon" aria-hidden="true">
+                <XeroIcon emoji="🎯" size={18} alt="" />
+              </span>
+              <div className="map3d-first-land-draw-hint-copy">
+                <strong>Draw your first land</strong>
+                <span>Click or drag anywhere on the map with the target cursor to outline your first 3D land.</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                data-testid="map3d-first-land-draw-hint-dismiss"
+                onClick={dismissFirstLandDrawTip}
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Live Gizmo Handle Feedback Pill */}
         {gizmoHint && (

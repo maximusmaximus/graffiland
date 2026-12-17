@@ -6978,7 +6978,101 @@ html.publish-modal-open .webgl-overlay {
 
 .map-container.is-draw-mode,
 .map-container.is-draw-mode canvas {
-  cursor: crosshair !important;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23040a14' stroke-width='4.5'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%2300f5d4' stroke-width='2.4'/%3E%3Cpath d='M16 2v7M16 23v7M2 16h7M23 16h7' stroke='%23040a14' stroke-width='4.2' stroke-linecap='round'/%3E%3Cpath d='M16 2v7M16 23v7M2 16h7M23 16h7' stroke='%2300f5d4' stroke-width='2.2' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='2.6' fill='%23ffd166' stroke='%23040a14' stroke-width='1.2'/%3E%3C/svg%3E") 16 16, crosshair !important;
+}
+
+.map3d-draw-target-btn,
+.land-draw-target-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 800;
+  letter-spacing: 0.015em;
+  border: 2px solid rgba(0, 245, 212, 0.88) !important;
+  outline: 2px dashed rgba(0, 245, 212, 0.48);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 1px rgba(4, 10, 20, 0.9), 0 0 14px rgba(0, 245, 212, 0.34);
+  white-space: nowrap;
+}
+
+.map3d-draw-target-btn.is-active,
+.land-draw-target-btn.is-active {
+  border-color: #ffffff !important;
+  outline-color: #00f5d4;
+  box-shadow: 0 0 0 2px rgba(4, 10, 20, 0.92), 0 0 18px rgba(0, 245, 212, 0.56);
+}
+
+.land-draw-target-btn.is-named-ready,
+.land-editor-draw-again-btn.is-named-ready {
+  border-color: #ffd166 !important;
+  outline-color: rgba(0, 245, 212, 0.78);
+  color: #eafffc;
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.22), rgba(255, 209, 102, 0.2));
+  box-shadow: 0 0 0 1px rgba(4, 10, 20, 0.92), 0 0 16px rgba(255, 209, 102, 0.36);
+}
+
+.land-draw-target-btn.is-named-ready:hover,
+.land-editor-draw-again-btn.is-named-ready:hover {
+  background: linear-gradient(135deg, rgba(0, 245, 212, 0.34), rgba(255, 209, 102, 0.3));
+}
+
+.map3d-first-land-draw-hint-wrap {
+  position: absolute;
+  left: 50%;
+  bottom: 46px;
+  transform: translateX(-50%);
+  z-index: 28;
+  pointer-events: none;
+  max-width: min(460px, calc(100% - 28px));
+  width: max-content;
+}
+
+.map3d-first-land-draw-hint {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(6, 22, 34, 0.96), rgba(9, 32, 38, 0.95));
+  border: 2px solid rgba(0, 245, 212, 0.85);
+  outline: 2px dashed rgba(255, 209, 102, 0.55);
+  outline-offset: 2px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.56), 0 0 22px rgba(0, 245, 212, 0.3);
+  backdrop-filter: blur(12px);
+}
+
+.map3d-first-land-draw-hint-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(0, 245, 212, 0.16);
+  border: 1.5px solid rgba(255, 209, 102, 0.72);
+}
+
+.map3d-first-land-draw-hint-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.map3d-first-land-draw-hint-copy strong {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffd166;
+  line-height: 1.2;
+}
+
+.map3d-first-land-draw-hint-copy span {
+  font-size: 12px;
+  color: #e6fffb;
+  line-height: 1.3;
 }
 
 .map3d-wireframe-canvas {
@@ -7918,10 +8012,17 @@ html.publish-modal-open .webgl-overlay {
 }
 
 .land-builder-actions {
+  position: sticky;
+  top: 0;
+  z-index: 6;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
+  padding: 6px 2px;
+  background: rgba(9, 14, 26, 0.92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(0, 245, 212, 0.14);
 }
 
 .land-draft-history-bar {
