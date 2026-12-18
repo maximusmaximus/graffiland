@@ -39,6 +39,7 @@ export default function SnapshotLightboxModal({
   onSelectSnapshot = null,
   onDeleteSnapshot = null,
   onVisitLand = null,
+  onGoHome = null,
   onShowHint = null,
   onClose = null
 }) {
@@ -333,9 +334,22 @@ export default function SnapshotLightboxModal({
           data-qr-url={shareUrl}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="snapshot-lightbox-logo-wrap" data-testid="snapshot-lightbox-logo">
-            <BrandLogo variant="lockup" tone="dark" height={16} />
-          </div>
+          {typeof onGoHome === 'function' ? (
+            <button
+              type="button"
+              className="snapshot-lightbox-logo-wrap modal-brand-home-btn"
+              data-testid="snapshot-lightbox-logo"
+              aria-label="SPRAY.LAND Home"
+              title="Return to main recent items map"
+              onClick={() => onGoHome()}
+            >
+              <BrandLogo variant="lockup" tone="dark" height={16} />
+            </button>
+          ) : (
+            <div className="snapshot-lightbox-logo-wrap" data-testid="snapshot-lightbox-logo">
+              <BrandLogo variant="lockup" tone="dark" height={16} />
+            </div>
+          )}
           <div className="snapshot-lightbox-qr-frame" data-testid="snapshot-lightbox-qr-frame">
             {qrDataUrl ? (
               <img

@@ -24,7 +24,7 @@ describe('SPRAY.LAND Logo Click -> Main View of Recent Items & Map', () => {
     // close open views/modals, restore & un-expand sidebar, clear search/selection, reset map, and clean URL
     const fnStart = src.indexOf('const handleReturnToMainMapView = () => {');
     assert.ok(fnStart > 0, 'Expected handleReturnToMainMapView in DesktopHub.jsx');
-    const fnBody = src.slice(fnStart, fnStart + 1800);
+    const fnBody = src.slice(fnStart, fnStart + 2800);
 
     assert.match(fnBody, /setSidebarTab\('list'\)/);
     assert.match(fnBody, /setDrawMode\(false\)/);
@@ -94,5 +94,64 @@ describe('SPRAY.LAND Logo Click -> Main View of Recent Items & Map', () => {
 
     assert.match(cssSrc, /\.desktop-nav \.desktop-brand-home-btn/);
     assert.match(cssSrc, /\.modal-brand-home-btn/);
+  });
+
+  test('Desktop top-bar logo stays clickable above full-screen overlays (Profile, Land Management, Plot Visit, Governance, Snapshots, Gallery Lightbox)', () => {
+    const desktopSrc = readSrc('client/src/components/DesktopHub.jsx');
+    const lightboxSrc = readSrc('client/src/components/SnapshotLightboxModal.jsx');
+    const cssSrc = readSrc('client/src/styles.css');
+
+    // DesktopHub tracks active overlays, syncs --desktop-nav-h, and elevates .desktop-nav
+    assert.match(desktopSrc, /const desktopNavRef = useRef\(null\)/);
+    assert.match(desktopSrc, /<header ref=\{desktopNavRef\} className="desktop-nav">/);
+    assert.match(desktopSrc, /hasActiveDesktopOverlay/);
+    assert.match(desktopSrc, /has-workspace-overlay/);
+    assert.match(desktopSrc, /data-desktop-nav-open/);
+    assert.match(desktopSrc, /--desktop-nav-h/);
+    assert.match(desktopSrc, /data-desktop-overlay-open/);
+
+    // Clicking Mint Land or Leaderboard from persistent top nav docks blocking overlays
+    assert.match(desktopSrc, /const dockVisibleBlockingModals = useCallback/);
+    assert.match(desktopSrc, /function openMintLandMode\(\)\s*\{\s*dockVisibleBlockingModals\(\);/);
+    assert.match(desktopSrc, /function switchSidebarTab\(nextTab\)\s*\{\s*dockVisibleBlockingModals\(\);/);
+
+    // Gallery SnapshotLightboxModal wires bottom-left SPRAY.LAND logo to return home
+    assert.match(desktopSrc, /<SnapshotLightboxModal[\s\S]*?onGoHome=\{handleReturnToMainMapView\}/);
+    assert.match(lightboxSrc, /data-testid="snapshot-lightbox-logo"[\s\S]*?onClick=\{\(\) => onGoHome\(\)\}/);
+
+    // CSS elevates .desktop-nav to match bottom dock (10460) and frames all overlays cleanly below --desktop-nav-h
+    assert.match(cssSrc, /\.desktop-shell\.has-workspace-overlay\s*>\s*\.desktop-nav\s*\{[\s\S]*?z-index:\s*10460;/);
+    assert.match(
+      cssSrc,
+      /\.desktop-shell \.desktop-win-slot > \.modal-backdrop,[\s\S]*?\.desktop-shell \.desktop-win-slot > \.plot-visit-shell\.is-desktop,[\s\S]*?:root\[data-desktop-nav-open='true'\] \.desktop-snapshot-modal-backdrop,[\s\S]*?:root\[data-desktop-nav-open='true'\] \.notif-portal-backdrop\.is-desktop-win-expanded\s*\{[\s\S]*?top:\s*var\(--desktop-nav-h,\s*61px\);/
+    );
+    assert.match(
+      cssSrc,
+      /\.modal-card\.land-mgmt-modal\.is-desktop-workspace\s*\{[\s\S]*?height:\s*calc\(100dvh - var\(--desktop-nav-h,\s*0px\) - var\(--desktop-dock-h,\s*0px\)\)\s*!important;/
+    );
+    assert.match(
+      cssSrc,
+      /\.notif-popover\.is-desktop-win-expanded\s*\{[\s\S]*?inset:\s*calc\(var\(--desktop-nav-h,\s*0px\) \+ 12px\)/
+    );
+  });
+
+  test('Clicking logo while hiding unsaved Mint Land drafts shows a gentle saved-drafts toast with 1-click Resume Drafts action', () => {
+    const desktopSrc = readSrc('client/src/components/DesktopHub.jsx');
+    const fnStart = desktopSrc.indexOf('const handleReturnToMainMapView = () => {');
+    assert.ok(fnStart > 0, 'Expected handleReturnToMainMapView in DesktopHub.jsx');
+    const fnBody = desktopSrc.slice(fnStart, fnStart + 2800);
+
+    // Must check draftParcelsRawRef.current length & active Mint Land state without deleting drafts
+    assert.match(fnBody, /draftParcelsRawRef\.current/);
+    assert.match(fnBody, /wasHidingMintDrafts/);
+    assert.doesNotMatch(fnBody, /setDraftParcelsRaw\(\[\]\)/);
+
+    // Must emit gentle info toast with clear title, count, and Resume Drafts -> openMintLandMode()
+    assert.match(fnBody, /notifySettingsSaved\(/);
+    assert.match(fnBody, /tone:\s*'info'/);
+    assert.match(fnBody, /title:\s*'Mint Land Drafts Saved'/);
+    assert.match(fnBody, /actionLabel:\s*'Resume Drafts'/);
+    assert.match(fnBody, /actionType:\s*'resume_mint_drafts'/);
+    assert.match(fnBody, /openMintLandMode\(\)/);
   });
 });
