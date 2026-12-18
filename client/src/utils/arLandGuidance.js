@@ -503,7 +503,27 @@ export function applyProximitySharpnessToObject3D(
   });
 }
 
-export const AUTO_FADE_DRAW_TOOLS = Object.freeze(new Set(['brush', 'pencil', 'stack', 'erase']));
+export const AUTO_FADE_DRAW_TOOLS = Object.freeze(
+  new Set(['brush', 'pencil', 'pen', 'spraycan', 'stack', 'erase'])
+);
+
+export const HIDE_OTHER_LAND_LABELS_TOOLS = Object.freeze(
+  new Set([
+    'brush',
+    'pencil',
+    'pen',
+    'spraycan',
+    'stack',
+    'erase',
+    'transform',
+    'undo',
+    'clear',
+    'recenter',
+    'search',
+    'drafts',
+    'publish'
+  ])
+);
 
 /**
  * Returns true when drawing, painting, or placing/positioning a 3D model should
@@ -524,6 +544,34 @@ export function shouldAutoFadeOtherArt({
   if (mode !== 'draw') return false;
   const selected = String(activeKeyTool || tool || '').toLowerCase();
   return AUTO_FADE_DRAW_TOOLS.has(selected);
+}
+
+/**
+ * Returns true when the user is using the Brush or any related sculpting, drawing,
+ * or 3D placement tooling so floating AR labels from other nearby lands stay hidden
+ * and never clutter the live drawing canvas.
+ *
+ * Floating land labels remain visible in Review (`preview`), Inspecting-a-Land
+ * (`isInteractingWithLand`), and AR view-only (`arViewSession`) modes.
+ */
+export function shouldHideOtherLandLabelsForTooling({
+  mode = 'draw',
+  activeKeyTool = '',
+  tool = '',
+  painting = false,
+  toolHolding = false,
+  hasPlacedCatalogItem = false,
+  isInteractingWithLand = false,
+  isArViewOnly = false
+} = {}) {
+  if (mode === 'publish' || mode === 'snapshot') return true;
+  if (isInteractingWithLand || isArViewOnly) return false;
+  if (mode === 'transform') return true;
+  if (painting || toolHolding) return true;
+  if (hasPlacedCatalogItem && mode === 'draw') return true;
+  if (mode !== 'draw') return false;
+  const selected = String(activeKeyTool || tool || '').toLowerCase();
+  return HIDE_OTHER_LAND_LABELS_TOOLS.has(selected);
 }
 
 /**

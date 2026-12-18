@@ -74,6 +74,7 @@ import {
 import { markModalOpenedFromPointerUp } from '../utils/modalBackdropGuard.js';
 import {
   shouldAutoFadeOtherArt,
+  shouldHideOtherLandLabelsForTooling,
   shouldIsolatePublishArtView
 } from '../utils/arLandGuidance.js';
 import { shouldCollectOverlayCalibration } from '../utils/overlayCalibrationCollector.js';
@@ -595,6 +596,7 @@ export default function MobileStudio({
   const isInteractingWithLandRef = useRef(false);
   const floatingLabelRegistryRef = useRef({ pills: new Map(), leaders: new Map() });
   const allowDockedInsideLabelRef = useRef(false);
+  const hideFloatingLandLabelsRef = useRef(false);
 
   const clearPlacedCatalogItem = useCallback(() => {
     const mesh = placedCatalogMeshRef.current;
@@ -1278,8 +1280,19 @@ export default function MobileStudio({
     isInteractingWithLand,
     isArViewOnly
   });
+  const hideOtherLandLabelsForTooling = shouldHideOtherLandLabelsForTooling({
+    mode: brush.mode,
+    activeKeyTool: brush.activeKeyTool,
+    tool: brush.tool,
+    painting: Boolean(brush.painting),
+    toolHolding: Boolean(brush.toolHolding),
+    hasPlacedCatalogItem: Boolean(placedCatalogItem),
+    isInteractingWithLand,
+    isArViewOnly
+  });
   isInteractingWithLandRef.current = isInteractingWithLand;
   allowDockedInsideLabelRef.current = Boolean(isInteractingWithLand);
+  hideFloatingLandLabelsRef.current = hideOtherLandLabelsForTooling;
   isArViewOnlyRef.current = isArViewOnly;
   isolatePublishArtRef.current = isolatePublishArt;
   fadeOtherItemsRef.current = shouldAutoFadeOtherArt({
@@ -5731,6 +5744,7 @@ export default function MobileStudio({
         walkingApproachRef={walkingApproachRef}
         floatingLabelRegistryRef={floatingLabelRegistryRef}
         allowDockedInsideLabelRef={allowDockedInsideLabelRef}
+        hideFloatingLandLabelsRef={hideFloatingLandLabelsRef}
         mappingRestartRequired={Boolean(pol.mappingRestartPrompt)}
         mappingDismissed={Boolean(calibrationLowLightNotice || pol.calibrationDismissedReason)}
         setSceneScan={pol.setSceneScan}
@@ -5830,6 +5844,7 @@ export default function MobileStudio({
           !catalogSearchOpen &&
           !drafts.agentOpen &&
           (pol.calibrationReady || isArViewOnly) &&
+          !hideOtherLandLabelsForTooling &&
           brush.mode !== 'publish' &&
           brush.mode !== 'snapshot' &&
           (ar.visibleCameraLands?.length || 0) > 0 && (() => {

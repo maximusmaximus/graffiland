@@ -168,6 +168,7 @@ function ARViewportCanvasInner({
   walkingApproachRef = null,
   floatingLabelRegistryRef = null,
   allowDockedInsideLabelRef = null,
+  hideFloatingLandLabelsRef = null,
   mappingRestartRequired = false,
   mappingDismissed = false,
   setSceneScan,
@@ -2215,6 +2216,7 @@ function ARViewportCanvasInner({
         const projected =
           !isVehicleArNow &&
           !isPublishIsolatedFrame &&
+          !hideFloatingLandLabelsRef?.current &&
           modeRef.current !== 'snapshot' &&
           !cameraHiddenRef.current &&
           nearbyGroupRef.current?.visible !== false &&
@@ -2778,6 +2780,7 @@ function ARViewportCanvasInner({
     walkingApproachRef,
     floatingLabelRegistryRef,
     allowDockedInsideLabelRef,
+    hideFloatingLandLabelsRef,
     modeRef,
     nearbyGroupRef,
     notifyBlockedByPlacedItem,
