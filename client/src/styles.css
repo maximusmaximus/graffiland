@@ -37854,6 +37854,15 @@ body.is-whats-new-page {
 }
 
 /* ================= Desktop View Window Controls (Top-Left) & Bottom Dock ================= */
+:root[data-desktop-nav-open='true'] {
+  --desktop-nav-h: 61px;
+}
+
+/* Keep the desktop top nav bar (and clickable SPRAY.LAND Home logo) cleanly above workspace overlays */
+.desktop-shell.has-workspace-overlay > .desktop-nav {
+  z-index: 10460;
+}
+
 :root[data-desktop-dock-open='true'] {
   --desktop-dock-h: 56px;
 }
@@ -37973,6 +37982,20 @@ body.is-whats-new-page {
   z-index: var(--desktop-win-z, 2000);
 }
 
+/* Frame all desktop workspace overlays cleanly below .desktop-nav so the top-left logo stays clickable */
+.desktop-shell .desktop-win-slot > .modal-backdrop,
+.desktop-shell .desktop-win-slot > .plot-visit-shell.is-desktop,
+:root[data-desktop-nav-open='true'] .desktop-snapshot-modal-backdrop,
+:root[data-desktop-nav-open='true'] .notif-portal-backdrop.is-desktop-win-expanded {
+  top: var(--desktop-nav-h, 61px);
+}
+
+.desktop-shell .desktop-win-slot > .modal-backdrop > .modal-card,
+.desktop-shell .desktop-win-slot > .modal-backdrop > .modal-sheet,
+:root[data-desktop-nav-open='true'] .desktop-snapshot-modal-card {
+  max-height: calc(100dvh - var(--desktop-nav-h, 61px) - 28px - var(--desktop-dock-h, 0px));
+}
+
 /* Reserve clean breathing room above the bottom dock whenever >=1 view is minimized */
 .desktop-shell.has-window-dock .desktop-win-slot > .modal-backdrop,
 :root[data-desktop-dock-open='true'] .desktop-snapshot-modal-backdrop {
@@ -37982,7 +38005,7 @@ body.is-whats-new-page {
 .desktop-shell.has-window-dock .desktop-win-slot > .modal-backdrop > .modal-card,
 .desktop-shell.has-window-dock .desktop-win-slot > .modal-backdrop > .modal-sheet,
 :root[data-desktop-dock-open='true'] .desktop-snapshot-modal-card {
-  max-height: calc(100dvh - 28px - var(--desktop-dock-h, 56px));
+  max-height: calc(100dvh - var(--desktop-nav-h, 61px) - 28px - var(--desktop-dock-h, 56px));
 }
 
 .desktop-shell.has-window-dock
@@ -38002,8 +38025,8 @@ body.is-whats-new-page {
 .desktop-snapshot-modal-card.is-desktop-win-expanded {
   width: calc(100vw - 20px) !important;
   max-width: none !important;
-  height: calc(100dvh - 20px - var(--desktop-dock-h, 0px)) !important;
-  max-height: calc(100dvh - 20px - var(--desktop-dock-h, 0px)) !important;
+  height: calc(100dvh - var(--desktop-nav-h, 0px) - 20px - var(--desktop-dock-h, 0px)) !important;
+  max-height: calc(100dvh - var(--desktop-nav-h, 0px) - 20px - var(--desktop-dock-h, 0px)) !important;
   border-radius: 14px !important;
   transition:
     width 180ms ease,
@@ -38020,11 +38043,11 @@ body.is-whats-new-page {
 
 /* PlotVisitView defaults full-screen on desktop; clicking Restore shrinks into a floating window */
 .desktop-win-slot.is-compact-floating > .plot-visit-shell.is-desktop {
-  inset: 22px auto auto 50% !important;
+  inset: calc(var(--desktop-nav-h, 0px) + 18px) auto auto 50% !important;
   transform: translateX(-50%);
   width: min(1120px, calc(100vw - 56px));
-  height: calc(86dvh - var(--desktop-dock-h, 0px));
-  max-height: calc(100dvh - 44px - var(--desktop-dock-h, 0px));
+  height: calc(86dvh - var(--desktop-nav-h, 0px) - var(--desktop-dock-h, 0px));
+  max-height: calc(100dvh - var(--desktop-nav-h, 0px) - 36px - var(--desktop-dock-h, 0px));
   border-radius: 18px;
   border: 1px solid rgba(0, 245, 212, 0.34);
   box-shadow:
@@ -38308,11 +38331,11 @@ body.is-whats-new-page {
 
 .notif-popover.is-desktop-win-expanded {
   position: fixed !important;
-  inset: 12px 12px calc(12px + var(--desktop-dock-h, 0px)) 12px !important;
+  inset: calc(var(--desktop-nav-h, 0px) + 12px) 12px calc(12px + var(--desktop-dock-h, 0px)) 12px !important;
   width: calc(100vw - 24px) !important;
   max-width: none !important;
-  height: calc(100dvh - 24px - var(--desktop-dock-h, 0px)) !important;
-  max-height: calc(100dvh - 24px - var(--desktop-dock-h, 0px)) !important;
+  height: calc(100dvh - var(--desktop-nav-h, 0px) - 24px - var(--desktop-dock-h, 0px)) !important;
+  max-height: calc(100dvh - var(--desktop-nav-h, 0px) - 24px - var(--desktop-dock-h, 0px)) !important;
   z-index: 10440 !important;
   border-radius: 16px !important;
   margin: 0 !important;
@@ -39302,8 +39325,8 @@ body.is-whats-new-page {
   > .modal-card.land-mgmt-modal.is-desktop-workspace {
   width: 100vw !important;
   max-width: none !important;
-  height: calc(100dvh - var(--desktop-dock-h, 0px)) !important;
-  max-height: calc(100dvh - var(--desktop-dock-h, 0px)) !important;
+  height: calc(100dvh - var(--desktop-nav-h, 0px) - var(--desktop-dock-h, 0px)) !important;
+  max-height: calc(100dvh - var(--desktop-nav-h, 0px) - var(--desktop-dock-h, 0px)) !important;
   border-radius: 0 !important;
   border: none !important;
   padding: 0 !important;
@@ -39323,8 +39346,8 @@ body.is-whats-new-page {
   > .modal-card.land-mgmt-modal.is-desktop-workspace {
   width: min(1140px, calc(100vw - 44px));
   max-width: none;
-  height: min(86dvh, calc(100dvh - 40px - var(--desktop-dock-h, 0px)));
-  max-height: calc(100dvh - 40px - var(--desktop-dock-h, 0px));
+  height: min(86dvh, calc(100dvh - var(--desktop-nav-h, 0px) - 40px - var(--desktop-dock-h, 0px)));
+  max-height: calc(100dvh - var(--desktop-nav-h, 0px) - 40px - var(--desktop-dock-h, 0px));
   border-radius: 16px;
   border: 1px solid rgba(0, 245, 212, 0.32);
   padding: 0;

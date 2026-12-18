@@ -252,6 +252,7 @@ export default function DesktopHub({
   const [sculptures, setSculptures] = useState([]);
   const [parcels, setParcels] = useState([]);
   const mapStageRef = useRef(null);
+  const desktopNavRef = useRef(null);
   const searchHydrateInFlightRef = useRef(new Set());
   const parcelsStateRef = useRef(parcels);
   parcelsStateRef.current = parcels;
@@ -655,6 +656,17 @@ export default function DesktopHub({
   );
   const minimizeDesktopWin = useCallback((id) => {
     setDesktopWinState((prev) => minimizeWindow(prev, id));
+  }, []);
+  const dockVisibleBlockingModals = useCallback(() => {
+    setDesktopWinState((prev) => {
+      let next = prev;
+      for (const w of desktopOpenWindowsRef.current || []) {
+        if (w.id !== SIDEBAR_WINDOW_ID && w.blocksMap && !isWindowMinimized(next, w.id)) {
+          next = minimizeWindow(next, w.id);
+        }
+      }
+      return next;
+    });
   }, []);
   const restoreDesktopWin = useCallback((id) => {
     setDesktopWinState((prev) => focusWindow(prev, id));
@@ -2541,6 +2553,7 @@ export default function DesktopHub({
   }
 
   function openMintLandMode() {
+    dockVisibleBlockingModals();
     setSidebarTab('land');
     resumeDrawAfterDeleteRef.current = true;
     setDrawMode(true);
@@ -2548,6 +2561,7 @@ export default function DesktopHub({
   }
 
   function switchSidebarTab(nextTab) {
+    dockVisibleBlockingModals();
     setSidebarTab(nextTab);
     restoreDesktopWin(SIDEBAR_WINDOW_ID);
     if (nextTab === 'land') {
@@ -5111,6 +5125,82 @@ export default function DesktopHub({
   });
 
   const desktopDockVisible = shouldShowDesktopDock(desktopWinState, desktopOpenWindows);
+  const hasActiveDesktopOverlay =
+    !loginOpen &&
+    desktopOpenWindows.some(
+      (w) =>
+        w.id !== SIDEBAR_WINDOW_ID &&
+        !isWindowMinimized(desktopWinState, w.id) &&
+        (w.blocksMap ||
+          w.id === 'title-land' ||
+          (w.id === NOTIFICATIONS_WINDOW_ID &&
+            isWindowExpanded(desktopWinState, NOTIFICATIONS_WINDOW_ID, false)))
+    );
+
+  // Keep desktop top navigation bar height synced to --desktop-nav-h so full-screen
+  // desktop overlays (Land Management, Profile, Plot Visit, Governance, Snapshots, etc.)
+  // frame cleanly below the bar and the top-left SPRAY.LAND logo stays clickable at all times.
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.documentElement) return undefined;
+    const rootEl = document.documentElement;
+    rootEl.setAttribute('data-desktop-nav-open', 'true');
+    const syncNavHeight = () => {
+      const el = desktopNavRef.current;
+      const rect = el && typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      const measured = rect ? Math.ceil(Math.max(rect.height || 0, rect.bottom || 0)) : 0;
+      const heightPx = measured >= 44 && measured <= 420 ? measured : 61;
+      rootEl.style.setProperty('--desktop-nav-h', `${heightPx}px`);
+    };
+    syncNavHeight();
+    const rafId =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(syncNavHeight)
+        : 0;
+    let ro = null;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.ResizeObserver === 'function' &&
+      desktopNavRef.current
+    ) {
+      ro = new window.ResizeObserver(syncNavHeight);
+      ro.observe(desktopNavRef.current);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', syncNavHeight);
+    }
+    return () => {
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      ro?.disconnect?.();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', syncNavHeight);
+      }
+      rootEl.removeAttribute('data-desktop-nav-open');
+      rootEl.style.removeProperty('--desktop-nav-h');
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.documentElement) return undefined;
+    const rootEl = document.documentElement;
+    if (hasActiveDesktopOverlay) {
+      rootEl.setAttribute('data-desktop-overlay-open', 'true');
+      const el = desktopNavRef.current;
+      if (el && typeof el.getBoundingClientRect === 'function') {
+        const rect = el.getBoundingClientRect();
+        const measured = Math.ceil(Math.max(rect.height || 0, rect.bottom || 0));
+        if (measured >= 44 && measured <= 420) {
+          rootEl.style.setProperty('--desktop-nav-h', `${measured}px`);
+        }
+      }
+    } else {
+      rootEl.removeAttribute('data-desktop-overlay-open');
+    }
+    return () => {
+      rootEl.removeAttribute('data-desktop-overlay-open');
+    };
+  }, [hasActiveDesktopOverlay]);
 
   useEffect(() => {
     scheduleViewportResizeEvent();
@@ -5132,8 +5222,15 @@ export default function DesktopHub({
   /**
    * Clicking the SPRAY.LAND brand logo returns the user straight to the main view:
    * recent items list + live 3D map, closing any active drawers/modals/sub-tabs and clearing search/deep-link state.
+   * If unsaved Mint Land drafts were hidden in the process, gently reassure the user with a 1-click resume toast.
    */
   const handleReturnToMainMapView = () => {
+    const unsavedDraftCount = Array.isArray(draftParcelsRawRef.current)
+      ? draftParcelsRawRef.current.length
+      : 0;
+    const wasHidingMintDrafts =
+      unsavedDraftCount > 0 && (Boolean(drawModeRef.current) || sidebarTab === 'land');
+
     setLoginOpen(false);
     setSelected(null);
     setPlotActiveTarget(null);
@@ -5172,6 +5269,24 @@ export default function DesktopHub({
     setExpandedDesktopWin(SIDEBAR_WINDOW_ID, false);
     setMapHomeResetTrigger((n) => n + 1);
     refreshData();
+
+    if (wasHidingMintDrafts) {
+      const draftWord = unsavedDraftCount === 1 ? 'draft' : 'drafts';
+      const verb = unsavedDraftCount === 1 ? 'is' : 'are';
+      notifySettingsSaved(
+        `Your ${unsavedDraftCount} unsaved Mint Land ${draftWord} ${verb} still saved in Mint Land.`,
+        {
+          tone: 'info',
+          title: 'Mint Land Drafts Saved',
+          durationMs: 6500,
+          actionLabel: 'Resume Drafts',
+          actionType: 'resume_mint_drafts',
+          onAction: () => {
+            openMintLandMode();
+          }
+        }
+      );
+    }
 
     if (typeof window !== 'undefined' && window.history?.replaceState) {
       try {
@@ -5212,10 +5327,13 @@ export default function DesktopHub({
       onWindowStateChange={handleNotifWindowStateChange}
     >
     <div
-      className={`desktop-shell ${desktopDockVisible ? 'has-window-dock' : ''}`.trim()}
+      className={`desktop-shell ${desktopDockVisible ? 'has-window-dock' : ''} ${
+        hasActiveDesktopOverlay ? 'has-workspace-overlay' : ''
+      }`.trim()}
       data-desktop-dock-visible={desktopDockVisible ? 'true' : 'false'}
+      data-desktop-overlay-open={hasActiveDesktopOverlay ? 'true' : 'false'}
     >
-      <header className="desktop-nav">
+      <header ref={desktopNavRef} className="desktop-nav">
         <button
           type="button"
           className="brand desktop-brand-home-btn"
@@ -7272,6 +7390,7 @@ export default function DesktopHub({
           notifySettingsSaved('Snapshot deleted.');
         }}
         onShowHint={(msg) => notifySettingsSaved(msg)}
+        onGoHome={handleReturnToMainMapView}
         onClose={() => {
           setActiveNotifSnapshot(null);
           setActiveSnapshotGalleryList([]);
