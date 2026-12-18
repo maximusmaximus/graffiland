@@ -611,10 +611,15 @@ export function validateLandmarkPackPayload(body = {}, { fallbackSolarRegime = '
     });
     featureCount += cleanFeatures.length;
     const slot = normalizeLightingSlot(kf?.lightingTag || body?.lightingTag, fallbackSolarRegime);
+    const cleanHeadingFrame =
+      kf?.headingFrame === 'true-north' || kf?.headingFrame === 'relative'
+        ? kf.headingFrame
+        : '';
     return {
       keyframeIndex: idx,
       yawOffsetDeg: Math.round(Number(kf?.yawOffsetDeg || 0) * 10) / 10,
       pitchDeg: Math.round(Number(kf?.pitchDeg || 0) * 10) / 10,
+      ...(cleanHeadingFrame ? { headingFrame: cleanHeadingFrame } : {}),
       frameWidth: Math.min(1920, Math.max(64, Number(kf?.frameWidth || 160))),
       frameHeight: Math.min(1080, Math.max(48, Number(kf?.frameHeight || 120))),
       lightingTag: slot,

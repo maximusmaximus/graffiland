@@ -323,6 +323,8 @@ export function matchAgainstKeyframes(
       reprojectionErrorPx: 999,
       poseCorrectionYawRad: 0,
       matchedKeyframeIndex: -1,
+      matchedKeyframeYawOffsetDeg: null,
+      matchedKeyframeHeadingFrame: '',
       matchedLightingSlot: '',
       matchedDescriptors: []
     };
@@ -333,6 +335,8 @@ export function matchAgainstKeyframes(
     reprojectionErrorPx: 999,
     poseCorrectionYawRad: 0,
     matchedKeyframeIndex: -1,
+    matchedKeyframeYawOffsetDeg: null,
+    matchedKeyframeHeadingFrame: '',
     matchedLightingSlot: '',
     matchedDescriptors: []
   };
@@ -396,6 +400,10 @@ export function matchAgainstKeyframes(
         estimatedScale: ransac.estimatedScale,
         estimatedRotationRad: ransac.estimatedRotationRad,
         matchedKeyframeIndex: kIdx,
+        matchedKeyframeYawOffsetDeg: Number.isFinite(Number(kf.yawOffsetDeg))
+          ? Number(kf.yawOffsetDeg)
+          : null,
+        matchedKeyframeHeadingFrame: String(kf.headingFrame || ''),
         matchedLightingSlot: String(kf.lightingTag || 'daylight'),
         // Emit strictly verified RANSAC inliers (never pre-RANSAC outlier matches)
         matchedDescriptors: ransac.inliers.slice(0, 32).map((m) => ({
@@ -442,6 +450,54 @@ export function meetsClientInitialCalibrationGate(keyframes = []) {
     spreadRatio: Math.round(spreadRatio * 1000) / 1000,
     avgResponse: Math.round(avgResponse * 100) / 100
   };
+}
+
+/**
+ * Computes the residual Earth-Y yaw correction (radians, Three.js `+Y` CCW positive)
+ * between a True-North calibrated ORB landmark match and the live camera heading.
+ *
+ * Unlike raw image-plane horizontal pixel shift (`poseCorrectionYawRad`), this subtracts
+ * the user's real camera rotation relative to `matchedKeyframeYawOffsetDeg` so normal
+ * panning across a land yields 0.0° residual and NEVER drags stationary 3D models along
+ * with the camera. Legacy keyframes lacking `headingFrame: 'true-north'` return `null`.
+ */
+export function computeTrueNorthOrbYawErrorRad({
+  match = null,
+  liveTrueHeadingDeg = null,
+  horizontalFovDeg = 62,
+  minInliers = 8,
+  maxReprojErrPx = 5.5,
+  maxCorrectionRad = 0.45
+} = {}) {
+  if (!match || typeof match !== 'object') return null;
+  const inliers = Number(match.inlierCount || 0);
+  const reproj = Number(match.reprojectionErrorPx);
+  if (inliers < minInliers || !Number.isFinite(reproj) || reproj > maxReprojErrPx) {
+    return null;
+  }
+  if (String(match.matchedKeyframeHeadingFrame || '').toLowerCase() !== 'true-north') {
+    return null;
+  }
+  const kfYawDeg = Number(match.matchedKeyframeYawOffsetDeg);
+  const liveHeading = Number(liveTrueHeadingDeg);
+  const rawShiftRad = Number(match.poseCorrectionYawRad);
+  if (!Number.isFinite(kfYawDeg) || !Number.isFinite(liveHeading) || !Number.isFinite(rawShiftRad)) {
+    return null;
+  }
+  const safeHFov = Math.max(30, Math.min(95, Number(horizontalFovDeg) || 62));
+  // centerDx < 0 means landmarks shifted LEFT on screen -> camera turned RIGHT (+heading)
+  const visualDeltaFromKfDeg = -((rawShiftRad * 180) / Math.PI) * (safeHFov / 62);
+  const visualTrueHeadingDeg = (((kfYawDeg + visualDeltaFromKfDeg) % 360) + 360) % 360;
+  let compassErrDeg = (((visualTrueHeadingDeg - liveHeading) % 360) + 540) % 360 - 180;
+  if (compassErrDeg === -180) compassErrDeg = 180;
+  // Positive clockwise compass heading error requires negative Three.js +Y yaw rotation
+  const residualRad = -(compassErrDeg * Math.PI) / 180;
+  const limit = Math.max(0.05, Math.min(0.65, Number(maxCorrectionRad) || 0.45));
+  if (Math.abs(residualRad) > limit * 1.6) {
+    // Reject gross wrong-direction false matches
+    return null;
+  }
+  return Math.max(-limit, Math.min(limit, Math.round(residualRad * 1000) / 1000));
 }
 
 /**

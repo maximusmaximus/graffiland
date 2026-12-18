@@ -15,13 +15,91 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const _tmpQ1 = new THREE.Quaternion();
 const _tmpQ2 = new THREE.Quaternion();
 const _tmpQ3 = new THREE.Quaternion();
+const _tmpQ4 = new THREE.Quaternion();
 const _tmpFwd = new THREE.Vector3();
 const _tmpUp = new THREE.Vector3();
+const _tmpRight = new THREE.Vector3();
 const _tmpGravLocal = new THREE.Vector3();
 const _tmpGravWorld = new THREE.Vector3();
 const _tmpAxis = new THREE.Vector3();
 const _tmpGyroVec = new THREE.Vector3();
 const _tmpGyroQ = new THREE.Quaternion();
+
+function wrapRadPi(rad) {
+  let r = Number(rad) || 0;
+  if (!Number.isFinite(r)) return 0;
+  r = ((r + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  return r;
+}
+
+/**
+ * Detects Chromium-family browsers (Android Chrome, Edge, Samsung Internet, Brave, Opera)
+ * where Blink's `DeviceMotionEventPump::GetDataFromSharedMemory` passes raw hardware
+ * `(gyro.x, gyro.y, gyro.z)` directly into `(rotationRate.alpha, beta, gamma)` instead of
+ * the W3C `(alpha=z, beta=x, gamma=y)` mapping.
+ *
+ * @param {string} [userAgent]
+ * @returns {boolean}
+ */
+export function detectChromiumRotationRateAxisOrder(
+  userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : ''
+) {
+  const ua = String(userAgent || '');
+  if (!ua) return false;
+  // iOS browsers (Safari, CriOS, FxiOS, EdgiOS) all use WebKit's W3C-ordered DeviceMotionEvent.
+  if (/iPhone|iPad|iPod|CriOS|FxiOS|EdgiOS/i.test(ua)) return false;
+  if (/Firefox|Fennec/i.test(ua)) return false;
+  return /Chrome\/|Chromium\/|EdgA?\/|SamsungBrowser\/|OPR\//i.test(ua);
+}
+
+/**
+ * Extracts angular velocity vector `(wx, wy, wz)` in camera/device local radians/sec
+ * (`+X` screen right, `+Y` screen up, `+Z` out of screen) from `DeviceMotionEvent.rotationRate`,
+ * accounting for Chromium's `(alpha=x, beta=y, gamma=z)` vs W3C `(alpha=z, beta=x, gamma=y)` order
+ * and current screen rotation angle.
+ */
+export function extractDeviceMotionGyroRadPerSec(
+  rotationRate,
+  { chromiumAxisOrder = false, screenOrientDeg = 0, outVec = new THREE.Vector3() } = {}
+) {
+  if (
+    !rotationRate ||
+    !Number.isFinite(rotationRate.alpha) ||
+    !Number.isFinite(rotationRate.beta) ||
+    !Number.isFinite(rotationRate.gamma)
+  ) {
+    return outVec.set(0, 0, 0);
+  }
+  if (chromiumAxisOrder) {
+    // Chromium Blink passes (gyro.x, gyro.y, gyro.z) as (alpha, beta, gamma) in deg/s
+    outVec.set(
+      rotationRate.alpha * DEG2RAD,
+      rotationRate.beta * DEG2RAD,
+      rotationRate.gamma * DEG2RAD
+    );
+  } else {
+    // W3C / iOS Safari spec: beta around +X_dev, gamma around +Y_dev, alpha around +Z_dev
+    outVec.set(
+      rotationRate.beta * DEG2RAD,
+      rotationRate.gamma * DEG2RAD,
+      rotationRate.alpha * DEG2RAD
+    );
+  }
+  if (screenOrientDeg) {
+    _tmpQ3.setFromAxisAngle(Z_AXIS, (Number(screenOrientDeg) || 0) * DEG2RAD);
+    outVec.applyQuaternion(_tmpQ3);
+  }
+  return outVec;
+}
+
+function extractPitchRollDegFromQuat(quat) {
+  if (!quat) return { pitchDeg: 0, rollDeg: 0 };
+  _tmpFwd.set(0, 0, -1).applyQuaternion(quat);
+  _tmpRight.set(1, 0, 0).applyQuaternion(quat);
+  const pitchDeg = Math.asin(Math.max(-1, Math.min(1, _tmpFwd.y))) * RAD2DEG;
+  const rollDeg = Math.asin(Math.max(-1, Math.min(1, _tmpRight.y))) * RAD2DEG;
+  return { pitchDeg, rollDeg };
+}
 
 export function normalizeDeg360(deg) {
   const n = Number(deg);
@@ -71,6 +149,24 @@ export function absoluteSensorQuatToThreeCameraQuat(
 
   outQuat.copy(_tmpQ2).multiply(Q_W3C_EARTH_TO_THREE).multiply(_tmpQ1).multiply(_tmpQ3).normalize();
   return outQuat;
+}
+
+/**
+ * Converts a W3C `RelativeOrientationSensor.quaternion` (`[qx, qy, qz, qw]`, Android
+ * `TYPE_GAME_ROTATION_VECTOR` — 200Hz hardware DSP gyro+accel with zero magnetometer)
+ * into a gravity-leveled Three.js camera Quaternion (`+Y = Up`, arbitrary constant yaw origin).
+ *
+ * @param {number[] | Float32Array} sensorQuatArray
+ * @param {number} [screenOrientDeg]
+ * @param {THREE.Quaternion} [outQuat]
+ * @returns {THREE.Quaternion}
+ */
+export function relativeSensorQuatToThreeCameraQuat(
+  sensorQuatArray,
+  screenOrientDeg = 0,
+  outQuat = new THREE.Quaternion()
+) {
+  return absoluteSensorQuatToThreeCameraQuat(sensorQuatArray, screenOrientDeg, 0, outQuat);
 }
 
 /**
@@ -146,21 +242,30 @@ export function estimateCameraVerticalFovDeg({
 
 /**
  * Multi-sensor True-North AR orientation fusion engine:
- * - Android: W3C `AbsoluteOrientationSensor` (60Hz hardware quaternion) or `deviceorientationabsolute`,
- *   converted from Magnetic North to True North using WMM-2025 declination.
- * - iOS Safari: Complementary quaternion filter fusing 60Hz `devicemotion.rotationRate` +
- *   gravity (`accelerationIncludingGravity`) + True-North `webkitCompassHeading` weighted by
- *   `webkitCompassAccuracy` with automatic magnetic-spike anomaly rejection.
+ * - Android: W3C `RelativeOrientationSensor` (60Hz hardware `TYPE_GAME_ROTATION_VECTOR`
+ *   gyro+accel quaternion, 100% magnetometer-free) + `AbsoluteOrientationSensor` (or
+ *   `deviceorientation` relative + `deviceorientationabsolute` fallback) with WMM-2025
+ *   declination so stationary lands & 3D models stay 1:1 world-locked through fast pans
+ *   and heavy indoor magnetic interference.
+ * - iOS Safari: Pure Earth-Y True-North yaw alignment over CoreMotion's gravity-leveled
+ *   relative orientation (`alpha, beta, gamma`) + `webkitCompassHeading` weighted by
+ *   `webkitCompassAccuracy` with magnetic spike & gradual-drift rejection.
+ * - Safe fallback when only absolute orientation + `devicemotion` exist: corrects Chromium's
+ *   `(alpha=x, beta=y, gamma=z)` rotationRate axis order and self-validates against pitch/roll
+ *   and yaw correlation so dead or scrambled `devicemotion` streams can NEVER freeze AR tracking.
  * - Cross-checks persistent magnetometer bias against walking GPS course-over-ground.
- * - Applies ORB visual yaw correction and user manual compass nudge cleanly without disturbing gyro.
+ * - Applies True-North ORB visual yaw correction and user manual compass nudge cleanly.
  */
 export class ArOrientationFusion {
-  constructor() {
+  constructor({ chromiumRotationRateOrder = null } = {}) {
     this.quat = new THREE.Quaternion();
     this.gyroQuat = new THREE.Quaternion();
+    this.relQuat = new THREE.Quaternion();
     this.initialized = false;
     this.gyroInitialized = false;
+    this.relInitialized = false;
     this.source = 'none'; // 'absolute-sensor' | 'ios-compass-fused' | 'absolute-euler' | 'relative-gyro' | 'none'
+    this.relSource = 'none'; // 'relative-sensor' | 'relative-euler' | 'ios-relative' | 'none'
     this.trueNorthLocked = false;
     this.declinationDeg = 0;
     this.headingAccuracyDeg = null;
@@ -172,21 +277,52 @@ export class ArOrientationFusion {
     this.courseBiasDeg = 0;
     this.yawDriftLockActive = false;
 
+    this.chromiumRotationRateOrder =
+      typeof chromiumRotationRateOrder === 'boolean'
+        ? chromiumRotationRateOrder
+        : detectChromiumRotationRateAxisOrder();
+    this.devicemotionGyroUntrusted = false;
+    this.maxGyroRateSeenDegPerSec = 0;
+    this.gyroValidationAnchor = null;
+
     this.lastAbsSensorTs = 0;
+    this.lastRelSensorTs = 0;
+    this.lastRelEulerTs = 0;
     this.lastMotionTs = 0;
     this.gyroMotionSampleCount = 0;
     this.lastGyroRateDegPerSec = 0;
     this.lastCompassHeadingDeg = null;
     this.lastCompassTs = 0;
+    this.lastRelHeadingAtCompassDeg = null;
     this.prevRelQuat = null;
+    this.relYawToTrueNorthRad = 0;
+    this.relYawAligned = false;
     this.lastHeadingDeg = 0;
     this.cleanHeadingBeforeInterferenceDeg = null;
     this.compassDriftAnchor = null;
     this.interferenceRecoveryAnchor = null;
   }
 
+  _hasActiveRelativeOrientation(nowMs = Date.now()) {
+    if (!this.relInitialized) return false;
+    if (this.relSource === 'relative-sensor') {
+      return this.lastRelSensorTs > 0 && nowMs - this.lastRelSensorTs < 650;
+    }
+    if (this.relSource === 'relative-euler') {
+      return this.lastRelEulerTs > 0 && nowMs - this.lastRelEulerTs < 650;
+    }
+    if (this.relSource === 'ios-relative') {
+      return this.source === 'ios-compass-fused';
+    }
+    return false;
+  }
+
   _hasActiveGyroStream(nowMs = Date.now()) {
+    if (this._hasActiveRelativeOrientation(nowMs)) {
+      return true;
+    }
     return (
+      !this.devicemotionGyroUntrusted &&
       this.gyroInitialized &&
       this.gyroMotionSampleCount >= 2 &&
       this.lastMotionTs > 0 &&
@@ -194,9 +330,23 @@ export class ArOrientationFusion {
     );
   }
 
+  _composeRelWithTrueNorthYaw(relQuat, outQuat = this.quat) {
+    this.relYawToTrueNorthRad = wrapRadPi(this.relYawToTrueNorthRad);
+    _tmpQ2.setFromAxisAngle(UP_AXIS, this.relYawToTrueNorthRad);
+    outQuat.copy(_tmpQ2).multiply(relQuat).normalize();
+    return outQuat;
+  }
+
+  _preserveTargetPitchRollWithYaw(targetQ, targetHeadingDeg, desiredHeadingDeg, outQuat = this.quat) {
+    const yawDiffDeg = shortestSignedAngleDeg(targetHeadingDeg, desiredHeadingDeg);
+    _tmpQ2.setFromAxisAngle(UP_AXIS, yawDiffDeg * DEG2RAD);
+    outQuat.copy(_tmpQ2).multiply(targetQ).normalize();
+    return outQuat;
+  }
+
   _syncGyroAnchor(targetHeading, nowMs) {
     if (!this.gyroInitialized) {
-      this.gyroQuat.copy(this.quat);
+      this.gyroQuat.copy(this.relInitialized ? this.relQuat : this.quat);
       this.gyroInitialized = true;
     }
     const gyroDeg = extractCameraHeadingDegFromQuat(this.gyroQuat);
@@ -206,6 +356,83 @@ export class ArOrientationFusion {
       ts: nowMs
     };
     this.interferenceRecoveryAnchor = null;
+  }
+
+  /**
+   * Self-validates raw JS `devicemotion.rotationRate` integration when no hardware
+   * `RelativeOrientationSensor` / `relative-euler` stream is active:
+   * - If gravity-driven pitch/roll in `targetQ` changes > 8° while `rotationRate` has
+   *   reported all zeros (< 0.5 deg/s), marks `devicemotion` gyro as dead/stubbed.
+   * - If `rotationRate` reports vigorous motion (>= 12 deg/s) while `targetQ` yaws >= 16°,
+   *   yet integrated `gyroQuat` yaw is zero, opposite-sign, or < 35% of `targetQ`'s yaw,
+   *   marks `devicemotion` gyro as axis-mismatched and immediately reverts to direct
+   *   hardware `targetQ` tracking so models can NEVER freeze and follow the camera.
+   */
+  _validateDevicemotionGyroAgainstTarget(targetQ, targetHeading, nowMs) {
+    if (this.devicemotionGyroUntrusted || this._hasActiveRelativeOrientation(nowMs)) {
+      return;
+    }
+    if (!this.gyroInitialized || this.gyroMotionSampleCount < 2) {
+      return;
+    }
+    const { pitchDeg, rollDeg } = extractPitchRollDegFromQuat(targetQ);
+    const gyroDeg = extractCameraHeadingDegFromQuat(this.gyroQuat);
+    if (!this.gyroValidationAnchor || nowMs - this.gyroValidationAnchor.ts > 1500) {
+      this.gyroValidationAnchor = {
+        ts: nowMs,
+        compassDeg: targetHeading,
+        gyroDeg,
+        pitchDeg,
+        rollDeg,
+        maxRateDegPerSec: this.lastGyroRateDegPerSec
+      };
+      return;
+    }
+
+    const anchor = this.gyroValidationAnchor;
+    if (this.lastGyroRateDegPerSec > anchor.maxRateDegPerSec) {
+      anchor.maxRateDegPerSec = this.lastGyroRateDegPerSec;
+    }
+    const elapsedMs = nowMs - anchor.ts;
+    if (elapsedMs < 180) return;
+
+    const pitchDelta = Math.abs(pitchDeg - anchor.pitchDeg);
+    const rollDelta = Math.abs(rollDeg - anchor.rollDeg);
+    const compassDelta = shortestSignedAngleDeg(targetHeading, anchor.compassDeg);
+    const gyroDelta = shortestSignedAngleDeg(gyroDeg, anchor.gyroDeg);
+
+    const deadZeroGyro =
+      this.maxGyroRateSeenDegPerSec < 0.5 && (pitchDelta > 8 || rollDelta > 8);
+    const axisScrambledGyro =
+      anchor.maxRateDegPerSec >= 12 &&
+      Math.abs(compassDelta) >= 16 &&
+      (gyroDelta * compassDelta <= 0 || Math.abs(gyroDelta) < Math.abs(compassDelta) * 0.35);
+
+    if (deadZeroGyro || axisScrambledGyro) {
+      this.devicemotionGyroUntrusted = true;
+      this.gyroValidationAnchor = null;
+      if (this.magneticInterference) {
+        this.magneticInterference = false;
+        this.lastInterferenceReason = '';
+        this.cleanHeadingBeforeInterferenceDeg = null;
+        this.interferenceUntilMs = 0;
+      }
+      this.quat.copy(targetQ);
+      this.gyroQuat.copy(targetQ);
+      this._syncGyroAnchor(targetHeading, nowMs);
+      return;
+    }
+
+    if (elapsedMs >= 900) {
+      this.gyroValidationAnchor = {
+        ts: nowMs,
+        compassDeg: targetHeading,
+        gyroDeg,
+        pitchDeg,
+        rollDeg,
+        maxRateDegPerSec: this.lastGyroRateDegPerSec
+      };
+    }
   }
 
   /**
@@ -328,26 +555,81 @@ export class ArOrientationFusion {
     }
   }
 
+  _ingestRelativeQuaternion(curRelQuat, relSourceName, nowMs) {
+    const prevRelSource = this.relSource;
+    const switchedRelSource = this.relInitialized && prevRelSource !== relSourceName;
+
+    this.relQuat.copy(curRelQuat);
+    this.relInitialized = true;
+    this.relSource = relSourceName;
+    if (relSourceName === 'relative-sensor') {
+      this.lastRelSensorTs = nowMs;
+    } else if (relSourceName === 'relative-euler') {
+      this.lastRelEulerTs = nowMs;
+    }
+    this.gyroQuat.copy(curRelQuat);
+    this.gyroInitialized = true;
+
+    if (!this.initialized) {
+      this.quat.copy(curRelQuat);
+      this.initialized = true;
+      this.source = 'relative-gyro';
+      this.headingAccuracyDeg = null;
+      this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
+      return this.quat;
+    }
+
+    if (this.trueNorthLocked && (!this.relYawAligned || switchedRelSource)) {
+      const curWorldHeading = extractCameraHeadingDegFromQuat(this.quat);
+      const curRelHeading = extractCameraHeadingDegFromQuat(curRelQuat);
+      this.relYawToTrueNorthRad = shortestSignedAngleDeg(curRelHeading, curWorldHeading) * DEG2RAD;
+      this.relYawAligned = true;
+      this.lastRelHeadingAtCompassDeg = curRelHeading;
+      this._syncGyroAnchor(this.lastCompassHeadingDeg ?? curWorldHeading, nowMs);
+    }
+
+    if (this.relYawAligned) {
+      this._composeRelWithTrueNorthYaw(curRelQuat, this.quat);
+    } else {
+      this.quat.copy(curRelQuat);
+    }
+
+    this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
+    return this.quat;
+  }
+
   /**
-   * Ingests a W3C `AbsoluteOrientationSensor` quaternion `[qx, qy, qz, qw]`.
+   * Ingests a W3C `RelativeOrientationSensor` quaternion `[qx, qy, qz, qw]` (Android
+   * `TYPE_GAME_ROTATION_VECTOR` — 200Hz hardware DSP gyro+accel with zero magnetometer).
    */
-  updateFromAbsoluteSensor(sensorQuatArray, screenOrientDeg = 0, nowMs = Date.now()) {
-    const targetQ = absoluteSensorQuatToThreeCameraQuat(
+  updateFromRelativeSensor(sensorQuatArray, screenOrientDeg = 0, nowMs = Date.now()) {
+    const curRelQuat = relativeSensorQuatToThreeCameraQuat(
       sensorQuatArray,
       screenOrientDeg,
-      this.declinationDeg,
-      new THREE.Quaternion()
+      _tmpQ4
     );
-    this.lastAbsSensorTs = nowMs;
+    return this._ingestRelativeQuaternion(curRelQuat, 'relative-sensor', nowMs);
+  }
 
+  _ingestAbsoluteTargetQuat(targetQ, sourceName, nominalAccDeg, nowMs) {
     const targetHeading = extractCameraHeadingDegFromQuat(targetQ);
-    if (!this.initialized) {
-      this.quat.copy(targetQ);
+    const hasHardwareRel = this._hasActiveRelativeOrientation(nowMs);
+
+    if (!this.initialized || (this.source === 'relative-gyro' && !this.yawDriftLockActive)) {
+      if (hasHardwareRel) {
+        const curRelHeading = extractCameraHeadingDegFromQuat(this.relQuat);
+        this.relYawToTrueNorthRad = shortestSignedAngleDeg(curRelHeading, targetHeading) * DEG2RAD;
+        this.relYawAligned = true;
+        this.lastRelHeadingAtCompassDeg = curRelHeading;
+        this._composeRelWithTrueNorthYaw(this.relQuat, this.quat);
+      } else {
+        this.quat.copy(targetQ);
+      }
       this.initialized = true;
-      this.source = 'absolute-sensor';
+      this.source = sourceName;
       this.trueNorthLocked = true;
-      this.headingAccuracyDeg = 6;
-      this.lastHeadingDeg = targetHeading;
+      this.headingAccuracyDeg = nominalAccDeg;
+      this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
       this.lastCompassHeadingDeg = targetHeading;
       this.lastCompassTs = nowMs;
       this._syncGyroAnchor(targetHeading, nowMs);
@@ -358,12 +640,92 @@ export class ArOrientationFusion {
       return this.quat;
     }
 
+    // 1) Primary Android path: 60Hz hardware RelativeOrientationSensor / relative-euler drives
+    //    all 3 rotation axes at 1:1 precision while absolute compass only trims Earth-Y yaw.
+    if (hasHardwareRel) {
+      const curRelHeading = extractCameraHeadingDegFromQuat(this.relQuat);
+      if (!this.relYawAligned) {
+        this.relYawToTrueNorthRad = shortestSignedAngleDeg(curRelHeading, targetHeading) * DEG2RAD;
+        this.relYawAligned = true;
+        this.lastRelHeadingAtCompassDeg = curRelHeading;
+        this._composeRelWithTrueNorthYaw(this.relQuat, this.quat);
+        this._syncGyroAnchor(targetHeading, nowMs);
+      } else {
+        this._composeRelWithTrueNorthYaw(this.relQuat, this.quat);
+        const curHeading = extractCameraHeadingDegFromQuat(this.quat);
+        const yawErrDeg = shortestSignedAngleDeg(targetHeading, curHeading);
+        const dtSec = Math.max(0.01, (nowMs - (this.lastCompassTs || nowMs - 16)) / 1000);
+        const compassJumpDeg =
+          this.lastCompassHeadingDeg !== null
+            ? Math.abs(shortestSignedAngleDeg(targetHeading, this.lastCompassHeadingDeg))
+            : 0;
+        const relYawStepDeg =
+          this.lastRelHeadingAtCompassDeg !== null
+            ? Math.abs(shortestSignedAngleDeg(curRelHeading, this.lastRelHeadingAtCompassDeg))
+            : 0;
+        const isMagneticSpike =
+          compassJumpDeg > 20 && relYawStepDeg < 6 && Math.abs(yawErrDeg) > 18;
+        const isFastTickFlip = dtSec < 0.14 && Math.abs(yawErrDeg) > 38 && relYawStepDeg < 15;
+        const { isGradualDrift, recoveryReady } = this._evaluateCompassGyroAgreement(
+          targetHeading,
+          nowMs
+        );
+
+        if (isMagneticSpike || isFastTickFlip || isGradualDrift) {
+          this._enterMagneticInterference(
+            nowMs,
+            isGradualDrift && !isMagneticSpike && !isFastTickFlip
+              ? 'gradual_magnetic_drift'
+              : 'magnetic_spike'
+          );
+        } else if (this.magneticInterference) {
+          if (nowMs > this.interferenceUntilMs && recoveryReady) {
+            this.magneticInterference = false;
+            this.lastInterferenceReason = '';
+            this.cleanHeadingBeforeInterferenceDeg = null;
+            this._syncGyroAnchor(targetHeading, nowMs);
+          } else if (nowMs > this.interferenceUntilMs) {
+            this.interferenceUntilMs = nowMs + 2500;
+          }
+        } else if (!this.yawDriftLockActive) {
+          // Hardware RelativeOrientationSensor already tracks 1:1 on 200Hz DSP gyro+accel;
+          // use a gentle ~4s complementary yaw trim and attenuate further while panning fast
+          // so magnetometer phase lag never pulls stationary models along with camera turns.
+          const baseYawGain = Math.min(0.015, Math.max(0.003, dtSec * 0.25));
+          const yawGain = relYawStepDeg > 0.8 ? baseYawGain * 0.2 : baseYawGain;
+          this.relYawToTrueNorthRad = wrapRadPi(
+            this.relYawToTrueNorthRad - yawErrDeg * yawGain * DEG2RAD
+          );
+          this._composeRelWithTrueNorthYaw(this.relQuat, this.quat);
+        }
+        this.lastRelHeadingAtCompassDeg = curRelHeading;
+      }
+
+      this.source = sourceName;
+      this.trueNorthLocked = true;
+      this.headingAccuracyDeg = this.magneticInterference ? 28 : nominalAccDeg;
+      this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
+      this.lastCompassHeadingDeg = targetHeading;
+      this.lastCompassTs = nowMs;
+      return this.quat;
+    }
+
+    // 2) Secondary fallback when hardware RelativeOrientationSensor is unavailable:
+    //    self-validate devicemotion gyro so dead or scrambled axes can NEVER freeze tracking.
+    this._validateDevicemotionGyroAgainstTarget(targetQ, targetHeading, nowMs);
+
     const curHeading = extractCameraHeadingDegFromQuat(this.quat);
     const yawErrDeg = shortestSignedAngleDeg(targetHeading, curHeading);
     const yawJump = Math.abs(yawErrDeg);
     const dtSec = Math.max(0.01, (nowMs - (this.lastCompassTs || nowMs - 16)) / 1000);
     const maxExpectedGyroYaw = Math.max(12, this.lastGyroRateDegPerSec * dtSec * 2.2 + 8);
-    const hasRecentMotion = this.lastMotionTs > 0 && nowMs - this.lastMotionTs < 400;
+    const hasRecentMotion =
+      !this.devicemotionGyroUntrusted && this.lastMotionTs > 0 && nowMs - this.lastMotionTs < 400;
+    const isStillSpike =
+      sourceName === 'absolute-euler' &&
+      hasRecentMotion &&
+      yawJump > 24 &&
+      this.lastGyroRateDegPerSec < 12;
     const isMagneticSpike = hasRecentMotion && yawJump > 22 && yawJump > maxExpectedGyroYaw;
     const isFastTickFlip = dtSec < 0.14 && yawJump > 38;
     const hasActiveGyro = this._hasActiveGyroStream(nowMs);
@@ -371,14 +733,18 @@ export class ArOrientationFusion {
       ? this._evaluateCompassGyroAgreement(targetHeading, nowMs)
       : { isGradualDrift: false, recoveryReady: true };
 
-    if (isMagneticSpike || isFastTickFlip || isGradualDrift) {
+    if (isStillSpike || isMagneticSpike || isFastTickFlip || isGradualDrift) {
       this._enterMagneticInterference(
         nowMs,
-        isGradualDrift && !isMagneticSpike && !isFastTickFlip
+        isGradualDrift && !isStillSpike && !isMagneticSpike && !isFastTickFlip
           ? 'gradual_magnetic_drift'
           : 'magnetic_spike'
       );
-      this.source = 'absolute-sensor';
+      if (hasActiveGyro) {
+        // Keep exact hardware pitch & roll from targetQ while holding clean yaw steady
+        this._preserveTargetPitchRollWithYaw(targetQ, targetHeading, curHeading, this.quat);
+      }
+      this.source = sourceName;
       this.trueNorthLocked = true;
       this.headingAccuracyDeg = 28;
       this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
@@ -398,7 +764,8 @@ export class ArOrientationFusion {
           if (nowMs > this.interferenceUntilMs) {
             this.interferenceUntilMs = nowMs + 2500;
           }
-          this.source = 'absolute-sensor';
+          this._preserveTargetPitchRollWithYaw(targetQ, targetHeading, curHeading, this.quat);
+          this.source = sourceName;
           this.trueNorthLocked = true;
           this.headingAccuracyDeg = 28;
           this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
@@ -408,28 +775,46 @@ export class ArOrientationFusion {
         }
       }
 
-      if (!this.yawDriftLockActive) {
-        // Gyro-primary complementary fusion: gentle pure-Earth-Y yaw pull preserves 60Hz gyro crispness
-        const yawGain = Math.min(0.06, Math.max(0.012, dtSec * 1.4));
-        _tmpQ2.setFromAxisAngle(UP_AXIS, -yawErrDeg * yawGain * DEG2RAD);
-        this.quat.premultiply(_tmpQ2).normalize();
-      }
+      const nextDesiredHeading = this.yawDriftLockActive
+        ? curHeading
+        : normalizeDeg360(
+            curHeading + yawErrDeg * Math.min(0.06, Math.max(0.012, dtSec * 1.4))
+          );
+      this._preserveTargetPitchRollWithYaw(targetQ, targetHeading, nextDesiredHeading, this.quat);
     } else {
       if (nowMs > this.interferenceUntilMs) {
         this.magneticInterference = false;
         this.lastInterferenceReason = '';
         this.cleanHeadingBeforeInterferenceDeg = null;
       }
-      this.quat.slerp(targetQ, 0.45);
+      if (sourceName === 'absolute-sensor') {
+        this.quat.copy(targetQ);
+      } else {
+        this.quat.slerp(targetQ, 0.85);
+      }
     }
 
-    this.source = 'absolute-sensor';
+    this.source = sourceName;
     this.trueNorthLocked = true;
-    this.headingAccuracyDeg = this.magneticInterference ? 28 : 6;
+    this.headingAccuracyDeg = this.magneticInterference ? 28 : nominalAccDeg;
     this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
     this.lastCompassHeadingDeg = targetHeading;
     this.lastCompassTs = nowMs;
     return this.quat;
+  }
+
+  /**
+   * Ingests a W3C `AbsoluteOrientationSensor` quaternion `[qx, qy, qz, qw]`.
+   */
+  updateFromAbsoluteSensor(sensorQuatArray, screenOrientDeg = 0, nowMs = Date.now()) {
+    const targetQ = absoluteSensorQuatToThreeCameraQuat(
+      sensorQuatArray,
+      screenOrientDeg,
+      this.declinationDeg,
+      _tmpQ4
+    );
+    this.lastAbsSensorTs = nowMs;
+    return this._ingestAbsoluteTargetQuat(targetQ, 'absolute-sensor', 6, nowMs);
   }
 
   /**
@@ -438,11 +823,6 @@ export class ArOrientationFusion {
   updateFromDeviceOrientation(event, screenOrientDeg = 0, nowMs = Date.now()) {
     if (!event) return this.quat;
     if (event.alpha === null && event.beta === null && event.gamma === null) return this.quat;
-
-    // Prefer native 60Hz AbsoluteOrientationSensor quaternion when actively streaming
-    if (this.source === 'absolute-sensor' && nowMs - this.lastAbsSensorTs < 650) {
-      return this.quat;
-    }
 
     const alpha = Number(event.alpha) || 0;
     const beta = Number(event.beta) || 0;
@@ -458,40 +838,43 @@ export class ArOrientationFusion {
       const trueHeadingDeg = normalizeDeg360(event.webkitCompassHeading + (Number(screenOrientDeg) || 0));
       const rawAcc = Number(event.webkitCompassAccuracy);
       const compassAcc = Number.isFinite(rawAcc) ? (rawAcc < 0 ? 90 : rawAcc) : 15;
-      const trueAlphaDeg = normalizeDeg360(360 - trueHeadingDeg);
-      const compassQuat = deviceOrientationToQuaternion(trueAlphaDeg, beta, gamma, screenOrientDeg);
 
-      // Compute smooth relative gyro delta from iOS relative (alpha, beta, gamma)
+      // iOS relative (alpha, beta, gamma) is CoreMotion's 60Hz gravity-leveled, magnetometer-free pose
       const curRelQuat = deviceOrientationToQuaternion(alpha, beta, gamma, screenOrientDeg);
+      const curRelHeading = extractCameraHeadingDegFromQuat(curRelQuat);
 
-      if (!this.initialized || this.source === 'relative-gyro') {
-        this.quat.copy(compassQuat);
+      if (!this.initialized || this.source === 'relative-gyro' || !this.relYawAligned) {
+        this.relQuat.copy(curRelQuat);
+        this.relInitialized = true;
+        this.relSource = 'ios-relative';
+        this.gyroQuat.copy(curRelQuat);
+        this.gyroInitialized = true;
         this.prevRelQuat = curRelQuat.clone();
+        this.relYawToTrueNorthRad = shortestSignedAngleDeg(curRelHeading, trueHeadingDeg) * DEG2RAD;
+        this.relYawAligned = true;
+        this._composeRelWithTrueNorthYaw(curRelQuat, this.quat);
         this.initialized = true;
         this.source = 'ios-compass-fused';
         this.trueNorthLocked = true;
         this.headingAccuracyDeg = Math.round(compassAcc);
         this.lastCompassHeadingDeg = trueHeadingDeg;
         this.lastCompassTs = nowMs;
-        this.lastHeadingDeg = trueHeadingDeg;
+        this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
         this._syncGyroAnchor(trueHeadingDeg, nowMs);
         return this.quat;
       }
 
-      // Predict step using ultra-smooth gyro delta from relative orientation
-      let gyroYawStepDeg = 0;
-      if (this.prevRelQuat) {
-        const prevHeading = extractCameraHeadingDegFromQuat(this.prevRelQuat);
-        const curRelHeading = extractCameraHeadingDegFromQuat(curRelQuat);
-        gyroYawStepDeg = Math.abs(shortestSignedAngleDeg(curRelHeading, prevHeading));
+      const prevRelHeading = extractCameraHeadingDegFromQuat(this.relQuat);
+      const gyroYawStepDeg = Math.abs(shortestSignedAngleDeg(curRelHeading, prevRelHeading));
 
-        _tmpQ1.copy(this.prevRelQuat).invert().multiply(curRelQuat);
-        this.quat.multiply(_tmpQ1).normalize();
-        if (this.gyroInitialized) {
-          this.gyroQuat.multiply(_tmpQ1).normalize();
-        }
-      }
+      this.relQuat.copy(curRelQuat);
+      this.relSource = 'ios-relative';
+      this.gyroQuat.copy(curRelQuat);
+      this.gyroInitialized = true;
       this.prevRelQuat = curRelQuat.clone();
+
+      // Compose exact CoreMotion orientation with current Earth-Y True-North offset
+      this._composeRelWithTrueNorthYaw(curRelQuat, this.quat);
 
       // Complementary True-North yaw pull with sudden-spike + gradual-drift anomaly rejection
       const predictedHeading = extractCameraHeadingDegFromQuat(this.quat);
@@ -528,19 +911,23 @@ export class ArOrientationFusion {
           yawGain = 0;
         }
       } else {
-        if (compassAcc > 30) yawGain = 0.025;
-        else if (compassAcc > 18) yawGain = 0.07;
-        else yawGain = 0.16;
+        if (compassAcc > 30) yawGain = 0.008;
+        else if (compassAcc > 18) yawGain = 0.02;
+        else yawGain = 0.04;
+        if (gyroYawStepDeg > 0.8) {
+          yawGain *= 0.2;
+        }
       }
 
       if (this.yawDriftLockActive) {
         yawGain = 0;
       }
 
-      // Apply pure Earth-vertical (+Y) yaw correction without disturbing pitch/roll smoothness
       if (yawGain > 0) {
-        _tmpQ2.setFromAxisAngle(UP_AXIS, -yawErrDeg * yawGain * DEG2RAD);
-        this.quat.premultiply(_tmpQ2).normalize();
+        this.relYawToTrueNorthRad = wrapRadPi(
+          this.relYawToTrueNorthRad - yawErrDeg * yawGain * DEG2RAD
+        );
+        this._composeRelWithTrueNorthYaw(curRelQuat, this.quat);
       }
 
       this.source = 'ios-compass-fused';
@@ -556,143 +943,63 @@ export class ArOrientationFusion {
 
     // 2) Android/Firefox Earth-referenced `deviceorientationabsolute` (Magnetic North + WMM declination)
     if (event.absolute === true) {
+      // Prefer native 60Hz AbsoluteOrientationSensor quaternion when actively streaming
+      if (this.source === 'absolute-sensor' && nowMs - this.lastAbsSensorTs < 650) {
+        return this.quat;
+      }
       // W3C alpha is CCW from Magnetic North; subtracting positive East declination yields CCW from True North
       const trueAlphaDeg = normalizeDeg360(alpha - this.declinationDeg);
       const absQuat = deviceOrientationToQuaternion(trueAlphaDeg, beta, gamma, screenOrientDeg);
-      const targetHeading = extractCameraHeadingDegFromQuat(absQuat);
+      return this._ingestAbsoluteTargetQuat(absQuat, 'absolute-euler', 10, nowMs);
+    }
 
-      if (!this.initialized || (this.source === 'relative-gyro' && !this.yawDriftLockActive)) {
-        this.quat.copy(absQuat);
-        this.initialized = true;
-        this._syncGyroAnchor(targetHeading, nowMs);
-      } else if (this.source === 'relative-gyro' && this.yawDriftLockActive) {
-        return this.quat;
-      } else {
-        const curHeading = extractCameraHeadingDegFromQuat(this.quat);
-        const yawErrDeg = shortestSignedAngleDeg(targetHeading, curHeading);
-        const jump = Math.abs(yawErrDeg);
-        const dtSec = Math.max(0.01, (nowMs - (this.lastCompassTs || nowMs - 16)) / 1000);
-        const maxExpectedGyroYaw = Math.max(12, this.lastGyroRateDegPerSec * dtSec * 2.2 + 8);
-        const hasRecentMotion = this.lastMotionTs > 0 && nowMs - this.lastMotionTs < 400;
-        const isSpike = hasRecentMotion && jump > 24 && this.lastGyroRateDegPerSec < 12;
-        const isGyroMismatchSpike = hasRecentMotion && jump > 22 && jump > maxExpectedGyroYaw;
-        const isFastTickFlip = dtSec < 0.14 && jump > 38;
-        const hasActiveGyro = this._hasActiveGyroStream(nowMs);
-        const { isGradualDrift, recoveryReady } = hasActiveGyro
-          ? this._evaluateCompassGyroAgreement(targetHeading, nowMs)
-          : { isGradualDrift: false, recoveryReady: true };
-
-        if (isSpike || isGyroMismatchSpike || isFastTickFlip || isGradualDrift) {
-          this._enterMagneticInterference(
-            nowMs,
-            isGradualDrift && !isSpike && !isGyroMismatchSpike && !isFastTickFlip
-              ? 'gradual_magnetic_drift'
-              : 'magnetic_spike'
-          );
-          this.source = 'absolute-euler';
-          this.trueNorthLocked = true;
-          this.headingAccuracyDeg = 28;
-          this.lastCompassHeadingDeg = targetHeading;
-          this.lastCompassTs = nowMs;
-          this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
-          return this.quat;
-        }
-
-        if (hasActiveGyro) {
-          if (this.magneticInterference) {
-            if (nowMs > this.interferenceUntilMs && recoveryReady) {
-              this.magneticInterference = false;
-              this.lastInterferenceReason = '';
-              this.cleanHeadingBeforeInterferenceDeg = null;
-              this._syncGyroAnchor(targetHeading, nowMs);
-            } else {
-              if (nowMs > this.interferenceUntilMs) {
-                this.interferenceUntilMs = nowMs + 2500;
-              }
-              this.source = 'absolute-euler';
-              this.trueNorthLocked = true;
-              this.headingAccuracyDeg = 28;
-              this.lastCompassHeadingDeg = targetHeading;
-              this.lastCompassTs = nowMs;
-              this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
-              return this.quat;
-            }
-          }
-          if (!this.yawDriftLockActive) {
-            const yawGain = Math.min(0.06, Math.max(0.012, dtSec * 1.4));
-            _tmpQ2.setFromAxisAngle(UP_AXIS, -yawErrDeg * yawGain * DEG2RAD);
-            this.quat.premultiply(_tmpQ2).normalize();
-          }
-        } else {
-          if (nowMs > this.interferenceUntilMs) {
-            this.magneticInterference = false;
-            this.lastInterferenceReason = '';
-            this.cleanHeadingBeforeInterferenceDeg = null;
-          }
-          this.quat.slerp(absQuat, 0.45);
-        }
-      }
-
-      this.source = 'absolute-euler';
-      this.trueNorthLocked = true;
-      this.headingAccuracyDeg = this.magneticInterference ? 28 : 10;
-      this.lastCompassHeadingDeg = targetHeading;
-      this.lastCompassTs = nowMs;
-      this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
+    // 3) Magnetometer-free relative `deviceorientation` (Android Chromium `GAME_ROTATION_VECTOR`
+    //    or relative gyro fallback): prefer `RelativeOrientationSensor` quaternion when streaming.
+    if (this.relSource === 'relative-sensor' && nowMs - this.lastRelSensorTs < 650) {
       return this.quat;
     }
-
-    // 3) Fallback: relative gyro-only `deviceorientation` (only if no absolute/compass source locked yet)
-    if (!this.trueNorthLocked) {
-      const relQuat = deviceOrientationToQuaternion(alpha, beta, gamma, screenOrientDeg);
-      if (!this.initialized) {
-        this.quat.copy(relQuat);
-        this.initialized = true;
-        this.gyroQuat.copy(relQuat);
-        this.gyroInitialized = true;
-      } else {
-        this.quat.slerp(relQuat, 0.5);
-        this.gyroQuat.copy(this.quat);
-      }
-      this.source = 'relative-gyro';
-      this.headingAccuracyDeg = null;
-      this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
-    }
-    return this.quat;
+    const relQuat = deviceOrientationToQuaternion(alpha, beta, gamma, screenOrientDeg);
+    return this._ingestRelativeQuaternion(relQuat, 'relative-euler', nowMs);
   }
 
   /**
-   * Ingests `devicemotion` (`rotationRate` + `accelerationIncludingGravity`) to drive
-   * 60Hz pure-gyro quaternion prediction (for interference-immune Android heading + VIO),
-   * track angular speed for magnetic spike rejection, and apply gentle gravity-horizon stabilization
-   * (preventing vertical pitch/roll drift and Euler gimbal-lock flips).
+   * Ingests `devicemotion` (`rotationRate` + `accelerationIncludingGravity`) to track
+   * angular speed for magnetic spike rejection and provide fallback gyro/gravity stabilization
+   * ONLY when no hardware `RelativeOrientationSensor` / relative orientation stream is active.
    */
   updateFromDeviceMotion(event, screenOrientDeg = 0, nowMs = Date.now()) {
     if (!event) return;
     const dtSec = this.lastMotionTs > 0 ? Math.min(0.1, Math.max(0.004, (nowMs - this.lastMotionTs) / 1000)) : 0;
     this.lastMotionTs = nowMs;
 
+    const hasHardwareRel = this._hasActiveRelativeOrientation(nowMs);
     const rr = event.rotationRate;
     if (rr && Number.isFinite(rr.alpha) && Number.isFinite(rr.beta) && Number.isFinite(rr.gamma)) {
-      this.lastGyroRateDegPerSec = Math.hypot(rr.alpha, rr.beta, rr.gamma);
+      const rateDeg = Math.hypot(rr.alpha, rr.beta, rr.gamma);
+      this.lastGyroRateDegPerSec = rateDeg;
+      if (rateDeg > this.maxGyroRateSeenDegPerSec) {
+        this.maxGyroRateSeenDegPerSec = rateDeg;
+      }
       this.gyroMotionSampleCount += 1;
 
-      if (this.initialized && dtSec > 0) {
+      // Only integrate JS devicemotion gyro when NO hardware relative orientation quaternion is active
+      if (
+        !hasHardwareRel &&
+        !this.devicemotionGyroUntrusted &&
+        this.initialized &&
+        dtSec > 0 &&
+        this.source !== 'ios-compass-fused'
+      ) {
         if (!this.gyroInitialized) {
           this.gyroQuat.copy(this.quat);
           this.gyroInitialized = true;
         }
-        // W3C DeviceMotion rotationRate (deg/s): beta around +X_dev, gamma around +Y_dev, alpha around +Z_dev
-        _tmpGyroVec.set(rr.beta * DEG2RAD, rr.gamma * DEG2RAD, rr.alpha * DEG2RAD);
-        if (screenOrientDeg) {
-          _tmpQ3.setFromAxisAngle(Z_AXIS, (Number(screenOrientDeg) || 0) * DEG2RAD);
-          _tmpGyroVec.applyQuaternion(_tmpQ3);
-        }
-        // Keep pure magnetometer-free gyro quaternion updated (iOS updates gyroQuat from prevRelQuat delta)
-        if (this.source !== 'ios-compass-fused') {
-          this._applyGyroIntegrationToQuat(this.gyroQuat, _tmpGyroVec, dtSec);
-        }
-        // Drive Android live orientation directly from 60Hz pure gyro so compass stays low-gain secondary
+        extractDeviceMotionGyroRadPerSec(rr, {
+          chromiumAxisOrder: this.chromiumRotationRateOrder,
+          screenOrientDeg,
+          outVec: _tmpGyroVec
+        });
+        this._applyGyroIntegrationToQuat(this.gyroQuat, _tmpGyroVec, dtSec);
         if (this.source === 'absolute-sensor' || this.source === 'absolute-euler') {
           this._applyGyroIntegrationToQuat(this.quat, _tmpGyroVec, dtSec);
           this.lastHeadingDeg = extractCameraHeadingDegFromQuat(this.quat);
@@ -700,9 +1007,12 @@ export class ArOrientationFusion {
       }
     }
 
-    // Gravity-vector horizon stabilization when holding phone steadily (magnitude near 1g = 9.81 m/s^2)
+    // Gravity-vector horizon stabilization ONLY when hardware relative orientation is absent
+    // (RelativeOrientationSensor & iOS CoreMotion already fuse gravity at 200Hz in hardware DSP)
     const ag = event.accelerationIncludingGravity;
     if (
+      !hasHardwareRel &&
+      this.source !== 'ios-compass-fused' &&
       this.initialized &&
       dtSec > 0 &&
       ag &&
@@ -712,19 +1022,30 @@ export class ArOrientationFusion {
     ) {
       const mag = Math.hypot(ag.x, ag.y, ag.z);
       if (mag >= 8.7 && mag <= 10.9) {
-        // In Web DeviceMotion, accelerationIncludingGravity points UP (+g along sky) when stationary
-        // (or opposite on some older iOS quirks — detect sign cleanly by comparing with current world +Y!).
         _tmpGravLocal.set(ag.x / mag, ag.y / mag, ag.z / mag);
         if (screenOrientDeg) {
           _tmpQ3.setFromAxisAngle(Z_AXIS, (Number(screenOrientDeg) || 0) * DEG2RAD);
           _tmpGravLocal.applyQuaternion(_tmpQ3);
         }
         this._applyGravityHorizonToQuat(this.quat, _tmpGravLocal, 0.035);
-        if (this.gyroInitialized && this.source !== 'ios-compass-fused') {
+        if (this.gyroInitialized) {
           this._applyGravityHorizonToQuat(this.gyroQuat, _tmpGravLocal, 0.035);
         }
       }
     }
+  }
+
+  /**
+   * Returns true when camera orientation is backed by low-latency 60Hz hardware sensor
+   * fusion so the render loop can copy `fusedQuat` directly with zero artificial slerp lag.
+   */
+  shouldUseDirectCameraQuaternion(nowMs = Date.now()) {
+    if (!this.initialized) return false;
+    return (
+      this._hasActiveRelativeOrientation(nowMs) ||
+      this.source === 'absolute-sensor' ||
+      this.source === 'ios-compass-fused'
+    );
   }
 
   /**
@@ -770,7 +1091,10 @@ export class ArOrientationFusion {
    * so compass twitches never corrupt monocular optical-flow translation).
    */
   getPureGyroQuaternion(outQuat = new THREE.Quaternion()) {
-    if (this.gyroInitialized) {
+    if (this.relInitialized) {
+      return outQuat.copy(this.relQuat);
+    }
+    if (this.gyroInitialized && !this.devicemotionGyroUntrusted) {
       return outQuat.copy(this.gyroQuat);
     }
     return this.getCameraQuaternion(outQuat);
@@ -778,8 +1102,9 @@ export class ArOrientationFusion {
 
   /**
    * Returns a heading resilient to magnetic interference:
-   * - While streaming gyro (`_hasActiveGyroStream`) or iOS relative gyro, `this.quat` already freezes
-   *   compass yaw pull during interference and tracks cleanly on pure gyro.
+   * - While streaming hardware relative orientation (`RelativeOrientationSensor`, Android
+   *   `relative-euler`, iOS CoreMotion) or verified gyro, `this.quat` freezes compass yaw
+   *   pull during interference and tracks cleanly at 1:1 on magnetometer-free gyro+accel.
    * - If `requireGyro` is true during magnetic interference and no live gyro is streaming, returns `null`
    *   so IMU footstep dead-reckoning pauses rather than walking along a stale or corrupted compass.
    */
@@ -825,6 +1150,8 @@ export class ArOrientationFusion {
 
     return {
       source: webxrActive ? 'webxr' : this.source,
+      relSource: webxrActive ? 'webxr' : this.relSource,
+      relativeSensorActive: webxrActive || this._hasActiveRelativeOrientation(),
       trueNorthLocked: webxrActive || this.trueNorthLocked,
       headingDeg: this.initialized ? this.getTrueHeadingDeg() : null,
       headingAccuracyDeg: webxrActive ? 1 : acc,

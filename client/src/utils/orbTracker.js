@@ -79,7 +79,7 @@ export class OrbLandmarkTracker {
 
   async extractKeyframeFeatures(
     videoEl,
-    { yawDeg = 0, pitchDeg = 0, lightingTag = '', solarRegime = '' } = {}
+    { yawDeg = 0, pitchDeg = 0, lightingTag = '', solarRegime = '', headingFrame = '' } = {}
   ) {
     const frame = this.captureLuminance(videoEl);
     if (!frame) return null;
@@ -100,9 +100,12 @@ export class OrbLandmarkTracker {
       explicitTag === 'daylight' || explicitTag === 'lowlight'
         ? explicitTag
         : res.lightingTag || classifyLightingFromLuminance(frame.meanLuminance, solarRegime);
+    const cleanHeadingFrame =
+      headingFrame === 'true-north' || headingFrame === 'relative' ? headingFrame : '';
     return {
       yawOffsetDeg: Math.round(yawDeg * 10) / 10,
       pitchDeg: Math.round(pitchDeg * 10) / 10,
+      ...(cleanHeadingFrame ? { headingFrame: cleanHeadingFrame } : {}),
       frameWidth: frame.width,
       frameHeight: frame.height,
       lightingTag: resolvedLightingTag,
@@ -138,6 +141,10 @@ export class OrbLandmarkTracker {
       estimatedScale: res.estimatedScale ?? 1,
       estimatedRotationRad: res.estimatedRotationRad ?? 0,
       matchedKeyframeIndex: res.matchedKeyframeIndex ?? -1,
+      matchedKeyframeYawOffsetDeg: Number.isFinite(Number(res.matchedKeyframeYawOffsetDeg))
+        ? Number(res.matchedKeyframeYawOffsetDeg)
+        : null,
+      matchedKeyframeHeadingFrame: String(res.matchedKeyframeHeadingFrame || ''),
       matchedLightingSlot: res.matchedLightingSlot || '',
       matchedDescriptors: Array.isArray(res.matchedDescriptors) ? res.matchedDescriptors : []
     };

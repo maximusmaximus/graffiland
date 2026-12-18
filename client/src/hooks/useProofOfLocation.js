@@ -37,6 +37,7 @@ import {
 } from '../utils/permissionMessages.js';
 import { tryLockPortraitOrientation } from '../utils/mobilePortraitLock.js';
 import { OrbLandmarkTracker } from '../utils/orbTracker.js';
+import { computeTrueNorthOrbYawErrorRad } from '../utils/orbMatcher.js';
 import { isWebAuthnSupported, registerHardwarePasskey } from '../utils/passkeyClient.js';
 import {
   ArOrientationFusion,
@@ -1169,13 +1170,21 @@ export function useProofOfLocation({
                       : 999
                   });
                   if (relocMatched) {
-                    if (
-                      Number.isFinite(matchRes.poseCorrectionYawRad) &&
-                      Math.abs(matchRes.poseCorrectionYawRad) <= 0.45
-                    ) {
-                      orientationFusionRef.current.setOrbYawCorrectionRad(
-                        matchRes.poseCorrectionYawRad
+                    const liveHeading = orientationFusionRef.current?.initialized
+                      ? orientationFusionRef.current.getTrueHeadingDeg()
+                      : null;
+                    const residualOrbYawRad = computeTrueNorthOrbYawErrorRad({
+                      match: matchRes,
+                      liveTrueHeadingDeg: liveHeading,
+                      maxCorrectionRad: 0.45
+                    });
+                    if (residualOrbYawRad !== null) {
+                      const prevOrb = Number(orientationFusionRef.current.orbYawCorrectionRad || 0);
+                      const nextOrb = Math.max(
+                        -0.45,
+                        Math.min(0.45, prevOrb + residualOrbYawRad * 0.4)
                       );
+                      orientationFusionRef.current.setOrbYawCorrectionRad(nextOrb);
                     }
                     stepCalibrationHealthMonitor(calibrationHealthRef.current, {
                       nowMs: Date.now(),
@@ -1514,7 +1523,10 @@ export function useProofOfLocation({
             orbTrackerRef.current
               ?.extractKeyframeFeatures(videoEl, {
                 yawDeg: pose.yawDeg,
-                pitchDeg: pose.pitchDeg
+                pitchDeg: pose.pitchDeg,
+                headingFrame: orientationFusionRef.current?.trueNorthLocked
+                  ? 'true-north'
+                  : 'relative'
               })
               .then((kf) => {
                 if (kf?.features?.length >= 4 && !orbKeyframesRef.current.has(bucket)) {
@@ -2061,8 +2073,52 @@ export function useProofOfLocation({
     const getScreenAngle = () =>
       (typeof window !== 'undefined' && (window.screen?.orientation?.angle ?? window.orientation)) || 0;
 
+    let relSensor = null;
     let absSensor = null;
     let absSensorActive = false;
+
+    const onRelSensorReading = () => {
+      if (!relSensor?.quaternion) return;
+      lastOrientationEventTsRef.current = Date.now();
+      hasOrientationHardwareRef.current = true;
+      orientationFusionRef.current.updateFromRelativeSensor(relSensor.quaternion, getScreenAngle());
+      const headingDeg = orientationFusionRef.current.getTrueHeadingDeg();
+      const alpha = (360 - headingDeg) % 360;
+      const beta = rawOrientationRef.current?.beta ?? 90;
+      const gamma = rawOrientationRef.current?.gamma ?? 0;
+      rawOrientationRef.current = {
+        alpha,
+        beta,
+        gamma,
+        absolute: Boolean(orientationFusionRef.current.trueNorthLocked)
+      };
+      polRef.current.recordFusedHeading({
+        headingDeg,
+        pitchDeg: beta - 90,
+        source: orientationFusionRef.current.source,
+        trueNorthLocked: orientationFusionRef.current.trueNorthLocked
+      });
+      polRef.current.recordGyro(alpha, beta, gamma);
+      setMotionPermission('granted');
+      setNeedsGyroTap(false);
+      setGyroFallbackActive(false);
+    };
+
+    try {
+      if (typeof window !== 'undefined' && typeof window.RelativeOrientationSensor === 'function') {
+        relSensor = new window.RelativeOrientationSensor({
+          frequency: 60,
+          referenceFrame: 'device'
+        });
+        relSensor.addEventListener('reading', onRelSensorReading);
+        relSensor.addEventListener('error', () => {
+          // Gracefully falls back to non-absolute deviceorientation / AbsoluteOrientationSensor
+        });
+        relSensor.start();
+      }
+    } catch {
+      relSensor = null;
+    }
 
     const onAbsSensorReading = () => {
       if (!absSensor?.quaternion) return;
@@ -2224,6 +2280,15 @@ export function useProofOfLocation({
       window.removeEventListener('deviceorientationabsolute', absOrientationHandler, true);
       window.removeEventListener('deviceorientation', orientationHandler, true);
       window.removeEventListener('devicemotion', motionHandler, true);
+      if (relSensor) {
+        try {
+          relSensor.removeEventListener('reading', onRelSensorReading);
+          relSensor.stop();
+        } catch {
+          // ignore sensor teardown error
+        }
+        relSensor = null;
+      }
       if (absSensor) {
         try {
           absSensor.removeEventListener('reading', onAbsSensorReading);
