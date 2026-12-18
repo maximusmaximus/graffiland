@@ -122,6 +122,17 @@ export default function ArTrackingSettings({
     );
   };
 
+  const handleToggleCalibrationDiagnostics = () => {
+    const nextVal = !settings.shareCalibrationDiagnostics;
+    updateSettings({ shareCalibrationDiagnostics: nextVal });
+    flashSaved(
+      nextVal ? 'Diagnostics ON' : 'Diagnostics OFF',
+      nextVal
+        ? 'Shared room calibration diagnostics enabled to improve tracking accuracy.'
+        : 'Shared room calibration diagnostic image sampling turned OFF.'
+    );
+  };
+
   const supportLabel = webxrActive
     ? '6-DoF ARCore Active'
     : detectedSupport
@@ -257,6 +268,30 @@ export default function ArTrackingSettings({
             onClick={handleToggleWalkWhilePainting}
           >
             {settings.allowWalkWhilePainting ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <div className="ar-settings-toggle-row">
+          <div className="ar-settings-toggle-copy">
+            <strong>Shared Room Calibration Diagnostics</strong>
+            <span>
+              Contributes room corners, floor angles, and occasional low-res calibration diagnostic
+              frames (admin-only, never public) to sharpen AR tracking for everyone in the same
+              space.
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.shareCalibrationDiagnostics}
+            aria-label="Toggle Shared Room Calibration Diagnostics"
+            data-testid="setting-toggle-calibration-diagnostics"
+            className={`btn btn-xs ar-setting-switch-btn ${
+              settings.shareCalibrationDiagnostics ? 'btn-primary is-on' : ''
+            }`}
+            onClick={handleToggleCalibrationDiagnostics}
+          >
+            {settings.shareCalibrationDiagnostics ? 'ON' : 'OFF'}
           </button>
         </div>
       </div>

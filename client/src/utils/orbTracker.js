@@ -90,6 +90,7 @@ export class OrbLandmarkTracker {
         width: frame.width,
         height: frame.height,
         yawDeg,
+        pitchDeg,
         solarRegime
       },
       [frame.gray.buffer]
@@ -110,14 +111,43 @@ export class OrbLandmarkTracker {
       frameHeight: frame.height,
       lightingTag: resolvedLightingTag,
       meanLuminance: res.meanLuminance ?? frame.meanLuminance,
+      ...(res.structural ? { structural: res.structural } : {}),
       features: res.features
     };
+  }
+
+  /**
+   * Captures a small compressed JPEG calibration diagnostic frame (<= 320px wide) strictly for
+   * opted-in recursive spatial diagnostics (stored in private admin-only R2, never inside public ORB packs).
+   */
+  captureCalibrationSampleJpeg(videoEl, { maxWidth = 320, quality = 0.56 } = {}) {
+    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
+      return null;
+    }
+    try {
+      const vw = Number(videoEl.videoWidth) || 320;
+      const vh = Number(videoEl.videoHeight) || 240;
+      const scale = Math.min(1, Math.max(160, Number(maxWidth) || 320) / Math.max(vw, 1));
+      const w = Math.max(120, Math.round(vw * scale));
+      const h = Math.max(90, Math.round(vh * scale));
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(videoEl, 0, 0, w, h);
+      const imageDataUrl = c.toDataURL('image/jpeg', Math.max(0.35, Math.min(0.75, quality)));
+      if (!imageDataUrl || !imageDataUrl.startsWith('data:image/jpeg;base64,')) return null;
+      return { imageDataUrl, width: w, height: h };
+    } catch {
+      return null;
+    }
   }
 
   async matchLiveFrame(
     videoEl,
     anchorPack,
-    { maxReprojErr = ORB_DEFAULT_MAX_REPROJ_ERR_PX } = {}
+    { maxReprojErr = ORB_DEFAULT_MAX_REPROJ_ERR_PX, yawDeg = 0, pitchDeg = 0 } = {}
   ) {
     const frame = this.captureLuminance(videoEl);
     if (!frame || !anchorPack?.keyframes?.length) return null;
@@ -127,6 +157,8 @@ export class OrbLandmarkTracker {
         gray: frame.gray,
         width: frame.width,
         height: frame.height,
+        yawDeg,
+        pitchDeg,
         keyframes: anchorPack.keyframes,
         maxReprojErr: Number(maxReprojErr || ORB_DEFAULT_MAX_REPROJ_ERR_PX)
       },
@@ -146,6 +178,7 @@ export class OrbLandmarkTracker {
         : null,
       matchedKeyframeHeadingFrame: String(res.matchedKeyframeHeadingFrame || ''),
       matchedLightingSlot: res.matchedLightingSlot || '',
+      liveStructural: res.liveStructural || null,
       matchedDescriptors: Array.isArray(res.matchedDescriptors) ? res.matchedDescriptors : []
     };
   }

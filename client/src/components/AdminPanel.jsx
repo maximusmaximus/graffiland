@@ -377,6 +377,122 @@ export default function AdminPanel({
         </div>
       )}
 
+      {metrics?.calibrationOverview && (
+        <div
+          className="card"
+          data-testid="admin-calibration-overview-card"
+          style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <strong style={{ fontSize: 13 }}>
+              <XeroIcon emoji="🎯" size={14} /> Collaborative AR Calibration by Location
+            </strong>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span className="badge teal mono">
+                {metrics.calibrationOverview.summary?.calibratedLocations ?? 0} spaces ·{' '}
+                {metrics.calibrationOverview.summary?.uniqueContributors ?? 0} contributors
+              </span>
+              <a
+                href="https://admin.spray.land/?tab=calibration"
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-xs"
+                data-testid="open-calibration-portal-link"
+              >
+                Inspect Samples &amp; Overlays ↗
+              </a>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 8, fontSize: 12 }}>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Recursive Updates</div>
+              <div className="mono" style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                {metrics.calibrationOverview.summary?.recursiveUpdates ?? 0}
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Avg Quality / Gain</div>
+              <div className="mono" style={{ fontWeight: 700 }}>
+                {Math.round(Number(metrics.calibrationOverview.summary?.avgQualityScore || 0) * 100)}%
+                {' '}
+                <span style={{ color: '#34d399', fontSize: 11 }}>
+                  (+{Math.round(Number(metrics.calibrationOverview.summary?.avgQualityDelta || 0) * 100)}%)
+                </span>
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Avg Corners / 6-DoF</div>
+              <div className="mono" style={{ fontWeight: 700 }}>
+                {metrics.calibrationOverview.summary?.avgCornersPerLocation ?? 0}c ·{' '}
+                {metrics.calibrationOverview.summary?.webxrPct ?? 0}%
+              </div>
+            </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Diagnostic Samples</div>
+              <div className="mono" style={{ fontWeight: 700 }}>
+                {metrics.calibrationOverview.summary?.sampleImages ?? 0}
+              </div>
+            </div>
+          </div>
+
+          {metrics.calibrationOverview.topLocations?.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11.5 }}>
+              <strong style={{ color: 'var(--muted)' }}>
+                Locations Improving via Shared Room Corners &amp; Floor Angles:
+              </strong>
+              {metrics.calibrationOverview.topLocations.slice(0, 6).map((loc) => {
+                const startPct = Math.round(Number(loc.initialQualityScore || 0) * 100);
+                const curPct = Math.round(Number(loc.currentQualityScore || 0) * 100);
+                const gainPct = Math.round(Number(loc.qualityDelta || 0) * 100);
+                return (
+                  <div
+                    key={loc.locationKey}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 6,
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: 'rgba(255,255,255,0.03)',
+                      border: '1px solid rgba(255,255,255,0.07)'
+                    }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: 12 }}>{loc.displayName}</strong>{' '}
+                      <span className="badge mono" style={{ fontSize: 10 }}>
+                        {String(loc.sceneKind || 'unknown').replace(/_/g, ' ')}
+                      </span>
+                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                        {loc.uniqueContributorsCount} users · {loc.recursiveUpdatesCount} updates ·{' '}
+                        {loc.cornerCount} corners
+                        {loc.floorAngleDeg !== null ? ` · floor ${loc.floorAngleDeg}°` : ''}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <span className="badge teal mono">
+                        {startPct}% → {curPct}%{gainPct > 0 ? ` (+${gainPct}%)` : ''}
+                      </span>
+                      {loc.avgReprojErrPx > 0 && (
+                        <span className="badge mono">{loc.avgReprojErrPx}px</span>
+                      )}
+                      <span className="badge mono">{loc.sampleImageCount} img</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+              Collaborative location calibration stats will populate automatically as mobile users
+              calibrate shared spaces.
+            </div>
+          )}
+        </div>
+      )}
+
       {abuseReport && (
         <div
           className="card"

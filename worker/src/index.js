@@ -117,18 +117,31 @@ import {
 import { validateProfileImage } from '../../shared/profileRules.mjs';
 import {
   createWorkerStagedBlobStore,
+  decodeImageDataUrl,
+  deleteCalibrationSampleImageFromMedia,
+  getCalibrationSampleImageFromMedia,
   getCatalogEmojiGlbFromMedia,
   getIpfsObjectFromMedia,
   getModelBinaryFromMedia,
   offloadDataUrlToR2,
   offloadLegacyD1MediaBatch,
   pruneExpiredStagedBlobs,
+  putCalibrationSampleImageToMedia,
   putCatalogEmojiGlbToMedia,
   putIpfsObjectToMedia,
   putModelBinaryToMedia,
   serveR2MediaResponse,
   storeLinkMediaPreviewToR2
 } from './mediaStore.js';
+import {
+  contributeCollaborativeCalibration,
+  deleteAdminCalibrationSample,
+  getAdminCalibrationLocationDetail,
+  getAdminCalibrationOverview,
+  getAdminCalibrationSampleRecord,
+  listAdminCalibrationLocations,
+  syncSpatialCalibrationFromAnchorSave
+} from '../../shared/calibrationIntelligenceService.mjs';
 import {
   buildObjectFittedLandVolume,
   centerVoxelsHorizontally,
@@ -7671,16 +7684,52 @@ export default {
       if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
         const body = await request.json().catch(() => ({}));
+        const decodedPid = decodeURIComponent(landLandmarkMatch[1]);
         const out = await saveParcelLandmarkAnchor(d1Adapter, {
-          parcelId: decodeURIComponent(landLandmarkMatch[1]),
+          parcelId: decodedPid,
           user,
           body,
           userAgent: request.headers.get('User-Agent') || '',
           pinJsonFn: makeWorkerPinJsonHook()
         });
+        if (out?.ok) {
+          await syncSpatialCalibrationFromAnchorSave(d1Adapter, {
+            parcelId: out.parcelId || decodedPid,
+            geohash: body?.geohash || '',
+            user,
+            keyframes: Array.isArray(body?.keyframes) ? body.keyframes : []
+          }).catch(() => {});
+        }
         return jsonResponse(out, 200, request);
       } catch (err) {
         return jsonResponse({ error: err.message || 'Landmark pack save failed' }, err?.statusCode || 400, request);
+      }
+    }
+
+    const landCalContributeMatch = pathname.match(/^\/api\/lands\/([^/]+)\/calibration\/contribute$/);
+    if (landCalContributeMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const rawPid = decodeURIComponent(landCalContributeMatch[1]);
+        const parcelId = rawPid.toLowerCase() === 'nearby' ? '' : rawPid;
+        const out = await contributeCollaborativeCalibration(d1Adapter, {
+          parcelId,
+          user,
+          body,
+          userAgent: request.headers.get('User-Agent') || '',
+          storeSampleImageFn: (opts) => putCalibrationSampleImageToMedia(env, opts),
+          deleteSampleImageFn: (key) => deleteCalibrationSampleImageFromMedia(env, key),
+          pinJsonFn: makeWorkerPinJsonHook()
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Collaborative calibration contribution failed' },
+          err?.statusCode || 400,
+          request
+        );
       }
     }
 
@@ -9212,16 +9261,17 @@ export default {
       if (pathname === '/api/admin/v2/overview' && request.method === 'GET') {
         const adm = await requireAdminRequest('admin:read');
         if (adm.errorResponse) return adm.errorResponse;
-        const [overview, health, clientTelemetry] = await Promise.all([
+        const [overview, health, clientTelemetry, calibrationOverview] = await Promise.all([
           getAdminOverviewStats(d1Adapter, adminRuntimeMeta),
           getOperationalHealthReport(d1Adapter, {
             chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
             ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
           }).catch(() => null),
-          getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null)
+          getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null),
+          getAdminCalibrationOverview(d1Adapter, { topLimit: 8 }).catch(() => null)
         ]);
         return jsonResponse(
-          scrubForbiddenAdminFields({ ...overview, health, clientTelemetry }),
+          scrubForbiddenAdminFields({ ...overview, health, clientTelemetry, calibrationOverview }),
           200,
           request
         );
@@ -9702,19 +9752,147 @@ export default {
         return jsonResponse(out, 200, request);
       }
 
+      if (pathname === '/api/admin/v2/calibration/locations' && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const out = await listAdminCalibrationLocations(d1Adapter, {
+          query: String(url.searchParams.get('q') || ''),
+          filter: String(url.searchParams.get('filter') || 'all'),
+          sort: String(url.searchParams.get('sort') || 'recent'),
+          limit: Number(url.searchParams.get('limit') || 60),
+          offset: Number(url.searchParams.get('offset') || 0)
+        });
+        if (url.searchParams.get('format') === 'csv') {
+          const csv = rowsToSafeCsv(out.locations, [
+            'locationKey',
+            'parcelId',
+            'displayName',
+            'areaLabel',
+            'sceneKind',
+            'uniqueContributorsCount',
+            'recursiveUpdatesCount',
+            'acceptedContributionsCount',
+            'rejectedContributionsCount',
+            'initialQualityScore',
+            'currentQualityScore',
+            'qualityDelta',
+            'cornerCount',
+            'floorAngleDeg',
+            'floorPlaneConfidence',
+            'avgInliers',
+            'avgReprojErrPx',
+            'avgLockMs',
+            'avgGpsAccuracyM',
+            'webxrPct',
+            'interferencePct',
+            'sampleImageCount',
+            'lastUpdatedAt'
+          ]);
+          ctx?.waitUntil?.(
+            logAdminAudit(adm, {
+              action: 'calibration:export_csv',
+              targetType: 'calibration',
+              rowCount: out.locations.length
+            })
+          );
+          return new Response(csv, {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/csv; charset=utf-8',
+              'Content-Disposition': `attachment; filename="sprayland-ar-calibration-${Date.now()}.csv"`,
+              'Cache-Control': 'no-store',
+              'X-Content-Type-Options': 'nosniff',
+              ...corsHeaders(request)
+            }
+          });
+        }
+        return jsonResponse(scrubForbiddenAdminFields(out), 200, request);
+      }
+
+      const adminCalLocMatch = pathname.match(/^\/api\/admin\/v2\/calibration\/locations\/([^/]+)$/);
+      if (adminCalLocMatch && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const detail = await getAdminCalibrationLocationDetail(
+          d1Adapter,
+          decodeURIComponent(adminCalLocMatch[1])
+        );
+        if (!detail) return jsonResponse({ error: 'Calibration location not found' }, 404, request);
+        return jsonResponse(scrubForbiddenAdminFields(detail), 200, request);
+      }
+
+      const adminCalSampleImgMatch = pathname.match(
+        /^\/api\/admin\/v2\/calibration\/samples\/([^/]+)\/image$/
+      );
+      if (adminCalSampleImgMatch && request.method === 'GET') {
+        const adm = await requireAdminRequest('admin:read');
+        if (adm.errorResponse) return adm.errorResponse;
+        const sampleId = decodeURIComponent(adminCalSampleImgMatch[1]);
+        const sample = await getAdminCalibrationSampleRecord(d1Adapter, sampleId);
+        if (!sample) return jsonResponse({ error: 'Diagnostic sample not found' }, 404, request);
+        if (sample.r2_key) {
+          const obj = await getCalibrationSampleImageFromMedia(env, sample.r2_key);
+          if (obj?.bytes) {
+            return new Response(obj.bytes, {
+              status: 200,
+              headers: {
+                'Content-Type': obj.contentType || sample.mime_type || 'image/jpeg',
+                'Cache-Control': 'private, max-age=300',
+                'X-Content-Type-Options': 'nosniff',
+                ...corsHeaders(request)
+              }
+            });
+          }
+        }
+        if (sample.thumbnail_data_url) {
+          const decoded = decodeImageDataUrl(sample.thumbnail_data_url, { maxBytes: 240 * 1024 });
+          if (decoded?.bytes) {
+            return new Response(decoded.bytes, {
+              status: 200,
+              headers: {
+                'Content-Type': decoded.mime || 'image/jpeg',
+                'Cache-Control': 'private, max-age=300',
+                'X-Content-Type-Options': 'nosniff',
+                ...corsHeaders(request)
+              }
+            });
+          }
+        }
+        return jsonResponse({ error: 'Diagnostic sample image bytes unavailable' }, 404, request);
+      }
+
+      const adminCalSampleDelMatch = pathname.match(/^\/api\/admin\/v2\/calibration\/samples\/([^/]+)$/);
+      if (adminCalSampleDelMatch && request.method === 'DELETE') {
+        const adm = await requireAdminRequest('admin:moderate');
+        if (adm.errorResponse) return adm.errorResponse;
+        const sampleId = decodeURIComponent(adminCalSampleDelMatch[1]);
+        const out = await deleteAdminCalibrationSample(d1Adapter, sampleId, {
+          deleteSampleImageFn: (key) => deleteCalibrationSampleImageFromMedia(env, key)
+        });
+        if (!out.deleted) return jsonResponse({ error: out.error || 'Not found' }, 404, request);
+        await logAdminAudit(adm, {
+          action: 'calibration:delete_sample',
+          targetType: 'calibration_sample',
+          targetId: sampleId,
+          meta: { locationKey: out.locationKey }
+        });
+        return jsonResponse(out, 200, request);
+      }
+
       // ---- Legacy /api/admin/* endpoints (upgraded to unified RBAC + Cloudflare Access + Audit Log) ----
       if (pathname === '/api/admin/metrics' && request.method === 'GET') {
         const adm = await requireAdminRequest('admin:read');
         if (adm.errorResponse) return adm.errorResponse;
-        const [report, clientTelemetry] = await Promise.all([
+        const [report, clientTelemetry, calibrationOverview] = await Promise.all([
           getOperationalHealthReport(d1Adapter, {
             chain: { network: cfg.network, contractAddress: cfg.contractAddress, liveReady: cfg.liveChainReady },
             ipfsProvider: env.PINATA_JWT ? 'pinata' : env.MEDIA_BUCKET ? 'cloudflare-r2' : 'cloudflare-cid'
           }),
-          getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null)
+          getTelemetryFunnelSummary(d1Adapter, { days: 14 }).catch(() => null),
+          getAdminCalibrationOverview(d1Adapter, { topLimit: 8 }).catch(() => null)
         ]);
         return jsonResponse(
-          { ...report, r2MediaEnabled: Boolean(env.MEDIA_BUCKET), clientTelemetry },
+          { ...report, r2MediaEnabled: Boolean(env.MEDIA_BUCKET), clientTelemetry, calibrationOverview },
           200,
           request
         );

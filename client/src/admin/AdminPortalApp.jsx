@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { decodeCoarseGeohash6 } from '../utils/clientTelemetry.js';
+import CalibrationSampleCard from './CalibrationSampleCard.jsx';
 import {
   adminApi,
   clearAdminStepUpToken,
@@ -12,6 +13,7 @@ const NAV_ITEMS = [
   { id: 'overview', icon: '⚡', label: 'Overview & Pulse' },
   { id: 'users', icon: '👤', label: 'Users 360°' },
   { id: 'lands', icon: '🗺️', label: 'Lands & Moderation' },
+  { id: 'calibration', icon: '🎯', label: 'AR Calibration' },
   { id: 'agents', icon: '🤖', label: 'AI Agents & MCP' },
   { id: 'actions', icon: '📡', label: 'Action Stream' },
   { id: 'schema', icon: '🗄️', label: 'Schema Vault' },
@@ -47,7 +49,15 @@ export default function AdminPortalApp() {
   const [devEmail, setDevEmail] = useState('');
   const [tokenDraft, setTokenDraft] = useState('');
 
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState(() => {
+    try {
+      const qs = new URLSearchParams(window.location.search).get('tab');
+      if (qs && NAV_ITEMS.some((i) => i.id === qs)) return qs;
+    } catch {
+      // ignore
+    }
+    return 'overview';
+  });
   const [notice, setNotice] = useState(null); // { tone: 'ok'|'warn'|'err', text: string }
   const [autoRefreshSec, setAutoRefreshSec] = useState(30);
   const [stepUpRem, setStepUpRem] = useState(0);
@@ -108,6 +118,13 @@ export default function AdminPortalApp() {
   const [auditActionFilter, setAuditActionFilter] = useState('');
   const [auditActorFilter, setAuditActorFilter] = useState('');
   const [chainResult, setChainResult] = useState(null);
+
+  const [calData, setCalData] = useState({ total: 0, summary: null, locations: [] });
+  const [calQuery, setCalQuery] = useState('');
+  const [calFilter, setCalFilter] = useState('all');
+  const [calSort, setCalSort] = useState('recent');
+  const [selectedCalLoc, setSelectedCalLoc] = useState(null);
+  const [calLocLoading, setCalLocLoading] = useState(false);
 
   const [busyKey, setBusyKey] = useState('');
   const googleBtnRef = useRef(null);
@@ -215,6 +232,7 @@ export default function AdminPortalApp() {
         setCmdOpen(false);
         setSelectedUser360(null);
         setSelectedLandContribs(null);
+        setSelectedCalLoc(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -264,6 +282,15 @@ export default function AdminPortalApp() {
         } else if (opsSubtab === 'abuse') {
           setAbuseReport(await adminApi.getAbuseReport());
         }
+      } else if (tab === 'calibration') {
+        setCalData(
+          await adminApi.listCalibrationLocations({
+            q: calQuery,
+            filter: calFilter,
+            sort: calSort,
+            limit: 80
+          })
+        );
       } else if (tab === 'agents') {
         setAgentsData(await adminApi.searchAgents({ q: agentQuery, limit: 60 }));
       } else if (tab === 'actions') {
@@ -311,8 +338,28 @@ export default function AdminPortalApp() {
     schemaData,
     auditActionFilter,
     auditActorFilter,
+    calQuery,
+    calFilter,
+    calSort,
     flash
   ]);
+
+  const openCalibrationLocation = useCallback(
+    async (locationKey) => {
+      if (!locationKey) return;
+      setCalLocLoading(true);
+      setSelectedCalLoc(null);
+      try {
+        const detail = await adminApi.getCalibrationLocationDetail(locationKey);
+        setSelectedCalLoc(detail);
+      } catch (err) {
+        flash(err?.message || 'Could not load location calibration details', 'err');
+      } finally {
+        setCalLocLoading(false);
+      }
+    },
+    [flash]
+  );
 
   useEffect(() => {
     loadActiveTab();
@@ -1011,6 +1058,74 @@ export default function AdminPortalApp() {
                       )}
                     </div>
                   )}
+                </section>
+              )}
+
+              {overview?.calibrationOverview && (
+                <section className="adm-card" data-testid="admin-portal-calibration-overview-card">
+                  <div className="adm-card-head">
+                    <h2 className="adm-card-title">
+                      🎯 Collaborative AR Spatial Calibration &amp; Room Geometry
+                    </h2>
+                    <button
+                      type="button"
+                      className="adm-btn sm"
+                      onClick={() => setTab('calibration')}
+                    >
+                      Inspect Locations →
+                    </button>
+                  </div>
+                  <div className="adm-kpi-grid" style={{ marginBottom: 12 }}>
+                    <div className="adm-kpi" style={{ '--kpi-color': '#22d3ee' }}>
+                      <div className="adm-kpi-label">Calibrated Locations</div>
+                      <div className="adm-kpi-val">
+                        {fmtNum(overview.calibrationOverview.summary?.calibratedLocations)}
+                      </div>
+                      <div className="adm-kpi-sub">
+                        {fmtNum(overview.calibrationOverview.summary?.indoorLocations)} indoor ·{' '}
+                        {fmtNum(overview.calibrationOverview.summary?.improvedLocations)} improved
+                      </div>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': '#34d399' }}>
+                      <div className="adm-kpi-label">Crowd Contributors</div>
+                      <div className="adm-kpi-val">
+                        {fmtNum(overview.calibrationOverview.summary?.uniqueContributors)}
+                      </div>
+                      <div className="adm-kpi-sub">
+                        {fmtNum(overview.calibrationOverview.summary?.recursiveUpdates)} recursive
+                        updates
+                      </div>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': '#fbbf24' }}>
+                      <div className="adm-kpi-label">Avg Quality / Gain</div>
+                      <div className="adm-kpi-val">
+                        {Math.round(
+                          Number(overview.calibrationOverview.summary?.avgQualityScore || 0) * 100
+                        )}
+                        %
+                      </div>
+                      <div className="adm-kpi-sub">
+                        +
+                        {Math.round(
+                          Number(overview.calibrationOverview.summary?.avgQualityDelta || 0) * 100
+                        )}
+                        % avg recursive gain ·{' '}
+                        {overview.calibrationOverview.summary?.avgCornersPerLocation ?? 0} corners
+                      </div>
+                    </div>
+                    <div className="adm-kpi" style={{ '--kpi-color': '#a78bfa' }}>
+                      <div className="adm-kpi-label">Samples &amp; 6-DoF</div>
+                      <div className="adm-kpi-val">
+                        {fmtNum(overview.calibrationOverview.summary?.sampleImages)}
+                      </div>
+                      <div className="adm-kpi-sub">
+                        {overview.calibrationOverview.summary?.webxrPct ?? 0}% WebXR 6-DoF ·{' '}
+                        {overview.calibrationOverview.summary?.avgReprojErrPx
+                          ? `${overview.calibrationOverview.summary.avgReprojErrPx}px err`
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
                 </section>
               )}
 
@@ -2217,6 +2332,234 @@ export default function AdminPortalApp() {
               </section>
             </>
           )}
+
+          {tab === 'calibration' && (
+            <>
+              <div className="adm-kpi-grid" data-testid="admin-calibration-kpis">
+                <div className="adm-kpi" style={{ '--kpi-color': '#22d3ee' }}>
+                  <div className="adm-kpi-label">Calibrated Locations</div>
+                  <div className="adm-kpi-val">{fmtNum(calData.summary?.calibratedLocations)}</div>
+                  <div className="adm-kpi-sub">
+                    {fmtNum(calData.summary?.indoorLocations)} indoor ·{' '}
+                    {fmtNum(calData.summary?.improvedLocations)} recursively improved
+                  </div>
+                </div>
+                <div className="adm-kpi" style={{ '--kpi-color': '#34d399' }}>
+                  <div className="adm-kpi-label">Crowd Contributors</div>
+                  <div className="adm-kpi-val">{fmtNum(calData.summary?.uniqueContributors)}</div>
+                  <div className="adm-kpi-sub">
+                    {fmtNum(calData.summary?.acceptedContributions)} accepted /{' '}
+                    {fmtNum(calData.summary?.totalContributions)} total runs
+                  </div>
+                </div>
+                <div className="adm-kpi" style={{ '--kpi-color': '#fbbf24' }}>
+                  <div className="adm-kpi-label">Avg Calibration Quality</div>
+                  <div className="adm-kpi-val">
+                    {Math.round(Number(calData.summary?.avgQualityScore || 0) * 100)}%
+                  </div>
+                  <div className="adm-kpi-sub">
+                    +{Math.round(Number(calData.summary?.avgQualityDelta || 0) * 100)}% recursive
+                    gain · {calData.summary?.avgCornersPerLocation ?? 0} avg corners
+                  </div>
+                </div>
+                <div className="adm-kpi" style={{ '--kpi-color': '#a78bfa' }}>
+                  <div className="adm-kpi-label">Diagnostic Samples</div>
+                  <div className="adm-kpi-val">{fmtNum(calData.summary?.sampleImages)}</div>
+                  <div className="adm-kpi-sub">
+                    {calData.summary?.webxrPct ?? 0}% WebXR 6-DoF ·{' '}
+                    {calData.summary?.avgReprojErrPx
+                      ? `${calData.summary.avgReprojErrPx}px reproj err`
+                      : 'No reproj data yet'}
+                  </div>
+                </div>
+              </div>
+
+              <section className="adm-card" data-testid="admin-calibration-locations-card">
+                <div className="adm-card-head">
+                  <h2 className="adm-card-title">
+                    🎯 Recursive Calibration Intelligence by Location ({fmtNum(calData.total)})
+                  </h2>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="adm-btn sm"
+                      onClick={() =>
+                        adminApi
+                          .exportCalibrationLocationsCsv({
+                            q: calQuery,
+                            filter: calFilter,
+                            sort: calSort
+                          })
+                          .catch((e) => flash(e.message, 'err'))
+                      }
+                    >
+                      ⬇ Export CSV
+                    </button>
+                  </div>
+                </div>
+
+                <div className="adm-toolbar">
+                  <input
+                    className="adm-input"
+                    placeholder="Search land name, parcel ID, city, or geohash…"
+                    value={calQuery}
+                    onChange={(e) => setCalQuery(e.target.value)}
+                  />
+                  <select
+                    className="adm-select"
+                    value={calFilter}
+                    onChange={(e) => setCalFilter(e.target.value)}
+                  >
+                    <option value="all">All Locations</option>
+                    <option value="improved">Recursively Improved</option>
+                    <option value="indoor">Indoor / Semi-Indoor Rooms</option>
+                    <option value="has_samples">Has Diagnostic Samples</option>
+                    <option value="needs_attention">Needs Attention / Interference</option>
+                  </select>
+                  <select
+                    className="adm-select"
+                    value={calSort}
+                    onChange={(e) => setCalSort(e.target.value)}
+                  >
+                    <option value="recent">Most Recently Updated</option>
+                    <option value="contributors">Most Contributors</option>
+                    <option value="quality_gain">Highest Quality Gain</option>
+                    <option value="needs_help">Lowest Quality First</option>
+                  </select>
+                </div>
+
+                <div className="adm-table-wrap">
+                  <table className="adm-table">
+                    <thead>
+                      <tr>
+                        <th>Location / Space</th>
+                        <th>Environment</th>
+                        <th>Users / Cycles</th>
+                        <th>Quality Progress</th>
+                        <th>Room Corners &amp; Floor</th>
+                        <th>Tracking Health</th>
+                        <th>Samples</th>
+                        <th>Inspect</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(calData.locations || []).map((loc) => {
+                        const initPct = Math.round(Number(loc.initialQualityScore || 0) * 100);
+                        const curPct = Math.round(Number(loc.currentQualityScore || 0) * 100);
+                        const gainPct = Math.round(Number(loc.qualityDelta || 0) * 100);
+                        return (
+                          <tr key={loc.locationKey}>
+                            <td>
+                              <div style={{ fontWeight: 700 }}>{loc.displayName}</div>
+                              <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                                {loc.parcelId || loc.locationKey}
+                                {loc.areaLabel ? ` · ${loc.areaLabel}` : ''}
+                              </div>
+                            </td>
+                            <td>
+                              <span
+                                className={`adm-pill ${
+                                  loc.sceneKind === 'indoor_room' || loc.sceneKind === 'semi_indoor'
+                                    ? 'gold'
+                                    : 'teal'
+                                }`}
+                              >
+                                {String(loc.sceneKind || 'unknown').replace(/_/g, ' ')}
+                              </span>
+                              <div className="mono" style={{ fontSize: 10, color: 'var(--muted)', marginTop: 3 }}>
+                                {loc.lightingSlots.join(' + ') || 'daylight'} · TN {loc.trueNorthKeyframesCount}
+                              </div>
+                            </td>
+                            <td className="mono">
+                              <div>{fmtNum(loc.uniqueContributorsCount)} users</div>
+                              <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                                {fmtNum(loc.recursiveUpdatesCount)} updates ({loc.acceptedContributionsCount}/
+                                {loc.totalContributionsCount})
+                              </div>
+                            </td>
+                            <td className="mono">
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span>
+                                  {initPct}% → <strong>{curPct}%</strong>
+                                </span>
+                                {gainPct > 0 && (
+                                  <span className="adm-pill teal">+{gainPct}%</span>
+                                )}
+                              </div>
+                              <div
+                                style={{
+                                  height: 5,
+                                  width: 110,
+                                  borderRadius: 4,
+                                  background: 'rgba(255,255,255,0.1)',
+                                  overflow: 'hidden',
+                                  marginTop: 4
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    height: '100%',
+                                    width: `${Math.min(100, Math.max(4, curPct))}%`,
+                                    background:
+                                      curPct >= 75
+                                        ? '#34d399'
+                                        : curPct >= 50
+                                          ? '#fbbf24'
+                                          : '#fb7185'
+                                  }}
+                                />
+                              </div>
+                            </td>
+                            <td className="mono">
+                              <div>{loc.cornerCount} corners</div>
+                              <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                                {loc.floorAngleDeg !== null
+                                  ? `Floor ${loc.floorAngleDeg}° (${Math.round(loc.floorPlaneConfidence * 100)}%)`
+                                  : 'Floor pending'}
+                              </div>
+                            </td>
+                            <td className="mono" style={{ fontSize: 11 }}>
+                              <div>
+                                {loc.avgReprojErrPx > 0 ? `${loc.avgReprojErrPx}px err` : '—'} ·{' '}
+                                {loc.avgInliers > 0 ? `${loc.avgInliers} pts` : '—'}
+                              </div>
+                              <div style={{ fontSize: 10, color: 'var(--muted)' }}>
+                                6-DoF {loc.webxrPct}% · GPS ±
+                                {loc.avgGpsAccuracyM > 0 ? `${Math.round(loc.avgGpsAccuracyM)}m` : '—'}
+                                {loc.interferenceEventsCount > 0
+                                  ? ` · ⚠ ${loc.interferenceEventsCount}`
+                                  : ''}
+                              </div>
+                            </td>
+                            <td className="mono">{fmtNum(loc.sampleImageCount)}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="adm-btn sm"
+                                data-testid={`inspect-cal-loc-${loc.locationKey}`}
+                                onClick={() => openCalibrationLocation(loc.locationKey)}
+                              >
+                                Inspect →
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {(calData.locations || []).length === 0 && (
+                        <tr>
+                          <td colSpan={8} style={{ color: 'var(--muted)' }}>
+                            No collaborative calibration locations recorded yet. As mobile users calibrate
+                            and revisit shared spaces, their room corners, floor angles, recursive quality
+                            gains, and sampled diagnostic frames will appear here per location.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          )}
         </main>
       </div>
 
@@ -2233,6 +2576,222 @@ export default function AdminPortalApp() {
           </button>
         ))}
       </nav>
+
+      {/* User 360° Slide-Over Drawer */}
+      {(selectedCalLoc || calLocLoading) && (
+        <div
+          className="adm-drawer-backdrop"
+          onClick={() => setSelectedCalLoc(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Calibration location inspector drawer"
+          data-testid="admin-calibration-detail-drawer"
+        >
+          <div className="adm-drawer" style={{ maxWidth: 820 }} onClick={(e) => e.stopPropagation()}>
+            <div className="adm-card-head">
+              <div>
+                <h2 className="adm-card-title" style={{ fontSize: 16 }}>
+                  {calLocLoading
+                    ? 'Loading calibration intelligence…'
+                    : `🎯 ${selectedCalLoc?.location?.displayName}`}
+                </h2>
+                {selectedCalLoc?.location && (
+                  <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {selectedCalLoc.location.parcelId || selectedCalLoc.location.locationKey} ·{' '}
+                    {String(selectedCalLoc.location.sceneKind || 'unknown').replace(/_/g, ' ')} ·{' '}
+                    {selectedCalLoc.location.uniqueContributorsCount} contributors ·{' '}
+                    {selectedCalLoc.location.recursiveUpdatesCount} recursive updates
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="adm-btn sm"
+                onClick={() => setSelectedCalLoc(null)}
+              >
+                ✕ Close
+              </button>
+            </div>
+
+            {selectedCalLoc?.location && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12 }}>
+                <div className="adm-kpi-grid">
+                  <div className="adm-kpi" style={{ '--kpi-color': '#34d399' }}>
+                    <div className="adm-kpi-label">Quality Progression</div>
+                    <div className="adm-kpi-val">
+                      {Math.round(selectedCalLoc.location.initialQualityScore * 100)}% →{' '}
+                      {Math.round(selectedCalLoc.location.currentQualityScore * 100)}%
+                    </div>
+                    <div className="adm-kpi-sub">
+                      {selectedCalLoc.location.qualityDelta >= 0 ? '+' : ''}
+                      {Math.round(selectedCalLoc.location.qualityDelta * 100)}% recursive gain
+                    </div>
+                  </div>
+                  <div className="adm-kpi" style={{ '--kpi-color': '#22d3ee' }}>
+                    <div className="adm-kpi-label">Room Geometry</div>
+                    <div className="adm-kpi-val">
+                      {selectedCalLoc.location.cornerCount} corners
+                    </div>
+                    <div className="adm-kpi-sub">
+                      {selectedCalLoc.location.floorAngleDeg !== null
+                        ? `Floor ${selectedCalLoc.location.floorAngleDeg}° (${Math.round(selectedCalLoc.location.floorPlaneConfidence * 100)}% conf)`
+                        : 'Floor angle pending'}
+                    </div>
+                  </div>
+                  <div className="adm-kpi" style={{ '--kpi-color': '#fbbf24' }}>
+                    <div className="adm-kpi-label">Tracking Precision</div>
+                    <div className="adm-kpi-val">
+                      {selectedCalLoc.location.avgReprojErrPx > 0
+                        ? `${selectedCalLoc.location.avgReprojErrPx}px`
+                        : '—'}
+                    </div>
+                    <div className="adm-kpi-sub">
+                      {selectedCalLoc.location.avgInliers} avg inliers ·{' '}
+                      {selectedCalLoc.location.webxrPct}% WebXR 6-DoF
+                    </div>
+                  </div>
+                </div>
+
+                {selectedCalLoc.location.qualityHistory?.length > 0 && (
+                  <div className="adm-card" style={{ padding: 12 }}>
+                    <strong style={{ fontSize: 12.5 }}>📈 Recursive Improvement Timeline</strong>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-end',
+                        gap: 6,
+                        height: 68,
+                        marginTop: 10,
+                        paddingBottom: 4
+                      }}
+                    >
+                      {selectedCalLoc.location.qualityHistory.slice(-20).map((pt, idx) => {
+                        const pct = Math.round(Number(pt.qualityScore || 0) * 100);
+                        return (
+                          <div
+                            key={`${pt.at}-${idx}`}
+                            title={`v${idx + 1}: ${pct}% · ${pt.contributors || 1} users · ${pt.corners || 0} corners (${fmtTime(pt.at)})`}
+                            style={{
+                              flex: 1,
+                              minWidth: 10,
+                              height: `${Math.max(12, pct)}%`,
+                              borderRadius: 4,
+                              background:
+                                pt.accepted === false
+                                  ? 'rgba(251, 113, 133, 0.5)'
+                                  : 'linear-gradient(180deg, #22d3ee, #34d399)'
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                      Hover bars for per-cycle quality %, contributor count, and learned room corners.
+                    </div>
+                  </div>
+                )}
+
+                <div className="adm-card" style={{ padding: 12 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 8
+                    }}
+                  >
+                    <strong style={{ fontSize: 12.5 }}>
+                      🖼️ Calibration Diagnostic Samples ({selectedCalLoc.samples?.length || 0})
+                    </strong>
+                    <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                      Private admin-only R2 · Cyan=Wall · Purple=Ceiling · Amber=Floor/Line · Green=ORB
+                    </span>
+                  </div>
+                  {(selectedCalLoc.samples || []).length > 0 ? (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                        gap: 10
+                      }}
+                    >
+                      {selectedCalLoc.samples.map((s) => (
+                        <CalibrationSampleCard
+                          key={s.id}
+                          sample={s}
+                          canDelete={can('admin:moderate')}
+                          onDelete={async (sid) => {
+                            await adminApi.deleteCalibrationSample(sid);
+                            flash('Diagnostic calibration sample removed.', 'ok');
+                            await openCalibrationLocation(selectedCalLoc.location.locationKey);
+                            await loadActiveTab();
+                          }}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      No diagnostic images captured for this location yet.
+                    </div>
+                  )}
+                </div>
+
+                <div className="adm-card" style={{ padding: 12 }}>
+                  <strong style={{ fontSize: 12.5 }}>
+                    🤝 Contributor Recursive Updates ({selectedCalLoc.contributions?.length || 0})
+                  </strong>
+                  <div className="adm-table-wrap" style={{ marginTop: 8 }}>
+                    <table className="adm-table">
+                      <thead>
+                        <tr>
+                          <th>UTC</th>
+                          <th>User</th>
+                          <th>Result</th>
+                          <th>Quality</th>
+                          <th>Corners / Floor</th>
+                          <th>Sensor / GPS</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(selectedCalLoc.contributions || []).slice(0, 20).map((c) => (
+                          <tr key={c.id}>
+                            <td className="mono" style={{ fontSize: 10.5 }}>
+                              {fmtTime(c.createdAt)}
+                            </td>
+                            <td className="mono">{c.actorLabel}</td>
+                            <td>
+                              <span className={`adm-pill ${c.accepted ? 'teal' : 'gold'}`}>
+                                {c.accepted
+                                  ? c.promotedKeyframes > 0
+                                    ? `+${c.promotedKeyframes} KF`
+                                    : 'Geometry'
+                                  : c.rejectReason || 'Rejected'}
+                              </span>
+                            </td>
+                            <td className="mono">
+                              {Math.round(c.qualityBefore * 100)}% →{' '}
+                              {Math.round(c.qualityAfter * 100)}%
+                            </td>
+                            <td className="mono">
+                              {c.cornerCount}c
+                              {c.floorAngleDeg !== null ? ` · ${c.floorAngleDeg}°` : ''}
+                            </td>
+                            <td className="mono" style={{ fontSize: 10.5 }}>
+                              {c.webxrActive ? '6-DoF' : c.trackingSource || 'sensor'}
+                              {c.gpsAccuracyM != null ? ` · ±${Math.round(c.gpsAccuracyM)}m` : ''}
+                              {c.reprojErrPx != null ? ` · ${c.reprojErrPx}px` : ''}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* User 360° Slide-Over Drawer */}
       {(selectedUser360 || user360Loading) && (

@@ -320,5 +320,44 @@ export const adminApi = {
     if (actor) p.set('actor', actor);
     return adminDownloadCsv(`/api/admin/v2/audit?${p.toString()}`, `sprayland-audit-${Date.now()}.csv`);
   },
-  verifyAuditChain: (limit = 500) => adminFetch(`/api/admin/v2/audit/verify?limit=${limit}`)
+  verifyAuditChain: (limit = 500) => adminFetch(`/api/admin/v2/audit/verify?limit=${limit}`),
+  listCalibrationLocations: ({ q = '', filter = 'all', sort = 'recent', limit = 60, offset = 0 } = {}) => {
+    const p = new URLSearchParams();
+    if (q) p.set('q', q);
+    if (filter && filter !== 'all') p.set('filter', filter);
+    if (sort) p.set('sort', sort);
+    p.set('limit', String(limit));
+    if (offset) p.set('offset', String(offset));
+    return adminFetch(`/api/admin/v2/calibration/locations?${p.toString()}`);
+  },
+  exportCalibrationLocationsCsv: ({ q = '', filter = 'all', sort = 'recent' } = {}) => {
+    const p = new URLSearchParams({ format: 'csv', limit: '200' });
+    if (q) p.set('q', q);
+    if (filter && filter !== 'all') p.set('filter', filter);
+    if (sort) p.set('sort', sort);
+    return adminDownloadCsv(
+      `/api/admin/v2/calibration/locations?${p.toString()}`,
+      `sprayland-ar-calibration-${Date.now()}.csv`
+    );
+  },
+  getCalibrationLocationDetail: (locationKey) =>
+    adminFetch(`/api/admin/v2/calibration/locations/${encodeURIComponent(locationKey)}`),
+  deleteCalibrationSample: (sampleId) =>
+    adminFetch(`/api/admin/v2/calibration/samples/${encodeURIComponent(sampleId)}`, {
+      method: 'DELETE'
+    }),
+  fetchCalibrationSampleBlobUrl: async (sampleId) => {
+    const headers = { Accept: 'image/*' };
+    const sessionToken = getAdminSessionToken();
+    if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
+    const stepUpToken = getAdminStepUpToken();
+    if (stepUpToken) headers['X-Admin-Step-Up'] = stepUpToken;
+    const res = await fetch(
+      buildUrl(`/api/admin/v2/calibration/samples/${encodeURIComponent(sampleId)}/image`),
+      { method: 'GET', headers }
+    );
+    if (!res.ok) throw new Error(`Sample image HTTP ${res.status}`);
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  }
 };

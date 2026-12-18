@@ -7,16 +7,21 @@ import {
   classifyLightingFromLuminance,
   computeMeanLuminance,
   detectOrbFeatures,
+  extractStructuralGeometry,
   matchAgainstKeyframes
 } from '../utils/orbMatcher.js';
 
 self.onmessage = (e) => {
-  const { id, cmd, gray, width, height, yawDeg, keyframes, maxReprojErr, solarRegime } =
+  const { id, cmd, gray, width, height, yawDeg, pitchDeg, keyframes, maxReprojErr, solarRegime } =
     e.data || {};
   try {
     const liveFeatures = detectOrbFeatures(gray, width, height, {
       yawDeg: Number(yawDeg || 0),
       maxFeatures: cmd === 'extract' ? 42 : 56
+    });
+    const structural = extractStructuralGeometry(gray, width, height, {
+      yawDeg: Number(yawDeg || 0),
+      pitchDeg: Number(pitchDeg || 0)
     });
     if (cmd === 'extract') {
       const meanLuminance = computeMeanLuminance(gray);
@@ -24,6 +29,7 @@ self.onmessage = (e) => {
         id,
         ok: true,
         features: liveFeatures,
+        structural,
         meanLuminance,
         lightingTag: classifyLightingFromLuminance(meanLuminance, solarRegime)
       });
@@ -41,6 +47,7 @@ self.onmessage = (e) => {
         id,
         ok: true,
         ...res,
+        liveStructural: structural,
         liveFeatureCount: liveFeatures.length
       });
       return;

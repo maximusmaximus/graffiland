@@ -905,6 +905,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
+  contributeParcelCalibration: (parcelId, payload) =>
+    request(`/api/lands/${encodeURIComponent(parcelId || 'nearby')}/calibration/contribute`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
   updateLandSecurityPolicy: (parcelId, payload) =>
     request(`/api/lands/${encodeURIComponent(parcelId)}/security`, {
       method: 'POST',
