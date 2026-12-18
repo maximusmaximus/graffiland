@@ -7533,6 +7533,16 @@ export default function MobileStudio({
           initialTab={infoInitialTab}
           onUserUpdate={onUserUpdate}
           onOpenProfile={() => user && setProfileHandle(user.username || user.id)}
+          onGoHome={() => {
+            setInfoOpen(false);
+            setArchiveOpen(false);
+            setArchiveInitialId('');
+            setProfileHandle('');
+            setGovernanceOpen(false);
+            setLoginOpen(false);
+            ar.openAreaMap({ initialDimensionMode: '3d', initialListTab: 'lands' });
+            if (typeof ar.setAreaFilterMode === 'function') ar.setAreaFilterMode('recent');
+          }}
           onOpenArchive={(archId = '') => {
             setArchiveInitialId(archId || '');
             setArchiveOpen(true);
@@ -7569,6 +7579,16 @@ export default function MobileStudio({
         <LandArchiveModal
           initialArchiveId={archiveInitialId}
           isMobile={true}
+          onGoHome={() => {
+            setArchiveOpen(false);
+            setArchiveInitialId('');
+            setInfoOpen(false);
+            setProfileHandle('');
+            setGovernanceOpen(false);
+            setLoginOpen(false);
+            ar.openAreaMap({ initialDimensionMode: '3d', initialListTab: 'lands' });
+            if (typeof ar.setAreaFilterMode === 'function') ar.setAreaFilterMode('recent');
+          }}
           onClose={() => {
             setArchiveOpen(false);
             setArchiveInitialId('');

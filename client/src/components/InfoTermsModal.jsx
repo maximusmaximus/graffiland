@@ -73,6 +73,7 @@ export default function InfoTermsModal({
   webxrActive = false,
   onEnableWebxr = null,
   onDisableWebxr = null,
+  onGoHome = null,
   onClose
 }) {
   const { unitSystem } = useMeasurementUnits();
@@ -371,7 +372,16 @@ export default function InfoTermsModal({
           <div className="modal-header info-modal-header">
             <DesktopWindowControls compact viewLabel="Guide & Terms" />
             <h2 className="modal-title" style={{ gap: 8 }}>
-              <BrandLogo variant="lockup" height={26} />
+              <button
+                type="button"
+                className="modal-brand-home-btn"
+                data-testid="info-brand-home-btn"
+                onClick={() => (onGoHome ? onGoHome() : onClose?.())}
+                title="Return to main recent items map"
+                aria-label="SPRAY.LAND Home"
+              >
+                <BrandLogo variant="lockup" height={26} />
+              </button>
               <span className="badge teal">Guide &amp; Terms</span>
             </h2>
             <div className="modal-header-actions">

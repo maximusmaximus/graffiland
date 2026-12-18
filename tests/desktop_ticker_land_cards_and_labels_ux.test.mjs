@@ -412,7 +412,7 @@ describe('Desktop Land Cards Fit, Live Topbar Game Activity Ticker, Mobile 2D Ou
     );
     assert.match(
       desktopSrc,
-      /<div className="brand">[\s\S]*?<DesktopLiveActivityTicker[\s\S]*?<div className="desktop-nav-actions">/
+      /<(?:div|button)\b[^>]*className="brand(?:\s+[^"]*)?"[^>]*>[\s\S]*?<DesktopLiveActivityTicker[\s\S]*?<div className="desktop-nav-actions">/
     );
   });
 
