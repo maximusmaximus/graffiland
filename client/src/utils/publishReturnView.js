@@ -6,13 +6,64 @@
 const DRAWING_TOOL_IDS = new Set(['brush', 'pencil', 'stack', 'erase']);
 
 /**
+ * Returns true whenever AR calibration is actively running, needs restart, is transitioning
+ * into WebXR 6-DoF, or its expanded/centered calibration card (including the 100% READY
+ * Fullscreen AR upgrade prompt) is currently visible on screen — so the floating Done button
+ * never renders on top of calibration UI.
+ *
+ * @param {{
+ *   calibrationReady?: boolean,
+ *   calibrationState?: string | null,
+ *   mappingRestartPrompt?: any,
+ *   calibrationLoss?: any,
+ *   showWebXrPreCalPrompt?: boolean,
+ *   webxrActive?: boolean,
+ *   webxrStarting?: boolean,
+ *   scanBoxCollapsed?: boolean,
+ *   sceneCoverageVisible?: boolean,
+ *   dismissedReason?: string
+ * }} [options]
+ * @returns {boolean}
+ */
+export function isCalibrationBlockingDoneButton({
+  calibrationReady = true,
+  calibrationState = 'calibrated',
+  mappingRestartPrompt = null,
+  calibrationLoss = null,
+  showWebXrPreCalPrompt = false,
+  webxrActive = false,
+  webxrStarting = false,
+  scanBoxCollapsed = true,
+  sceneCoverageVisible = true,
+  dismissedReason = ''
+} = {}) {
+  const needsRestart = Boolean(
+    mappingRestartPrompt || calibrationLoss || calibrationState === 'lost'
+  );
+  if (needsRestart) return true;
+  if (webxrStarting) return true;
+
+  const isCalibratingState = calibrationState === 'calibrating' || !calibrationReady;
+  if (isCalibratingState && !dismissedReason) return true;
+
+  if (sceneCoverageVisible) {
+    if (showWebXrPreCalPrompt && !webxrActive) return true;
+    if (!scanBoxCollapsed) return true;
+  }
+
+  return false;
+}
+
+/**
  * Returns whether the Done checkbox shortcut should appear next to the drawing/painting controls.
+ * Never appears while calibration is running or while the calibration card is expanded on screen.
  *
  * @param {{
  *   voxelsLength?: number,
  *   placedCatalogItem?: any,
  *   mode?: string,
- *   hasDoneHandler?: boolean
+ *   hasDoneHandler?: boolean,
+ *   calibrationActive?: boolean
  * }} [options]
  * @returns {boolean}
  */
@@ -20,9 +71,11 @@ export function shouldShowDrawDoneCheckbox({
   voxelsLength = 0,
   placedCatalogItem = null,
   mode = 'draw',
-  hasDoneHandler = false
+  hasDoneHandler = false,
+  calibrationActive = false
 } = {}) {
   if (!hasDoneHandler) return false;
+  if (calibrationActive) return false;
   if (mode === 'publish' || mode === 'transform') return false;
   return Number(voxelsLength) > 0 || Boolean(placedCatalogItem);
 }

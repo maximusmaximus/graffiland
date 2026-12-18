@@ -192,7 +192,10 @@ import {
   scheduleRetryNotification
 } from '../utils/retryReminder.js';
 import { loadCustomModelObject } from '../utils/customModelLoader.js';
-import { capturePublishReturnView } from '../utils/publishReturnView.js';
+import {
+  capturePublishReturnView,
+  isCalibrationBlockingDoneButton
+} from '../utils/publishReturnView.js';
 import { disposeObject3D } from './VoxelEngine3D.js';
 import {
   computeRoomPossessionProof,
@@ -3568,6 +3571,18 @@ export default function MobileStudio({
   const isAwayFromMappingView = Boolean(
     hasFullscreenOverlay || isArViewOnly || isTransformMode
   );
+  const isCalibrationBlockingDone = isCalibrationBlockingDoneButton({
+    calibrationReady: pol.calibrationReady,
+    calibrationState: pol.calibrationState,
+    mappingRestartPrompt: pol.mappingRestartPrompt,
+    calibrationLoss: pol.calibrationLoss,
+    showWebXrPreCalPrompt,
+    webxrActive: pol.webxrActive,
+    webxrStarting,
+    scanBoxCollapsed: pol.scanBoxCollapsed,
+    sceneCoverageVisible: !isAwayFromMappingView,
+    dismissedReason: pol.calibrationDismissedReason
+  });
   mappingPausedRef.current = Boolean(
     isAwayFromMappingView || pol.mappingRestartPrompt || showWebXrPreCalPrompt
   );
@@ -6158,6 +6173,7 @@ export default function MobileStudio({
             mode={brush.mode}
             dockOpen={dockOpen}
             hasArSelectCard={isArSelectCardVisible}
+            calibrationActive={isCalibrationBlockingDone}
             voxelsLength={brush.voxels.length}
             placedCatalogItem={placedCatalogItem}
             transformCollision={brush.transformCollision}
