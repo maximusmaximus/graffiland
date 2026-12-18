@@ -43,6 +43,7 @@ export default function LandArchiveModal({
   initialArchiveId = '',
   isMobile = false,
   onJumpToLocation = null,
+  onGoHome = null,
   onClose
 }) {
   const desktopWin = useDesktopWindow();
@@ -127,7 +128,16 @@ export default function LandArchiveModal({
         <div className="modal-header">
           <DesktopWindowControls compact viewLabel="Land Archive" />
           <h2 className="modal-title" style={{ gap: 10 }}>
-            <BrandLogo variant="lockup" height={28} />
+            <button
+              type="button"
+              className="modal-brand-home-btn"
+              data-testid="archive-brand-home-btn"
+              onClick={() => (onGoHome ? onGoHome() : onClose?.())}
+              title="Back to main map & recent items"
+              aria-label="SPRAY.LAND — Back to main map and recent items"
+            >
+              <BrandLogo variant="lockup" height={28} />
+            </button>
             <span className="badge teal">Archive</span>
           </h2>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>

@@ -777,7 +777,8 @@ export default function MapView3D({
   cameraSnapshotCount = 0,
   onOpenCameraSnapshots = null,
   renderPaused = false,
-  onActive3DLandsChange = null
+  onActive3DLandsChange = null,
+  homeResetTrigger = 0
 }) {
   const stageRef = useRef(null);
   const mapContainerRef = useRef(null);
@@ -6832,6 +6833,23 @@ export default function MapView3D({
       pitch: map.getPitch()
     });
   }
+
+  const handleFitClosestLandsRef = useRef(handleFitClosestLands);
+  handleFitClosestLandsRef.current = handleFitClosestLands;
+  const lastHomeResetTriggerRef = useRef(Number(homeResetTrigger || 0));
+  useEffect(() => {
+    const nextTrigger = Number(homeResetTrigger || 0);
+    if (!nextTrigger || nextTrigger === lastHomeResetTriggerRef.current) return;
+    lastHomeResetTriggerRef.current = nextTrigger;
+    handleClearActiveRegion();
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchError('');
+    setSearchOpen(false);
+    setActiveSearchIdx(-1);
+    setQrPopupParcel(null);
+    handleFitClosestLandsRef.current?.();
+  }, [homeResetTrigger, handleClearActiveRegion]);
 
   // Cancel an active in-progress draw drag immediately on Escape
   useEffect(() => {

@@ -228,7 +228,13 @@ export default function DaoGuidePage({ user: initialUser = null }) {
       {/* Sticky top nav */}
       <header className="dao-guide-header">
         <div className="dao-guide-header-inner">
-          <a href="/" className="dao-guide-brand" aria-label="Back to SPRAY.LAND">
+          <a
+            href="/?open=recent"
+            className="dao-guide-brand"
+            data-testid="dao-guide-brand-home-link"
+            title="Back to main map & recent items"
+            aria-label="SPRAY.LAND — Back to main map and recent items"
+          >
             <BrandLogo variant="lockup" height={26} />
           </a>
           <nav className="dao-guide-nav" aria-label="DAO guide navigation">

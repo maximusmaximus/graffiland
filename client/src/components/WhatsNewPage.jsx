@@ -152,6 +152,7 @@ export default function WhatsNewPage() {
   }, []);
 
   const appHomeUrl = useMemo(() => buildAppFeatureClickthroughUrl('/'), []);
+  const appRecentMapUrl = useMemo(() => buildAppFeatureClickthroughUrl('/?open=recent'), []);
 
   return (
     <div className="wn-page" data-testid="whats-new-page">
@@ -160,9 +161,11 @@ export default function WhatsNewPage() {
 
       <header className="wn-topbar">
         <a
-          href={appHomeUrl}
+          href={appRecentMapUrl}
           className="wn-brand-link"
-          aria-label="Open SPRAY.LAND app"
+          data-testid="whats-new-brand-home-link"
+          title="Back to main map & recent items"
+          aria-label="SPRAY.LAND — Back to main map and recent items"
         >
           <BrandLogo variant="mark" size={30} />
           <span className="wn-brand-wordmark">SPRAY.LAND</span>

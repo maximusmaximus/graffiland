@@ -294,6 +294,7 @@ export default function DesktopHub({
     selectedLandParcelIdRef.current = normalized;
     setSelectedLandParcelId(normalized);
   }, []);
+  const [mapHomeResetTrigger, setMapHomeResetTrigger] = useState(0);
   const [sidebarTab, setSidebarTab] = useState('list'); // 'list' | 'land' | 'gallery' | 'market' | 'leaders'
   const sidebarTabRef = useRef(sidebarTab);
   sidebarTabRef.current = sidebarTab;
@@ -4711,7 +4712,11 @@ export default function DesktopHub({
       } else if (target === 'lands' || target === 'manage') {
         setSidebarTab('land');
       } else if (target === 'recent' || target === 'map' || target === 'explore') {
-        setSidebarTab('explore');
+        setSidebarTab('list');
+        setDrawMode(false);
+        resumeDrawAfterDeleteRef.current = false;
+        restoreDesktopWin(SIDEBAR_WINDOW_ID);
+        setExpandedDesktopWin(SIDEBAR_WINDOW_ID, false);
       } else if (target === 'snapshot') {
         setSnapshotHubOpen(true);
       } else if (target === 'profile') {
@@ -4730,7 +4735,7 @@ export default function DesktopHub({
     } catch {
       // ignore
     }
-  }, [user?.id, user?.username]);
+  }, [user?.id, user?.username, restoreDesktopWin, setExpandedDesktopWin]);
 
   const resolveDesktopErrorActionRef = useRef(null);
   resolveDesktopErrorActionRef.current = (action = {}) => {
@@ -5124,6 +5129,59 @@ export default function DesktopHub({
     }
   };
 
+  /**
+   * Clicking the SPRAY.LAND brand logo returns the user straight to the main view:
+   * recent items list + live 3D map, closing any active drawers/modals/sub-tabs and clearing search/deep-link state.
+   */
+  const handleReturnToMainMapView = () => {
+    setLoginOpen(false);
+    setSelected(null);
+    setPlotActiveTarget(null);
+    setVisitedParcel(null);
+    setAddItemParcelId('');
+    setTitleModalTarget(null);
+    setDeleteConfirmSculpture(null);
+    setDeleteConfirmError('');
+    setLandManageOpen(false);
+    setLandManageSingleOnly(false);
+    setLandManageHideWallet(false);
+    setGovernanceOpen(false);
+    setActivitiesOpen(false);
+    setActivityBuilderOpen(false);
+    setProfileHandle('');
+    setPairOpen(false);
+    setAdminOpen(false);
+    setInfoOpen(false);
+    setInfoInitialTab('guide');
+    setInfoInitialViewport('');
+    setArchiveOpen(false);
+    setArchiveInitialId('');
+    setSnapshotHubOpen(false);
+    setActiveNotifSnapshot(null);
+    setActiveSnapshotGalleryList([]);
+    closeNotifWindowRef.current?.();
+
+    resumeDrawAfterDeleteRef.current = false;
+    setDrawMode(false);
+    setSidebarTab('list');
+    setSidebarSearchQuery('');
+    updateSelectedLandParcelId('');
+    setShareHighlightParcelId('');
+    setMapFocusTarget(null);
+    restoreDesktopWin(SIDEBAR_WINDOW_ID);
+    setExpandedDesktopWin(SIDEBAR_WINDOW_ID, false);
+    setMapHomeResetTrigger((n) => n + 1);
+    refreshData();
+
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      try {
+        window.history.replaceState({}, '', '/');
+      } catch {
+        // ignore history restrictions
+      }
+    }
+  };
+
   return (
     <DesktopWindowProvider
       state={desktopWinState}
@@ -5158,9 +5216,16 @@ export default function DesktopHub({
       data-desktop-dock-visible={desktopDockVisible ? 'true' : 'false'}
     >
       <header className="desktop-nav">
-        <div className="brand">
+        <button
+          type="button"
+          className="brand desktop-brand-home-btn"
+          data-testid="desktop-brand-home-btn"
+          onClick={handleReturnToMainMapView}
+          title="Back to main map & recent items"
+          aria-label="SPRAY.LAND — Back to main map and recent items"
+        >
           <BrandLogo variant="mark" height={40} className="desktop-nav-brand-mark" />
-        </div>
+        </button>
 
         <DesktopLiveActivityTicker
           actions={liveActivityActions}
@@ -5506,6 +5571,7 @@ export default function DesktopHub({
               }}
               renderPaused={desktopMapRenderPaused}
               onActive3DLandsChange={handleActive3DLandsChange}
+              homeResetTrigger={mapHomeResetTrigger}
             />
           </div>
 
@@ -7248,6 +7314,7 @@ export default function DesktopHub({
             setInfoInitialTab('guide');
             setInfoInitialViewport('');
           }}
+          onGoHome={handleReturnToMainMapView}
         />
         </DesktopWindowSlot>
       )}
@@ -7256,6 +7323,7 @@ export default function DesktopHub({
         <DesktopWindowSlot id="archive" title="Land Archive">
         <LandArchiveModal
           initialArchiveId={archiveInitialId}
+          onGoHome={handleReturnToMainMapView}
           onJumpToLocation={(lat, lng, label) => {
             if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
               setMapFocusTarget({
