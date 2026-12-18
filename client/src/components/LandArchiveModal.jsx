@@ -133,8 +133,8 @@ export default function LandArchiveModal({
               className="modal-brand-home-btn"
               data-testid="archive-brand-home-btn"
               onClick={() => (onGoHome ? onGoHome() : onClose?.())}
-              title="Back to main map & recent items"
-              aria-label="SPRAY.LAND — Back to main map and recent items"
+              title="Return to main recent items map"
+              aria-label="SPRAY.LAND Home"
             >
               <BrandLogo variant="lockup" height={28} />
             </button>

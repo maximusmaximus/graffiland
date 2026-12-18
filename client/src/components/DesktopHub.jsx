@@ -5221,8 +5221,8 @@ export default function DesktopHub({
           className="brand desktop-brand-home-btn"
           data-testid="desktop-brand-home-btn"
           onClick={handleReturnToMainMapView}
-          title="Back to main map & recent items"
-          aria-label="SPRAY.LAND — Back to main map and recent items"
+          title="Return to main recent items map"
+          aria-label="SPRAY.LAND Home"
         >
           <BrandLogo variant="mark" height={40} className="desktop-nav-brand-mark" />
         </button>
