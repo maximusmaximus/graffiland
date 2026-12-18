@@ -615,11 +615,75 @@ export function validateLandmarkPackPayload(body = {}, { fallbackSolarRegime = '
       kf?.headingFrame === 'true-north' || kf?.headingFrame === 'relative'
         ? kf.headingFrame
         : '';
+    let cleanStructural = null;
+    if (kf?.structural && typeof kf.structural === 'object') {
+      const s = kf.structural;
+      const rawCorners = Array.isArray(s.corners) ? s.corners.slice(0, 16) : [];
+      const corners = rawCorners
+        .map((c) => {
+          const cu = Number(c?.u);
+          const cv = Number(c?.v);
+          if (!Number.isFinite(cu) || !Number.isFinite(cv)) return null;
+          const u = Math.round(Math.max(0, Math.min(1, cu)) * 1000) / 1000;
+          const v = Math.round(Math.max(0, Math.min(1, cv)) * 1000) / 1000;
+          const zoneRaw = String(c?.zone || '').toLowerCase();
+          const zone =
+            zoneRaw === 'ceiling' || zoneRaw === 'wall' || zoneRaw === 'floor'
+              ? zoneRaw
+              : v < 0.3
+                ? 'ceiling'
+                : v > 0.68
+                  ? 'floor'
+                  : 'wall';
+          return {
+            u,
+            v,
+            zone,
+            yawSector: Math.max(0, Math.min(11, Math.round(Number(c?.yawSector || 0)) % 12)),
+            strength: Math.round(Math.max(0, Math.min(100, Number(c?.strength || 10))) * 10) / 10,
+            angleDeg: Math.round(Math.max(-90, Math.min(90, Number(c?.angleDeg || 0))) * 10) / 10
+          };
+        })
+        .filter(Boolean);
+      const floorAngleDeg =
+        s.floorAngleDeg !== null && s.floorAngleDeg !== undefined && Number.isFinite(Number(s.floorAngleDeg))
+          ? Math.round(Math.max(-75, Math.min(75, Number(s.floorAngleDeg))) * 10) / 10
+          : null;
+      const floorLineAngleDeg =
+        s.floorLineAngleDeg !== null && s.floorLineAngleDeg !== undefined && Number.isFinite(Number(s.floorLineAngleDeg))
+          ? Math.round(Math.max(-60, Math.min(60, Number(s.floorLineAngleDeg))) * 10) / 10
+          : null;
+      const floorHorizonV =
+        s.floorHorizonV !== null && s.floorHorizonV !== undefined && Number.isFinite(Number(s.floorHorizonV))
+          ? Math.round(Math.max(0.3, Math.min(1.0, Number(s.floorHorizonV))) * 1000) / 1000
+          : null;
+      cleanStructural = {
+        cornerCount: corners.length,
+        cornerSpread: Math.round(Math.max(0, Math.min(1, Number(s.cornerSpread || 0))) * 1000) / 1000,
+        cornerQuality: Math.round(Math.max(0, Math.min(1, Number(s.cornerQuality || 0))) * 1000) / 1000,
+        corners,
+        verticalEdgeStrength:
+          Math.round(Math.max(0, Math.min(1, Number(s.verticalEdgeStrength || 0))) * 1000) / 1000,
+        horizontalEdgeStrength:
+          Math.round(Math.max(0, Math.min(1, Number(s.horizontalEdgeStrength || 0))) * 1000) / 1000,
+        cameraRollResidualDeg:
+          Math.round(Math.max(-45, Math.min(45, Number(s.cameraRollResidualDeg || 0))) * 10) / 10,
+        floorLineAngleDeg,
+        floorAngleDeg,
+        floorHorizonV,
+        floorPlaneConfidence:
+          Math.round(Math.max(0, Math.min(1, Number(s.floorPlaneConfidence || 0))) * 1000) / 1000,
+        indoorLikelihood:
+          Math.round(Math.max(0, Math.min(1, Number(s.indoorLikelihood || 0))) * 1000) / 1000,
+        sceneKind: String(s.sceneKind || 'unknown').slice(0, 24)
+      };
+    }
     return {
       keyframeIndex: idx,
       yawOffsetDeg: Math.round(Number(kf?.yawOffsetDeg || 0) * 10) / 10,
       pitchDeg: Math.round(Number(kf?.pitchDeg || 0) * 10) / 10,
       ...(cleanHeadingFrame ? { headingFrame: cleanHeadingFrame } : {}),
+      ...(cleanStructural ? { structural: cleanStructural } : {}),
       frameWidth: Math.min(1920, Math.max(64, Number(kf?.frameWidth || 160))),
       frameHeight: Math.min(1080, Math.max(48, Number(kf?.frameHeight || 120))),
       lightingTag: slot,
@@ -952,10 +1016,68 @@ export async function fetchParcelLandmarkAnchor(
     throw new LandmarkServiceError('Live GPS coordinates (lat, lng) are required.', 403);
   }
 
-  const [row, policy] = await Promise.all([
+  const [row, policy, spatialRow] = await Promise.all([
     db.get('SELECT * FROM parcel_landmark_anchors WHERE parcel_id = ?', [cleanId]),
-    getLandSecurityPolicy(db, cleanId)
+    getLandSecurityPolicy(db, cleanId),
+    db
+      .get('SELECT * FROM parcel_spatial_calibrations WHERE location_key = ? OR parcel_id = ? LIMIT 1', [
+        cleanId,
+        cleanId
+      ])
+      .catch(() => null)
   ]);
+
+  let structuralProfile = null;
+  let calibrationStats = null;
+  let needsDiagnosticSample = true;
+  if (spatialRow) {
+    let consensusCorners = [];
+    try {
+      const parsedCorners = JSON.parse(spatialRow.consensus_corners_json || '[]');
+      if (Array.isArray(parsedCorners)) consensusCorners = parsedCorners;
+    } catch {
+      consensusCorners = [];
+    }
+    structuralProfile = {
+      locationKey: spatialRow.location_key || cleanId,
+      parcelId: spatialRow.parcel_id || cleanId,
+      geohash: spatialRow.geohash || '',
+      sceneKind: spatialRow.scene_kind || 'unknown',
+      indoorLikelihood: Number(spatialRow.indoor_likelihood || 0),
+      cornerCount: Number(spatialRow.corner_count || consensusCorners.length || 0),
+      consensusCorners,
+      floorAngleDeg:
+        spatialRow.floor_angle_deg === null || spatialRow.floor_angle_deg === undefined
+          ? null
+          : Number(spatialRow.floor_angle_deg),
+      floorHorizonV:
+        spatialRow.floor_horizon_v === null || spatialRow.floor_horizon_v === undefined
+          ? null
+          : Number(spatialRow.floor_horizon_v),
+      floorPlaneConfidence: Number(spatialRow.floor_plane_confidence || 0),
+      consensusFloorOffsetM: Number(spatialRow.consensus_floor_offset_m || 0),
+      verticalEdgeStrength: Number(spatialRow.vertical_edge_strength || 0),
+      cameraRollResidualDeg: Number(spatialRow.camera_roll_residual_deg || 0),
+      currentQualityScore: Number(spatialRow.current_quality_score || 0),
+      initialQualityScore: Number(spatialRow.initial_quality_score || 0),
+      qualityDelta: Number(spatialRow.quality_delta || 0),
+      uniqueContributorsCount: Number(spatialRow.unique_contributors_count || 0),
+      recursiveUpdatesCount: Number(spatialRow.recursive_updates_count || 0),
+      sampleImageCount: Number(spatialRow.sample_image_count || 0)
+    };
+    calibrationStats = {
+      uniqueContributorsCount: structuralProfile.uniqueContributorsCount,
+      recursiveUpdatesCount: structuralProfile.recursiveUpdatesCount,
+      currentQualityScore: structuralProfile.currentQualityScore,
+      qualityDelta: structuralProfile.qualityDelta,
+      cornerCount: structuralProfile.cornerCount,
+      floorAngleDeg: structuralProfile.floorAngleDeg,
+      floorPlaneConfidence: structuralProfile.floorPlaneConfidence,
+      sampleImageCount: structuralProfile.sampleImageCount
+    };
+    needsDiagnosticSample =
+      structuralProfile.sampleImageCount < 6 || structuralProfile.currentQualityScore < 0.72;
+  }
 
   const solar = getSolarRegimeForParcel({ lat, lng, parcelId: cleanId });
   const desiredSlot = normalizeLightingSlot('', solar.regime);
@@ -972,6 +1094,9 @@ export async function fetchParcelLandmarkAnchor(
       available: false,
       parcelId: cleanId,
       anchorPack: null,
+      structuralProfile,
+      calibrationStats,
+      needsDiagnosticSample,
       orbStatus: 'no_pack',
       upgradePath: 'first_mobile_scan',
       lightingSlots: [],
@@ -1019,6 +1144,9 @@ export async function fetchParcelLandmarkAnchor(
     anchorCid: row.anchor_cid,
     anchorUri: row.anchor_uri,
     anchorPack,
+    structuralProfile: structuralProfile || anchorPack?.structuralProfile || null,
+    calibrationStats,
+    needsDiagnosticSample,
     orbStatus: policy.requireOrbUnlock ? 'required' : 'optional',
     lightingSlots,
     desiredLightingSlot: desiredSlot,

@@ -181,7 +181,10 @@ import {
   VEHICLE_AR_LOOKAHEAD_METERS,
   VEHICLE_AR_PASSENGER_SESSION_KEY
 } from '../utils/vehicleArMode.js';
-import { evaluateWebXrInterferencePrompt } from '../utils/webxrArSession.js';
+import {
+  WEBXR_INDOOR_COARSE_GPS_M,
+  evaluateWebXrUpgradePrompt
+} from '../utils/webxrArSession.js';
 import { useLandEngagementHeartbeat } from '../hooks/useLandEngagementHeartbeat.js';
 import {
   cancelRetryNotification,
@@ -1202,7 +1205,9 @@ export default function MobileStudio({
     atmosphericTintRef,
     orientationFusionRef: pol.orientationFusionRef,
     walkingApproachRef,
-    webxrActiveRef: pol.webxrActiveRef
+    webxrActiveRef: pol.webxrActiveRef,
+    shareCalibrationDiagnostics: arSettings.shareCalibrationDiagnostics !== false,
+    calibrationStartedAt: pol.calibrationStartedAt || 0
   });
 
   const isInteractingWithLand = Boolean(ar.activeArLand || focusedArLandId);
@@ -5552,16 +5557,40 @@ export default function MobileStudio({
     onToast: (msg) => notifySettingsSaved(msg)
   });
 
-  const showWebXrInterferencePrompt = evaluateWebXrInterferencePrompt({
+  const coarseGpsSinceMsRef = useRef(0);
+  const currentGpsAccM = Number.isFinite(Number(pol.location?.accuracy))
+    ? Number(pol.location.accuracy)
+    : null;
+  if (currentGpsAccM !== null && currentGpsAccM >= WEBXR_INDOOR_COARSE_GPS_M) {
+    if (!coarseGpsSinceMsRef.current) {
+      coarseGpsSinceMsRef.current = Date.now();
+    }
+  } else if (currentGpsAccM !== null && currentGpsAccM < 10) {
+    coarseGpsSinceMsRef.current = 0;
+  }
+  const coarseGpsSustainedMs = coarseGpsSinceMsRef.current
+    ? Math.max(0, Date.now() - coarseGpsSinceMsRef.current)
+    : 0;
+
+  const webxrUpgradePrompt = evaluateWebXrUpgradePrompt({
     webxrSupported: pol.webxrSupported,
     webxrActive: pol.webxrActive,
     trackingInterferenceActive: Boolean(pol.sensorStatus?.trackingInterference?.active),
+    trackingInterferenceLabel: pol.sensorStatus?.trackingInterference?.label || '',
     interferenceEventsCount: pol.sensorStatus?.trackingInterference?.eventsCount || 0,
     interferenceSustainedMs: pol.sensorStatus?.trackingInterference?.sustainedMs || 0,
+    gpsAccuracyM: currentGpsAccM,
+    coarseGpsSustainedMs,
+    indoorLikelihood: Number(pol.orbStatus?.liveIndoorLikelihood || 0),
+    hasNearbyOrSelectedLand: Boolean(isInteractingWithLand || ar.visibleCameraLands?.length > 0),
+    useWebXr6Dof: arSettings.useWebXr6Dof !== false,
     dismissedAtMs: webxrInterferenceDismissedAt,
     vehicleArMode,
     isPainting: Boolean(brush.painting)
   });
+  const showWebXrInterferencePrompt = Boolean(webxrUpgradePrompt.show);
+  const webxrUpgradePromptLabel =
+    webxrUpgradePrompt.label || pol.sensorStatus?.trackingInterference?.label || 'Signal interference';
 
   return (
     <NotificationProvider
@@ -6339,6 +6368,8 @@ export default function MobileStudio({
             hasBottomInspector={arInspectorExpanded}
             trackingInterference={pol.sensorStatus?.trackingInterference}
             showWebXrPrompt={showWebXrInterferencePrompt}
+            webxrPromptLabel={webxrUpgradePromptLabel}
+            webxrPromptReason={webxrUpgradePrompt.reason}
             webxrStarting={webxrStarting}
             onStartWebXr={handleStartWebxr}
             onDismissWebXrPrompt={() => setWebxrInterferenceDismissedAt(Date.now())}
@@ -6354,11 +6385,12 @@ export default function MobileStudio({
             <div
               className="ar-floating-webxr-prompt hud-interactive"
               data-testid="ar-floating-webxr-interference-prompt"
+              data-webxr-prompt-reason={webxrUpgradePrompt.reason || 'interference'}
               role="status"
             >
               <span className="ar-interference-hold-dot" aria-hidden="true" />
               <span className="ar-floating-webxr-copy">
-                {pol.sensorStatus?.trackingInterference?.label || 'Signal interference'}
+                {webxrUpgradePromptLabel}
               </span>
               <button
                 type="button"

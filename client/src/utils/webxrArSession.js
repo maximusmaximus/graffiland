@@ -218,6 +218,10 @@ export async function startWebXrArSession({
 export const WEBXR_INTERFERENCE_DISMISS_COOLDOWN_MS = 5 * 60 * 1000;
 export const WEBXR_INTERFERENCE_MIN_EVENTS = 2;
 export const WEBXR_INTERFERENCE_SUSTAINED_MS = 6000;
+export const WEBXR_INDOOR_COARSE_GPS_M = 12;
+export const WEBXR_INDOOR_IMMEDIATE_GPS_M = 18;
+export const WEBXR_INDOOR_GPS_SUSTAINED_MS = 4000;
+export const WEBXR_INDOOR_LIKELIHOOD_THRESHOLD = 0.52;
 
 /**
  * Decides whether to show a non-blocking 1-tap "Lock 6-DoF ARCore" prompt on supported
@@ -247,4 +251,75 @@ export function evaluateWebXrInterferencePrompt({
     Number(interferenceEventsCount || 0) >= WEBXR_INTERFERENCE_MIN_EVENTS ||
     Number(interferenceSustainedMs || 0) >= WEBXR_INTERFERENCE_SUSTAINED_MS
   );
+}
+
+/**
+ * Evaluates whether an Android WebXR-capable user indoors (or under coarse GPS accuracy)
+ * should receive an automatic non-blocking 1-tap prompt to upgrade to 6-DoF ARCore SLAM.
+ *
+ * Triggers when:
+ *  - GPS accuracy is very coarse (>= 18m) while viewing or standing near/inside a land, OR
+ *  - GPS accuracy stays coarse (>= 12m) for >= 4 seconds, OR
+ *  - Visual room structure detects an indoor room (indoorLikelihood >= 0.52) with GPS >= 10m.
+ */
+export function evaluateWebXrIndoorCoarseGpsPrompt({
+  webxrSupported = false,
+  webxrActive = false,
+  gpsAccuracyM = null,
+  coarseGpsSustainedMs = 0,
+  indoorLikelihood = 0,
+  hasNearbyOrSelectedLand = false,
+  dismissedAtMs = 0,
+  vehicleArMode = false,
+  isPainting = false,
+  useWebXr6Dof = true,
+  nowMs = Date.now()
+} = {}) {
+  if (!webxrSupported || webxrActive || vehicleArMode || isPainting || useWebXr6Dof === false) {
+    return { show: false, reason: '', label: '' };
+  }
+  if (dismissedAtMs > 0 && nowMs - dismissedAtMs < WEBXR_INTERFERENCE_DISMISS_COOLDOWN_MS) {
+    return { show: false, reason: '', label: '' };
+  }
+  const acc = Number(gpsAccuracyM);
+  if (!Number.isFinite(acc) || acc <= 0) {
+    return { show: false, reason: '', label: '' };
+  }
+  const indoor = Number(indoorLikelihood || 0);
+  const sustained = Number(coarseGpsSustainedMs || 0);
+
+  const triggeredByIndoorScene = indoor >= WEBXR_INDOOR_LIKELIHOOD_THRESHOLD && acc >= 10;
+  const triggeredByImmediateCoarse = acc >= WEBXR_INDOOR_IMMEDIATE_GPS_M && hasNearbyOrSelectedLand;
+  const triggeredBySustainedCoarse =
+    acc >= WEBXR_INDOOR_COARSE_GPS_M && sustained >= WEBXR_INDOOR_GPS_SUSTAINED_MS;
+
+  if (!triggeredByIndoorScene && !triggeredByImmediateCoarse && !triggeredBySustainedCoarse) {
+    return { show: false, reason: '', label: '' };
+  }
+
+  const accRounded = Math.round(acc);
+  return {
+    show: true,
+    reason: 'indoor_coarse_gps',
+    label:
+      triggeredByIndoorScene || indoor >= 0.45
+        ? `Indoor room · GPS ±${accRounded}m`
+        : `Coarse indoor GPS (±${accRounded}m)`
+  };
+}
+
+/**
+ * Unified 6-DoF WebXR ARCore non-blocking prompt evaluator combining both active
+ * compass/GPS interference and indoor coarse-GPS detection.
+ */
+export function evaluateWebXrUpgradePrompt(params = {}) {
+  const interferenceShow = evaluateWebXrInterferencePrompt(params);
+  if (interferenceShow) {
+    return {
+      show: true,
+      reason: 'interference',
+      label: String(params.trackingInterferenceLabel || 'Signal interference')
+    };
+  }
+  return evaluateWebXrIndoorCoarseGpsPrompt(params);
 }

@@ -65,7 +65,7 @@ function classifyTableDomain(tableName) {
   if (t.startsWith('land_trigger') || t.startsWith('trigger_') || t === 'entity_links' || t.startsWith('transport_') || t.startsWith('physical_key') || t === 'land_activities' || t.startsWith('land_quest')) {
     return 'Interactive Primitives';
   }
-  if (t.startsWith('land_') || t.startsWith('parcel_')) {
+  if (t.startsWith('land_') || t.startsWith('parcel_') || t.startsWith('calibration_')) {
     return 'Lands & Spatial';
   }
   if (t.includes('telemetry') || t.includes('status_probe') || t === 'ops_events' || t === 'relayer_usage') {

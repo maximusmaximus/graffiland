@@ -604,3 +604,82 @@ export async function offloadLegacyD1MediaBatch(db, env, { origin = '', maxRows 
     bytesFreed
   };
 }
+
+const CALIBRATION_SAMPLE_R2_PREFIX = 'calibration-samples/';
+const CALIBRATION_SAMPLE_MAX_BYTES = 180 * 1024;
+
+/**
+ * Stores a private admin-only AR calibration diagnostic sample image in R2 (`calibration-samples/...`).
+ * Deliberately OUTSIDE `PUBLIC_MEDIA_PREFIXES` so it is NEVER served on public `/api/media/*` routes
+ * and can ONLY be retrieved through RBAC-protected `/api/admin/v2/calibration/samples/:id/image`.
+ */
+export async function putCalibrationSampleImageToMedia(
+  env,
+  { locationKey, sampleId, dataUrl, maxBytes = CALIBRATION_SAMPLE_MAX_BYTES }
+) {
+  const r2 = env?.MEDIA_BUCKET || null;
+  const decoded = decodeImageDataUrl(dataUrl, { maxBytes });
+  if (!decoded) return null;
+  const safeLoc = sanitizeSegment(locationKey, 'loc');
+  const safeId = sanitizeSegment(sampleId, 'sample');
+  const key = `${CALIBRATION_SAMPLE_R2_PREFIX}${safeLoc}/${safeId}.${decoded.ext}`;
+  if (!r2) {
+    return {
+      storedInR2: false,
+      r2Key: '',
+      mimeType: decoded.mime,
+      byteLength: decoded.bytes.length,
+      dataUrl: String(dataUrl || '').trim()
+    };
+  }
+  await r2.put(key, decoded.bytes, {
+    httpMetadata: {
+      contentType: decoded.mime,
+      cacheControl: 'private, max-age=3600'
+    },
+    customMetadata: {
+      locationKey: safeLoc,
+      sampleId: safeId,
+      privateAdminDiagnostic: '1'
+    }
+  });
+  return {
+    storedInR2: true,
+    r2Key: key,
+    mimeType: decoded.mime,
+    byteLength: decoded.bytes.length,
+    dataUrl: ''
+  };
+}
+
+/**
+ * Reads a private calibration diagnostic sample image from R2 (admin-authenticated callers only).
+ */
+export async function getCalibrationSampleImageFromMedia(env, r2Key) {
+  const r2 = env?.MEDIA_BUCKET || null;
+  const key = String(r2Key || '').trim();
+  if (!r2 || !key.startsWith(CALIBRATION_SAMPLE_R2_PREFIX) || key.includes('..')) {
+    return null;
+  }
+  const obj = await r2.get(key).catch(() => null);
+  if (!obj) return null;
+  const buf = await obj.arrayBuffer();
+  return {
+    bytes: new Uint8Array(buf),
+    contentType: obj.httpMetadata?.contentType || 'image/jpeg',
+    etag: obj.httpEtag || ''
+  };
+}
+
+/**
+ * Deletes a private calibration diagnostic sample image from R2 during pruning or admin deletion.
+ */
+export async function deleteCalibrationSampleImageFromMedia(env, r2Key) {
+  const r2 = env?.MEDIA_BUCKET || null;
+  const key = String(r2Key || '').trim();
+  if (!r2 || !key.startsWith(CALIBRATION_SAMPLE_R2_PREFIX) || key.includes('..')) {
+    return false;
+  }
+  await r2.delete(key).catch(() => {});
+  return true;
+}

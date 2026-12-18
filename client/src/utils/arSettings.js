@@ -11,7 +11,9 @@ export const DEFAULT_AR_SETTINGS = Object.freeze({
   /** Play subtle tactile vibration on undo, redo, brush start, and confirmation actions. */
   hapticsEnabled: true,
   /** Opt-in monocular optical-flow walking translation during non-WebXR AR painting (off locks the canvas in place). */
-  allowWalkWhilePainting: false
+  allowWalkWhilePainting: false,
+  /** Share occasional low-res room diagnostic frames during calibration to improve shared-space tracking quality. */
+  shareCalibrationDiagnostics: true
 });
 
 function normalizeArSettings(raw) {
@@ -30,7 +32,11 @@ function normalizeArSettings(raw) {
     allowWalkWhilePainting:
       typeof src.allowWalkWhilePainting === 'boolean'
         ? src.allowWalkWhilePainting
-        : DEFAULT_AR_SETTINGS.allowWalkWhilePainting
+        : DEFAULT_AR_SETTINGS.allowWalkWhilePainting,
+    shareCalibrationDiagnostics:
+      typeof src.shareCalibrationDiagnostics === 'boolean'
+        ? src.shareCalibrationDiagnostics
+        : DEFAULT_AR_SETTINGS.shareCalibrationDiagnostics
   };
 }
 

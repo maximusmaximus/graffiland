@@ -2773,7 +2773,10 @@ export function useProofOfLocation({
         gpsAccuracyM: location?.accuracy ?? null,
         hasLocation: Boolean(location),
         magneticInterference: Boolean(sensorStatus?.magneticInterference),
-        sweepHint: sceneScan?.hint
+        sweepHint: sceneScan?.hint,
+        hasSharedCalibrationPrior: Boolean(orbStatus?.sharedPriorAvailable),
+        sharedStructuralScore: Number(orbStatus?.sharedStructuralScore || 0),
+        sharedOrbInliers: Number(orbStatus?.relocalizedInliers || 0)
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -2789,6 +2792,9 @@ export function useProofOfLocation({
       sceneScan?.hint,
       orbStatus?.keyframes,
       orbStatus?.features,
+      orbStatus?.sharedPriorAvailable,
+      orbStatus?.sharedStructuralScore,
+      orbStatus?.relocalizedInliers,
       orbWorkerSupported,
       calibrationStartedAt,
       calibrationElapsedTick,
@@ -3068,6 +3074,7 @@ export function useProofOfLocation({
     mappingRestartPrompt,
     setMappingRestartPrompt,
     calibrationState,
+    calibrationStartedAt,
     calibrationReady,
     calibrationReadiness,
     calibrationLoss,

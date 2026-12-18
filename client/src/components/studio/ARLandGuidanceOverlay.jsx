@@ -91,6 +91,8 @@ export default function ARLandGuidanceOverlay({
   trackingInterference = null,
   vehicleArMode = false,
   showWebXrPrompt = false,
+  webxrPromptLabel = '',
+  webxrPromptReason = '',
   webxrStarting = false,
   onStartWebXr = null,
   onDismissWebXrPrompt = null
@@ -103,57 +105,75 @@ export default function ARLandGuidanceOverlay({
   const interferenceKind = String(trackingInterference?.kind || 'signal');
   const interferenceLabel = String(trackingInterference?.label || 'Signal interference');
   const canShowWebXrCta = Boolean(
-    interferenceActive &&
-      showWebXrPrompt &&
+    showWebXrPrompt &&
       !vehicleArMode &&
       typeof onStartWebXr === 'function'
   );
-  const interferenceBadge = interferenceActive ? (
-    <div className="ar-interference-hold-wrap">
-      <div
-        className="ar-interference-hold-badge"
-        data-testid="ar-interference-hold-badge"
-        data-interference-kind={interferenceKind}
-        role="status"
-      >
-        <span className="ar-interference-hold-dot" aria-hidden="true" />
-        <span className="ar-interference-hold-text">Holding steady · {interferenceLabel}</span>
-      </div>
-      {canShowWebXrCta && (
-        <div
-          className="ar-interference-webxr-row hud-interactive"
-          data-testid="ar-interference-webxr-prompt"
-        >
-          <button
-            type="button"
-            className="ar-interference-webxr-btn"
-            data-testid="ar-interference-webxr-btn"
-            disabled={webxrStarting}
-            onClick={(e) => {
-              e.stopPropagation();
-              onStartWebXr();
-            }}
+  const isIndoorWebXrOnly = Boolean(!interferenceActive && canShowWebXrCta);
+  const interferenceBadge =
+    interferenceActive || canShowWebXrCta ? (
+      <div className="ar-interference-hold-wrap">
+        {interferenceActive ? (
+          <div
+            className="ar-interference-hold-badge"
+            data-testid="ar-interference-hold-badge"
+            data-interference-kind={interferenceKind}
+            role="status"
           >
-            {webxrStarting ? 'Starting 6-DoF…' : '⚡ Lock 6-DoF ARCore'}
-          </button>
-          {typeof onDismissWebXrPrompt === 'function' && (
+            <span className="ar-interference-hold-dot" aria-hidden="true" />
+            <span className="ar-interference-hold-text">Holding steady · {interferenceLabel}</span>
+          </div>
+        ) : (
+          isIndoorWebXrOnly && (
+            <div
+              className="ar-interference-hold-badge"
+              data-testid="ar-indoor-webxr-badge"
+              data-webxr-prompt-reason={webxrPromptReason || 'indoor_coarse_gps'}
+              role="status"
+            >
+              <span className="ar-interference-hold-dot" aria-hidden="true" />
+              <span className="ar-interference-hold-text">
+                {webxrPromptLabel || 'Indoor GPS · Switch to 6-DoF'}
+              </span>
+            </div>
+          )
+        )}
+        {canShowWebXrCta && (
+          <div
+            className="ar-interference-webxr-row hud-interactive"
+            data-testid="ar-interference-webxr-prompt"
+            data-webxr-prompt-reason={webxrPromptReason || 'interference'}
+          >
             <button
               type="button"
-              className="ar-interference-webxr-dismiss"
-              data-testid="ar-interference-webxr-dismiss"
-              aria-label="Dismiss 6-DoF ARCore prompt"
+              className="ar-interference-webxr-btn"
+              data-testid="ar-interference-webxr-btn"
+              disabled={webxrStarting}
               onClick={(e) => {
                 e.stopPropagation();
-                onDismissWebXrPrompt();
+                onStartWebXr();
               }}
             >
-              ✕
+              {webxrStarting ? 'Starting 6-DoF…' : '⚡ Lock 6-DoF ARCore'}
             </button>
-          )}
-        </div>
-      )}
-    </div>
-  ) : null;
+            {typeof onDismissWebXrPrompt === 'function' && (
+              <button
+                type="button"
+                className="ar-interference-webxr-dismiss"
+                data-testid="ar-interference-webxr-dismiss"
+                aria-label="Dismiss 6-DoF ARCore prompt"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDismissWebXrPrompt();
+                }}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    ) : null;
 
   // Never direct the user to a land they are already physically standing inside!
   if (land.isInside || guidance?.isInside) return null;

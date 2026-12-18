@@ -14,6 +14,9 @@ export const CALIBRATION_QUICK_LOCK_MIN_ORB_FEATURES = 18;
 export const CALIBRATION_QUICK_LOCK_MIN_CONTRAST = 10;
 export const CALIBRATION_QUICK_LOCK_MAX_GPS_ACC_M = 20;
 export const CALIBRATION_QUICK_LOCK_HOLD_MS = 2000;
+export const CALIBRATION_SHARED_SPACE_HOLD_MS = 1100;
+export const CALIBRATION_SHARED_SPACE_MAX_GPS_ACC_M = 55;
+export const CALIBRATION_SHARED_SPACE_MIN_STRUCTURAL_SCORE = 0.56;
 export const CALIBRATION_RELOCK_GRACE_MS = 2400;
 export const CALIBRATION_RELOCATE_MIN_METERS = 15;
 export const CALIBRATION_RELOCATE_MAX_METERS = 35;
@@ -230,7 +233,10 @@ export function evaluateCalibrationReadiness({
   gpsAccuracyM = null,
   hasLocation = false,
   magneticInterference = false,
-  sweepHint = 'Pan phone slowly around your space'
+  sweepHint = 'Pan phone slowly around your space',
+  hasSharedCalibrationPrior = false,
+  sharedStructuralScore = 0,
+  sharedOrbInliers = 0
 } = {}) {
   const frames = Math.max(0, finiteNum(cameraFrames) ?? 0);
   const contrast = Math.max(0, finiteNum(sceneContrast) ?? 0);
@@ -311,10 +317,31 @@ export function evaluateCalibrationReadiness({
       elapsedMs >= CALIBRATION_QUICK_LOCK_HOLD_MS
   );
 
+  // Shared-Space Collaborative Lock: when prior visitors in this exact room/space have
+  // already calibrated reusable room corners, floor angles, or ORB landmarks, allow a faster
+  // lock even under coarse indoor GPS (<= 55m) once the live frame matches that room geometry.
+  const sharedMatchStrong = Boolean(
+    hasSharedCalibrationPrior &&
+      (Number(sharedOrbInliers || 0) >= 5 ||
+        Number(sharedStructuralScore || 0) >= CALIBRATION_SHARED_SPACE_MIN_STRUCTURAL_SCORE)
+  );
+  const sharedSpaceLockEligible = Boolean(
+    !webxrActive &&
+      sharedMatchStrong &&
+      cameraOk &&
+      motionOk &&
+      frames >= CALIBRATION_MIN_CAMERA_FRAMES &&
+      elapsedMs >= CALIBRATION_SHARED_SPACE_HOLD_MS &&
+      (gpsAcc === null || gpsAcc <= CALIBRATION_SHARED_SPACE_MAX_GPS_ACC_M)
+  );
+
   const standardSufficient = Boolean(cameraOk && motionOk && sweepOk && orbOk);
-  const sufficient = Boolean(standardSufficient || quickLockEligible);
-  const quickLocked = Boolean(quickLockEligible && !standardSufficient);
-  const quickLockBuilding = Boolean(!sufficient && quickLockSignalsStrong && frames >= 2);
+  const sufficient = Boolean(standardSufficient || quickLockEligible || sharedSpaceLockEligible);
+  const sharedSpaceLocked = Boolean(sharedSpaceLockEligible && !standardSufficient && !quickLockEligible);
+  const quickLocked = Boolean((quickLockEligible || sharedSpaceLockEligible) && !standardSufficient);
+  const quickLockBuilding = Boolean(
+    !sufficient && (quickLockSignalsStrong || (sharedMatchStrong && cameraReady && motionOk)) && frames >= 2
+  );
 
   // Weighted progress bar (0..100%) so the user always sees smooth forward feedback
   const camWeight = effectiveCameraReady ? (lensOccluded || cameraTooDark ? 0.05 : 0.15) : 0;
@@ -335,9 +362,11 @@ export function evaluateCalibrationReadiness({
 
   let blockingStep = 'ready';
   let headline = 'Ready to Spray!';
-  let subHint = quickLocked
-    ? 'Strong view locked in — start drawing in 3D!'
-    : 'Your space is lined up — start drawing in 3D!';
+  let subHint = sharedSpaceLocked
+    ? 'Room corners & shared calibration matched — start drawing in 3D!'
+    : quickLocked
+      ? 'Strong view locked in — start drawing in 3D!'
+      : 'Your space is lined up — start drawing in 3D!';
 
   if (!effectiveCameraReady) {
     blockingStep = 'camera';
@@ -383,6 +412,7 @@ export function evaluateCalibrationReadiness({
   return {
     sufficient,
     quickLocked,
+    sharedSpaceLocked,
     quickLockBuilding,
     progressPct,
     blockingStep,
@@ -399,6 +429,7 @@ export function evaluateCalibrationReadiness({
       sweep: sweepOk,
       orb: orbOk,
       quickLock: quickLockEligible,
+      sharedSpaceLock: sharedSpaceLockEligible,
       gps: Boolean(hasLocation),
       gpsAccuracyM: gpsAcc,
       magneticInterference: Boolean(magneticInterference)

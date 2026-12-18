@@ -205,6 +205,393 @@ export function detectOrbFeatures(gray, width, height, { yawDeg = 0, maxFeatures
 }
 
 /**
+ * Extracts architectural room geometry directly from a grayscale camera luminance frame:
+ *  - High-stability Harris structure-tensor room corners (ceiling/wall/floor junctions)
+ *  - Dominant vertical architectural wall/doorframe edge ratio & camera roll residual
+ *  - Lower-frame floor-wall boundary line angle (`floorAngleDeg`) and horizon row (`floorHorizonV`)
+ *  - Indoor likelihood & scene kind classification (`indoor_room` | `semi_indoor` | `outdoor_urban` | `open_scene`)
+ *
+ * Designed to run inside `orbWorker.js` in ~1–2 ms on 160x120 frames with zero external deps.
+ */
+export function extractStructuralGeometry(
+  gray,
+  width,
+  height,
+  { yawDeg = 0, pitchDeg = 0 } = {}
+) {
+  if (!gray || width < 32 || height < 24) {
+    return {
+      cornerCount: 0,
+      cornerSpread: 0,
+      cornerQuality: 0,
+      corners: [],
+      verticalEdgeStrength: 0,
+      horizontalEdgeStrength: 0,
+      cameraRollResidualDeg: 0,
+      floorLineAngleDeg: null,
+      floorAngleDeg: null,
+      floorHorizonV: null,
+      floorPlaneConfidence: 0,
+      indoorLikelihood: 0,
+      sceneKind: 'unknown'
+    };
+  }
+
+  const gxMap = new Float32Array(width * height);
+  const gyMap = new Float32Array(width * height);
+
+  // 18 orientation bins over [0, 180) degrees (10 deg each) for edge direction (tangent = grad + 90°)
+  const edgeHist = new Float32Array(18);
+  const floorRowEnergy = new Float32Array(height);
+  let totalEdgeEnergy = 0;
+  let verticalEdgeEnergy = 0;
+  let horizontalEdgeEnergy = 0;
+  let verticalTiltWeightedSum = 0;
+  let verticalTiltWeight = 0;
+
+  let floorAngleSinSum = 0;
+  let floorAngleCosSum = 0;
+  let floorEdgeEnergy = 0;
+  let floorRegionTotalEnergy = 0;
+
+  const floorStartY = Math.max(4, Math.floor(height * 0.56));
+  const floorEndY = height - 3;
+
+  for (let y = 2; y < height - 2; y += 1) {
+    const row = y * width;
+    for (let x = 2; x < width - 2; x += 1) {
+      const idx = row + x;
+      const gx =
+        gray[idx - width + 1] +
+        2 * gray[idx + 1] +
+        gray[idx + width + 1] -
+        (gray[idx - width - 1] + 2 * gray[idx - 1] + gray[idx + width - 1]);
+      const gy =
+        gray[idx + width - 1] +
+        2 * gray[idx + width] +
+        gray[idx + width + 1] -
+        (gray[idx - width - 1] + 2 * gray[idx - width] + gray[idx - width + 1]);
+      gxMap[idx] = gx;
+      gyMap[idx] = gy;
+
+      const mag = Math.hypot(gx, gy);
+      if (mag < 28) continue;
+
+      totalEdgeEnergy += mag;
+      // Edge tangent angle in [0, 180): vertical edge => tangent ~90° (grad horizontal), horizontal edge => ~0°/180°
+      let edgeDeg = ((Math.atan2(gy, gx) * 180) / Math.PI + 90) % 180;
+      if (edgeDeg < 0) edgeDeg += 180;
+      const bin = Math.min(17, Math.floor(edgeDeg / 10));
+      edgeHist[bin] += mag;
+
+      const distFromVertical = edgeDeg - 90; // -90..+90; near 0 means vertical edge
+      if (Math.abs(distFromVertical) <= 14) {
+        verticalEdgeEnergy += mag;
+        verticalTiltWeightedSum += distFromVertical * mag;
+        verticalTiltWeight += mag;
+      }
+
+      const distFromHorizontal = edgeDeg <= 90 ? edgeDeg : edgeDeg - 180; // -90..+90; near 0 means horizontal edge
+      if (Math.abs(distFromHorizontal) <= 18) {
+        horizontalEdgeEnergy += mag;
+      }
+
+      if (y >= floorStartY && y <= floorEndY) {
+        floorRegionTotalEnergy += mag;
+        if (Math.abs(distFromHorizontal) <= 38) {
+          floorRowEnergy[y] += mag;
+          floorEdgeEnergy += mag;
+          const rad2 = (distFromHorizontal * 2 * Math.PI) / 180;
+          floorAngleSinSum += Math.sin(rad2) * mag;
+          floorAngleCosSum += Math.cos(rad2) * mag;
+        }
+      }
+    }
+  }
+
+  // Detect dominant floor-wall boundary row & angle in bottom 44% of frame
+  let bestFloorRow = -1;
+  let bestFloorRowVal = 0;
+  let sumFloorRowVal = 0;
+  let countFloorRows = 0;
+  for (let y = floorStartY + 1; y < floorEndY - 1; y += 1) {
+    // 3-row smoothed horizontal energy for baseboard / floor-wall line detection
+    const val = floorRowEnergy[y - 1] * 0.25 + floorRowEnergy[y] * 0.5 + floorRowEnergy[y + 1] * 0.25;
+    sumFloorRowVal += val;
+    countFloorRows += 1;
+    if (val > bestFloorRowVal) {
+      bestFloorRowVal = val;
+      bestFloorRow = y;
+    }
+  }
+
+  const meanFloorRowVal = countFloorRows > 0 ? sumFloorRowVal / countFloorRows : 0;
+  const floorRowPeakRatio = meanFloorRowVal > 1 ? bestFloorRowVal / meanFloorRowVal : 0;
+  const floorLineRatio =
+    floorRegionTotalEnergy > 1 ? floorEdgeEnergy / floorRegionTotalEnergy : 0;
+
+  let floorLineAngleDeg = null;
+  let floorAngleDeg = null;
+  let floorHorizonV = null;
+  let floorPlaneConfidence = 0;
+
+  if (floorEdgeEnergy > width * 24 && bestFloorRow > 0) {
+    const rawLineDeg = (Math.atan2(floorAngleSinSum, floorAngleCosSum) * 90) / Math.PI;
+    const peakConfidence = Math.min(1, Math.max(0, (floorRowPeakRatio - 1.15) / 2.2));
+    const energyConfidence = Math.min(1, floorEdgeEnergy / (width * 180));
+    const ratioConfidence = Math.min(1, floorLineRatio / 0.55);
+    floorPlaneConfidence = Math.round(
+      Math.max(0, Math.min(1, peakConfidence * 0.45 + energyConfidence * 0.3 + ratioConfidence * 0.25)) *
+        1000
+    ) / 1000;
+    if (floorPlaneConfidence >= 0.12) {
+      floorLineAngleDeg = Math.round(rawLineDeg * 10) / 10;
+      floorHorizonV = Math.round((bestFloorRow / height) * 1000) / 1000;
+      // Floor plane depression angle relative to optical horizon combined with phone pitch
+      const vFovHalfDeg = 23;
+      const horizonDepressionDeg = (floorHorizonV - 0.5) * 2 * vFovHalfDeg;
+      const safePitch = Number.isFinite(Number(pitchDeg)) ? Number(pitchDeg) : 0;
+      floorAngleDeg = Math.round((safePitch - horizonDepressionDeg) * 10) / 10;
+    }
+  }
+
+  // Harris structure-tensor architectural corner detector (wall/ceiling/floor/window junctions)
+  const cornerCandidates = [];
+  for (let y = 5; y < height - 5; y += 3) {
+    for (let x = 5; x < width - 5; x += 3) {
+      let ixx = 0;
+      let iyy = 0;
+      let ixy = 0;
+      for (let dy = -2; dy <= 2; dy += 2) {
+        const rOff = (y + dy) * width;
+        for (let dx = -2; dx <= 2; dx += 2) {
+          const gx = gxMap[rOff + x + dx];
+          const gy = gyMap[rOff + x + dx];
+          ixx += gx * gx;
+          iyy += gy * gy;
+          ixy += gx * gy;
+        }
+      }
+      const trace = ixx + iyy;
+      if (trace < 24000) continue;
+      const det = ixx * iyy - ixy * ixy;
+      const harris = det - 0.04 * trace * trace;
+      if (harris <= 1.2e7) continue;
+      const strength = Math.min(100, Math.round((Math.log10(harris) - 6.8) * 24 * 10) / 10);
+      const principalAngleDeg = Math.round(((0.5 * Math.atan2(2 * ixy, ixx - iyy) * 180) / Math.PI) * 10) / 10;
+      cornerCandidates.push({ x, y, harris, strength: Math.max(1, strength), angleDeg: principalAngleDeg });
+    }
+  }
+
+  cornerCandidates.sort((a, b) => b.harris - a.harris);
+  const corners = [];
+  const occupiedCornerCells = new Set();
+  const occupiedGrid = new Set();
+  const yawSector = Math.round((((Number(yawDeg) || 0) % 360 + 360) % 360) / 30) % 12;
+
+  for (let i = 0; i < cornerCandidates.length && corners.length < 14; i += 1) {
+    const c = cornerCandidates[i];
+    const supKey = `${Math.floor(c.x / 12)},${Math.floor(c.y / 12)}`;
+    if (occupiedCornerCells.has(supKey)) continue;
+    occupiedCornerCells.add(supKey);
+    const u = Math.round((c.x / width) * 1000) / 1000;
+    const v = Math.round((c.y / height) * 1000) / 1000;
+    const zone = v < 0.3 ? 'ceiling' : v > 0.68 ? 'floor' : 'wall';
+    occupiedGrid.add(`${Math.min(3, Math.floor(u * 4))}:${Math.min(2, Math.floor(v * 3))}`);
+    corners.push({
+      u,
+      v,
+      zone,
+      yawSector,
+      strength: c.strength,
+      angleDeg: c.angleDeg
+    });
+  }
+
+  const cornerSpread = Math.round((occupiedGrid.size / 12) * 1000) / 1000;
+  const cornerDensityScore = Math.min(1, corners.length / 10);
+  const avgCornerStrength =
+    corners.length > 0
+      ? corners.reduce((sum, c) => sum + c.strength, 0) / corners.length
+      : 0;
+  const cornerQuality = Math.round(
+    Math.max(
+      0,
+      Math.min(
+        1,
+        0.45 * cornerDensityScore + 0.35 * Math.min(1, cornerSpread / 0.65) + 0.2 * Math.min(1, avgCornerStrength / 75)
+      )
+    ) * 1000
+  ) / 1000;
+
+  const verticalEdgeStrength =
+    totalEdgeEnergy > 1 ? Math.round((verticalEdgeEnergy / totalEdgeEnergy) * 1000) / 1000 : 0;
+  const horizontalEdgeStrength =
+    totalEdgeEnergy > 1 ? Math.round((horizontalEdgeEnergy / totalEdgeEnergy) * 1000) / 1000 : 0;
+  const cameraRollResidualDeg =
+    verticalTiltWeight > 1 ? Math.round((verticalTiltWeightedSum / verticalTiltWeight) * 10) / 10 : 0;
+
+  // Rectilinear rooms exhibit strong orthogonal (vertical + horizontal) edge concentrations + multi-zone corners
+  const rectilinearRatio = Math.min(1, verticalEdgeStrength + horizontalEdgeStrength);
+  const zonesHit = new Set(corners.map((c) => c.zone)).size;
+  const indoorLikelihood = Math.round(
+    Math.max(
+      0,
+      Math.min(
+        1,
+        0.48 * Math.min(1, rectilinearRatio / 0.62) +
+          0.27 * Math.min(1, floorPlaneConfidence / 0.6) +
+          0.25 * (zonesHit / 3)
+      )
+    ) * 1000
+  ) / 1000;
+
+  let sceneKind = 'open_scene';
+  if (indoorLikelihood >= 0.62 && verticalEdgeStrength >= 0.22 && floorPlaneConfidence >= 0.25) {
+    sceneKind = 'indoor_room';
+  } else if (indoorLikelihood >= 0.45 && rectilinearRatio >= 0.42) {
+    sceneKind = 'semi_indoor';
+  } else if (verticalEdgeStrength >= 0.18 || corners.length >= 6) {
+    sceneKind = 'outdoor_urban';
+  }
+
+  return {
+    cornerCount: corners.length,
+    cornerSpread,
+    cornerQuality,
+    corners,
+    verticalEdgeStrength,
+    horizontalEdgeStrength,
+    cameraRollResidualDeg,
+    floorLineAngleDeg,
+    floorAngleDeg,
+    floorHorizonV,
+    floorPlaneConfidence,
+    indoorLikelihood,
+    sceneKind
+  };
+}
+
+/**
+ * Compares a live camera frame's extracted structural geometry (room corners + floor-wall angle)
+ * against a space's crowd-fused `structuralProfile` so returning and concurrent users in the
+ * same room can reuse learned room corners & floor angles for faster, steadier calibration.
+ */
+export function matchStructuralGeometry(
+  liveStructural,
+  consensusProfile,
+  { liveYawDeg = null } = {}
+) {
+  if (!liveStructural || !consensusProfile) {
+    return {
+      matched: false,
+      score: 0,
+      matchedCorners: 0,
+      floorAngleDiffDeg: null,
+      floorHorizonDiff: null,
+      recommendedFloorOffsetM: null
+    };
+  }
+  const liveCorners = Array.isArray(liveStructural.corners) ? liveStructural.corners : [];
+  const sharedCorners = Array.isArray(consensusProfile.consensusCorners)
+    ? consensusProfile.consensusCorners
+    : [];
+
+  const liveSector =
+    Number.isFinite(Number(liveYawDeg))
+      ? Math.round((((Number(liveYawDeg) % 360) + 360) % 360) / 30) % 12
+      : null;
+
+  let matchedCorners = 0;
+  let weightedHits = 0;
+  let totalWeight = 0;
+
+  for (const sc of sharedCorners) {
+    const obsWeight = Math.min(5, Math.max(1, Number(sc.observationCount || 1)));
+    const sectorOk =
+      liveSector === null ||
+      sc.yawSector === undefined ||
+      Math.min(
+        Math.abs(liveSector - Number(sc.yawSector)),
+        12 - Math.abs(liveSector - Number(sc.yawSector))
+      ) <= 2;
+    if (!sectorOk) continue;
+    totalWeight += obsWeight;
+    const hit = liveCorners.some(
+      (lc) =>
+        (!sc.zone || lc.zone === sc.zone) &&
+        Math.hypot(Number(lc.u) - Number(sc.u), Number(lc.v) - Number(sc.v)) <= 0.14
+    );
+    if (hit) {
+      matchedCorners += 1;
+      weightedHits += obsWeight;
+    }
+  }
+
+  const cornerScore = totalWeight > 0 ? weightedHits / totalWeight : 0;
+
+  let floorAngleDiffDeg = null;
+  let floorHorizonDiff = null;
+  let floorScore = 0;
+  const hasLiveFloor =
+    Number.isFinite(Number(liveStructural.floorAngleDeg)) &&
+    Number(liveStructural.floorPlaneConfidence || 0) >= 0.15;
+  const hasSharedFloor =
+    Number.isFinite(Number(consensusProfile.floorAngleDeg)) &&
+    Number(consensusProfile.floorPlaneConfidence || 0) >= 0.15;
+
+  if (hasLiveFloor && hasSharedFloor) {
+    floorAngleDiffDeg =
+      Math.round(Math.abs(Number(liveStructural.floorAngleDeg) - Number(consensusProfile.floorAngleDeg)) * 10) /
+      10;
+    const angleMatch = Math.max(0, 1 - floorAngleDiffDeg / 18);
+    if (
+      Number.isFinite(Number(liveStructural.floorHorizonV)) &&
+      Number.isFinite(Number(consensusProfile.floorHorizonV))
+    ) {
+      floorHorizonDiff =
+        Math.round(Math.abs(Number(liveStructural.floorHorizonV) - Number(consensusProfile.floorHorizonV)) * 1000) /
+        1000;
+      const horizonMatch = Math.max(0, 1 - floorHorizonDiff / 0.18);
+      floorScore = angleMatch * 0.6 + horizonMatch * 0.4;
+    } else {
+      floorScore = angleMatch;
+    }
+  }
+
+  const verticalDiff = Math.abs(
+    Number(liveStructural.verticalEdgeStrength || 0) - Number(consensusProfile.verticalEdgeStrength || 0)
+  );
+  const verticalScore = Math.max(0, 1 - verticalDiff / 0.45);
+
+  const hasFloorPart = hasLiveFloor && hasSharedFloor;
+  const score = Math.round(
+    (hasFloorPart
+      ? cornerScore * 0.52 + floorScore * 0.34 + verticalScore * 0.14
+      : cornerScore * 0.78 + verticalScore * 0.22) * 1000
+  ) / 1000;
+
+  const recommendedFloorOffsetM =
+    Number.isFinite(Number(consensusProfile.consensusFloorOffsetM)) &&
+    Number(consensusProfile.floorPlaneConfidence || 0) >= 0.25 &&
+    Math.abs(Number(consensusProfile.consensusFloorOffsetM)) >= 0.05
+      ? Number(consensusProfile.consensusFloorOffsetM)
+      : null;
+
+  return {
+    matched: Boolean(
+      (matchedCorners >= 3 && score >= 0.5) ||
+        (matchedCorners >= 2 && hasFloorPart && score >= 0.58)
+    ),
+    score,
+    matchedCorners,
+    floorAngleDiffDeg,
+    floorHorizonDiff,
+    recommendedFloorOffsetM
+  };
+}
+
+/**
  * Deterministic 2-point 2D Similarity RANSAC solver:
  *   lx = a * kx - b * ky + tx
  *   ly = b * kx + a * ky + ty
@@ -514,7 +901,10 @@ export function unwrapOrbPackCacheEntry(entry) {
       upgradePath: 'first_mobile_scan',
       lightingSlots: [],
       desiredLightingSlot: '',
-      missingLightingSlots: []
+      missingLightingSlots: [],
+      structuralProfile: null,
+      calibrationStats: null,
+      needsDiagnosticSample: false
     };
   }
   if (Array.isArray(entry.keyframes)) {
@@ -526,7 +916,10 @@ export function unwrapOrbPackCacheEntry(entry) {
       upgradePath: '',
       lightingSlots: [],
       desiredLightingSlot: '',
-      missingLightingSlots: []
+      missingLightingSlots: [],
+      structuralProfile: entry.structuralProfile || null,
+      calibrationStats: null,
+      needsDiagnosticSample: false
     };
   }
   return {
@@ -537,6 +930,9 @@ export function unwrapOrbPackCacheEntry(entry) {
     upgradePath: entry.upgradePath || (entry.available ? '' : 'first_mobile_scan'),
     lightingSlots: Array.isArray(entry.lightingSlots) ? entry.lightingSlots : [],
     desiredLightingSlot: entry.desiredLightingSlot || '',
-    missingLightingSlots: Array.isArray(entry.missingLightingSlots) ? entry.missingLightingSlots : []
+    missingLightingSlots: Array.isArray(entry.missingLightingSlots) ? entry.missingLightingSlots : [],
+    structuralProfile: entry.structuralProfile || entry.anchorPack?.structuralProfile || null,
+    calibrationStats: entry.calibrationStats || null,
+    needsDiagnosticSample: Boolean(entry.needsDiagnosticSample)
   };
 }

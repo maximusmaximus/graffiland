@@ -381,6 +381,15 @@ import {
   updateLandSecurityPolicy
 } from '../shared/landmarkService.mjs';
 import {
+  contributeCollaborativeCalibration,
+  deleteAdminCalibrationSample,
+  getAdminCalibrationLocationDetail,
+  getAdminCalibrationOverview,
+  getAdminCalibrationSampleRecord,
+  listAdminCalibrationLocations,
+  syncSpatialCalibrationFromAnchorSave
+} from '../shared/calibrationIntelligenceService.mjs';
+import {
   deleteUserPasskey,
   issuePasskeyAssertionOptions,
   issuePasskeyRegistrationOptions,
@@ -4716,15 +4725,40 @@ export function createAppServer(serverOptions = {}) {
   app.post(
     '/api/lands/:parcelId/landmark-pack',
     requireAuth,
-    handleChatRoute((req) =>
-      saveParcelLandmarkAnchor(chatDb, {
+    handleChatRoute(async (req) => {
+      const out = await saveParcelLandmarkAnchor(chatDb, {
         parcelId: req.params.parcelId,
         user: req.user,
         body: req.body,
         userAgent: req.headers['user-agent'] || '',
         pinJsonFn: (obj, name) => pinJsonDocumentToIpfs(obj, name)
-      })
-    )
+      });
+      if (out?.ok) {
+        await syncSpatialCalibrationFromAnchorSave(chatDb, {
+          parcelId: out.parcelId || req.params.parcelId,
+          geohash: req.body?.geohash || '',
+          user: req.user,
+          keyframes: Array.isArray(req.body?.keyframes) ? req.body.keyframes : []
+        }).catch(() => {});
+      }
+      return out;
+    })
+  );
+
+  app.post(
+    '/api/lands/:parcelId/calibration/contribute',
+    requireAuth,
+    handleChatRoute((req) => {
+      const rawPid = String(req.params.parcelId || '').trim();
+      const parcelId = rawPid.toLowerCase() === 'nearby' ? '' : rawPid;
+      return contributeCollaborativeCalibration(chatDb, {
+        parcelId,
+        user: req.user,
+        body: req.body,
+        userAgent: req.headers['user-agent'] || '',
+        pinJsonFn: (obj, name) => pinJsonDocumentToIpfs(obj, name)
+      });
+    })
   );
 
   app.post(
@@ -5641,16 +5675,69 @@ export function createAppServer(serverOptions = {}) {
   // Admin Moderation & Operational Metrics Endpoints
   app.get('/api/admin/metrics', requireAdmin, async (_req, res) => {
     try {
-      const [report, clientTelemetry] = await Promise.all([
+      const [report, clientTelemetry, calibrationOverview] = await Promise.all([
         getOperationalHealthReport(chatDb, {
           chain: getChainStatus(),
           ipfsProvider: CONFIG.pinataJwt ? 'pinata' : CONFIG.ipfsApiUrl ? 'kubo' : 'local-cid'
         }),
-        getTelemetryFunnelSummary(chatDb, { days: 14 }).catch(() => null)
+        getTelemetryFunnelSummary(chatDb, { days: 14 }).catch(() => null),
+        getAdminCalibrationOverview(chatDb, { topLimit: 8 }).catch(() => null)
       ]);
-      res.json({ ...report, clientTelemetry });
+      res.json({ ...report, clientTelemetry, calibrationOverview });
     } catch (err) {
       res.status(500).json({ error: err.message || 'Could not compute metrics' });
+    }
+  });
+
+  app.get('/api/admin/v2/calibration/locations', requireAdmin, async (req, res) => {
+    try {
+      const out = await listAdminCalibrationLocations(chatDb, {
+        query: String(req.query?.q || ''),
+        filter: String(req.query?.filter || 'all'),
+        sort: String(req.query?.sort || 'recent'),
+        limit: Number(req.query?.limit || 60),
+        offset: Number(req.query?.offset || 0)
+      });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Could not list calibration locations' });
+    }
+  });
+
+  app.get('/api/admin/v2/calibration/locations/:locationKey', requireAdmin, async (req, res) => {
+    try {
+      const detail = await getAdminCalibrationLocationDetail(chatDb, req.params.locationKey);
+      if (!detail) return res.status(404).json({ error: 'Calibration location not found' });
+      res.json(detail);
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Could not load calibration location detail' });
+    }
+  });
+
+  app.get('/api/admin/v2/calibration/samples/:sampleId/image', requireAdmin, async (req, res) => {
+    try {
+      const sample = await getAdminCalibrationSampleRecord(chatDb, req.params.sampleId);
+      if (!sample || !sample.thumbnail_data_url) {
+        return res.status(404).json({ error: 'Diagnostic sample image not found' });
+      }
+      const match = String(sample.thumbnail_data_url).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) return res.status(404).json({ error: 'Invalid diagnostic sample image encoding' });
+      const buf = Buffer.from(match[2], 'base64');
+      res.setHeader('Content-Type', match[1]);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Could not load diagnostic sample image' });
+    }
+  });
+
+  app.delete('/api/admin/v2/calibration/samples/:sampleId', requireAdmin, async (req, res) => {
+    try {
+      const out = await deleteAdminCalibrationSample(chatDb, req.params.sampleId);
+      if (!out.deleted) return res.status(404).json({ error: out.error || 'Not found' });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Could not delete diagnostic sample' });
     }
   });
 

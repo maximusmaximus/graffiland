@@ -52,6 +52,7 @@ import {
 import {
   ORB_DEFAULT_MAX_REPROJ_ERR_PX,
   computeTrueNorthOrbYawErrorRad,
+  matchStructuralGeometry,
   meetsClientInitialCalibrationGate,
   unwrapOrbPackCacheEntry
 } from '../utils/orbMatcher.js';
@@ -151,7 +152,9 @@ export function useARPreview({
   walkingApproachRef = null,
   webxrActiveRef = null,
   vehicleArMode = false,
-  lastLocationTsRef = null
+  lastLocationTsRef = null,
+  shareCalibrationDiagnostics = true,
+  calibrationStartedAt = 0
 }) {
   const effectiveMaxVisibleMeters = vehicleArMode
     ? VEHICLE_AR_LOOKAHEAD_METERS
@@ -180,11 +183,19 @@ export function useARPreview({
   const orbHeadingCorrectionRadRef = useRef(0);
   const autoCalAttemptedRef = useRef(new Set());
   const autoCalBuffersRef = useRef(new Map());
+  const recursiveContribSentRef = useRef(new Set());
+  const [sharedFloorOffsetsByParcel, setSharedFloorOffsetsByParcel] = useState({});
+  const shareCalibrationDiagnosticsRef = useRef(Boolean(shareCalibrationDiagnostics));
+  shareCalibrationDiagnosticsRef.current = Boolean(shareCalibrationDiagnostics);
+  const calibrationStartedAtRef = useRef(Number(calibrationStartedAt || 0));
+  calibrationStartedAtRef.current = Number(calibrationStartedAt || 0);
   const [arModelLoadedTick, setArModelLoadedTick] = useState(0);
   const [visibleOtherItemsCount, setVisibleOtherItemsCount] = useState(0);
   const [manualFloorOffsetsByParcel, setManualFloorOffsetsByParcel] = useState(() =>
     readStoredFloorOffsets()
   );
+  const manualFloorOffsetsRef = useRef(manualFloorOffsetsByParcel);
+  manualFloorOffsetsRef.current = manualFloorOffsetsByParcel;
 
   const setLandFloorOffsetMeters = useCallback((parcelId, nextMeters) => {
     const pid = String(parcelId || '').trim();
@@ -1538,7 +1549,10 @@ export function useARPreview({
                 desiredLightingSlot: fetched.desiredLightingSlot || '',
                 missingLightingSlots: Array.isArray(fetched.missingLightingSlots)
                   ? fetched.missingLightingSlots
-                  : []
+                  : [],
+                structuralProfile: fetched.structuralProfile || null,
+                calibrationStats: fetched.calibrationStats || null,
+                needsDiagnosticSample: Boolean(fetched.needsDiagnosticSample)
               }
             : null;
           orbPackCacheRef.current.set(activeParcelId, rawEntry);
@@ -1546,6 +1560,23 @@ export function useARPreview({
         if (cancelled) return;
 
         const entry = unwrapOrbPackCacheEntry(rawEntry);
+        const hasSharedPrior = Boolean(
+          entry.available ||
+            (entry.structuralProfile &&
+              (Number(entry.structuralProfile.cornerCount || 0) >= 3 ||
+                Number(entry.structuralProfile.floorPlaneConfidence || 0) >= 0.2))
+        );
+        // Apply crowd-calibrated consensus floor height alignment if user hasn't manually overridden it
+        const sharedFloorOff = Number(entry.structuralProfile?.consensusFloorOffsetM || 0);
+        if (
+          Number.isFinite(sharedFloorOff) &&
+          Math.abs(sharedFloorOff) >= 0.05 &&
+          Number(entry.structuralProfile?.floorPlaneConfidence || 0) >= 0.25
+        ) {
+          setSharedFloorOffsetsByParcel((prev) =>
+            prev[activeParcelId] === sharedFloorOff ? prev : { ...prev, [activeParcelId]: sharedFloorOff }
+          );
+        }
         setOrbStatus((prev) => {
           const nextPackStatus = entry.orbStatus || (entry.available ? 'optional' : 'no_pack');
           const nextEnvTier = entry.effectivePolicy?.envTier || prev.envTier || '';
@@ -1555,7 +1586,8 @@ export function useARPreview({
             prev.packStatus === nextPackStatus &&
             prev.envTier === nextEnvTier &&
             prev.effectiveMaxReprojErrPx === nextMaxErr &&
-            prev.effectiveMinInliers === nextMinInliers
+            prev.effectiveMinInliers === nextMinInliers &&
+            Boolean(prev.sharedPriorAvailable) === hasSharedPrior
           ) {
             return prev;
           }
@@ -1566,7 +1598,8 @@ export function useARPreview({
             isAuto: entry.effectivePolicy?.isAuto ?? prev.isAuto ?? true,
             lightingSlots: entry.lightingSlots,
             effectiveMinInliers: nextMinInliers,
-            effectiveMaxReprojErrPx: nextMaxErr
+            effectiveMaxReprojErrPx: nextMaxErr,
+            sharedPriorAvailable: hasSharedPrior
           };
         });
 
@@ -1652,17 +1685,145 @@ export function useARPreview({
           }
         }
 
-        if (!entry.anchorPack || cancelled) return;
+        const fusionForPose = orientationFusionRef?.current;
+        const liveYawForStruct = fusionForPose?.initialized ? fusionForPose.getTrueHeadingDeg() : 0;
 
-        const effectiveMaxErr = Number(
-          entry.effectivePolicy?.maxReprojErrPx || ORB_DEFAULT_MAX_REPROJ_ERR_PX
-        );
-        const match = await orbTrackerRef.current?.matchLiveFrame(
-          videoRef.current,
-          entry.anchorPack,
-          { maxReprojErr: effectiveMaxErr }
-        );
-        if (!match || cancelled) return;
+        let match = null;
+        if (entry.anchorPack && !cancelled) {
+          const effectiveMaxErr = Number(
+            entry.effectivePolicy?.maxReprojErrPx || ORB_DEFAULT_MAX_REPROJ_ERR_PX
+          );
+          match = await orbTrackerRef.current?.matchLiveFrame(
+            videoRef.current,
+            entry.anchorPack,
+            {
+              maxReprojErr: effectiveMaxErr,
+              yawDeg: liveYawForStruct,
+              pitchDeg: 0
+            }
+          );
+        }
+        if (cancelled) return;
+
+        // Evaluate structural room corner + floor angle reuse against crowd-fused profile
+        const liveStruct =
+          match?.liveStructural ||
+          Array.from(orbKeyframesRef.current?.values?.() || []).find((k) => k?.structural)?.structural ||
+          null;
+        const structMatch =
+          liveStruct && entry.structuralProfile
+            ? matchStructuralGeometry(liveStruct, entry.structuralProfile, {
+                liveYawDeg: liveYawForStruct
+              })
+            : null;
+
+        // Recursive collaborative calibration contribution (runs once per parcel per session
+        // even when a pack already exists, so concurrent/returning visitors continuously improve
+        // multi-angle ORB anchors, recurring room corners, floor angles & diagnostic samples).
+        if (
+          user?.id &&
+          !recursiveContribSentRef.current.has(activeParcelId) &&
+          typeof api.contributeParcelCalibration === 'function'
+        ) {
+          const sessionKfs = Array.from(orbKeyframesRef.current?.values?.() || []).slice(0, 3);
+          const hasRichSessionKfs = sessionKfs.length >= 2 && meetsClientInitialCalibrationGate(sessionKfs).ok;
+          const hasStrongMatch = Boolean(match && match.inlierCount >= 5 && match.reprojectionErrorPx <= 12);
+          const hasRoomStruct = Boolean(
+            liveStruct && (liveStruct.cornerCount >= 3 || liveStruct.floorPlaneConfidence >= 0.2)
+          );
+          if (hasRichSessionKfs || hasStrongMatch || hasRoomStruct) {
+            recursiveContribSentRef.current.add(activeParcelId);
+            const sensorQual = fusionForPose?.getSensorQuality?.() || {};
+            const trackingSource = webxrActiveRef?.current
+              ? 'webxr'
+              : sensorQual.relSource || (sensorQual.hasGyro ? 'devicemotion' : 'compass');
+            const wantsSample = Boolean(
+              shareCalibrationDiagnosticsRef.current &&
+                (entry.needsDiagnosticSample ||
+                  sensorQual.magneticInterference ||
+                  (match && match.reprojectionErrorPx > 7.5))
+            );
+            const capturedSample =
+              wantsSample && videoRef.current
+                ? orbTrackerRef.current?.captureCalibrationSampleJpeg?.(videoRef.current, {
+                    maxWidth: 320,
+                    quality: 0.56
+                  })
+                : null;
+            const lockDurationMs =
+              calibrationStartedAtRef.current > 0
+                ? Math.min(90000, Math.max(0, Date.now() - calibrationStartedAtRef.current))
+                : null;
+
+            api
+              .contributeParcelCalibration(activeParcelId, {
+                lat: loc.lat,
+                lng: loc.lng,
+                keyframes: sessionKfs,
+                structural: liveStruct,
+                sessionMetrics: {
+                  trackingSource,
+                  gpsAccuracyM: Number.isFinite(Number(loc.accuracy)) ? Number(loc.accuracy) : null,
+                  inlierCount: match?.inlierCount || 0,
+                  reprojErrPx:
+                    match && match.inlierCount > 0 && Number.isFinite(Number(match.reprojectionErrorPx))
+                      ? match.reprojectionErrorPx
+                      : null,
+                  lockDurationMs,
+                  magneticInterference: Boolean(sensorQual.magneticInterference),
+                  webxrActive: Boolean(webxrActiveRef?.current),
+                  floorOffsetMeters: Number(manualFloorOffsetsRef.current?.[activeParcelId] || 0) || null
+                },
+                ...(capturedSample?.imageDataUrl
+                  ? {
+                      diagnosticSample: {
+                        imageDataUrl: capturedSample.imageDataUrl,
+                        width: capturedSample.width,
+                        height: capturedSample.height,
+                        sampleKind: sensorQual.magneticInterference
+                          ? 'interference_diagnostic'
+                          : hasRichSessionKfs
+                            ? 'multi_angle_refinement'
+                            : 'calibration_lock',
+                        yawDeg: liveYawForStruct,
+                        pitchDeg: 0,
+                        structural: liveStruct
+                      }
+                    }
+                  : {}),
+                deviceProfile: { isMobile: true }
+              })
+              .then((res) => {
+                if (!cancelled && res?.ok && res?.accepted) {
+                  if (res.promotedKeyframes > 0) {
+                    orbPackCacheRef.current.delete(activeParcelId);
+                  } else if (res.structuralProfile && rawEntry && typeof rawEntry === 'object') {
+                    orbPackCacheRef.current.set(activeParcelId, {
+                      ...rawEntry,
+                      structuralProfile: res.structuralProfile,
+                      needsDiagnosticSample: false
+                    });
+                  }
+                }
+              })
+              .catch(() => {
+                // Non-blocking recursive contribution
+              });
+          }
+        }
+
+        if (!match || cancelled) {
+          if (liveStruct || structMatch) {
+            setOrbStatus((prev) => ({
+              ...prev,
+              sharedStructuralScore: structMatch?.score ?? prev.sharedStructuralScore ?? 0,
+              sharedMatchedCorners: structMatch?.matchedCorners ?? prev.sharedMatchedCorners ?? 0,
+              liveIndoorLikelihood: liveStruct?.indoorLikelihood ?? prev.liveIndoorLikelihood ?? 0,
+              liveSceneKind: liveStruct?.sceneKind || prev.liveSceneKind || ''
+            }));
+          }
+          return;
+        }
         if (match.inlierCount >= 4) {
           latestOrbProofRef.current = {
             descriptorDigest: match.descriptorDigest,
@@ -1716,7 +1877,11 @@ export function useARPreview({
           ...prev,
           relocalizedInliers: match.inlierCount || 0,
           reprojErrPx: match.inlierCount > 0 ? match.reprojectionErrorPx : null,
-          matchedLightingSlot: match.matchedLightingSlot || prev.matchedLightingSlot || ''
+          matchedLightingSlot: match.matchedLightingSlot || prev.matchedLightingSlot || '',
+          sharedStructuralScore: structMatch?.score ?? prev.sharedStructuralScore ?? 0,
+          sharedMatchedCorners: structMatch?.matchedCorners ?? prev.sharedMatchedCorners ?? 0,
+          liveIndoorLikelihood: liveStruct?.indoorLikelihood ?? prev.liveIndoorLikelihood ?? 0,
+          liveSceneKind: liveStruct?.sceneKind || prev.liveSceneKind || ''
         }));
       } catch {
         // non-blocking relocalization tick
@@ -1751,7 +1916,8 @@ export function useARPreview({
     setOrbStatus,
     user?.id,
     videoRef,
-    walkingApproachRef
+    walkingApproachRef,
+    webxrActiveRef
   ]);
 
   const handleRefreshOrbRescan = useCallback(async () => {
@@ -1759,6 +1925,7 @@ export function useARPreview({
       arSelectedLandId || arTargetedSculpture?.sculpture?.parcelId || nearbySculptures[0]?.parcelId;
     if (targetParcelId) {
       orbPackCacheRef.current.delete(targetParcelId);
+      recursiveContribSentRef.current.delete(targetParcelId);
       for (const k of Array.from(autoCalAttemptedRef.current)) {
         if (k.startsWith(`${targetParcelId}:`)) autoCalAttemptedRef.current.delete(k);
       }
@@ -1913,11 +2080,19 @@ export function useARPreview({
         parentLand: land,
         landSculptures: byParcel.get(land.parcelId) || land.sculptures || [],
         groundY: -1.15,
-        manualFloorOffsetMeters: manualFloorOffsetsByParcel[land.parcelId] ?? 0
+        manualFloorOffsetMeters:
+          manualFloorOffsetsByParcel[land.parcelId] ?? sharedFloorOffsetsByParcel[land.parcelId] ?? 0
       });
     }
     return out;
-  }, [location, renderedCameraLands, nearbySculptures, selectedLandSnapshot, manualFloorOffsetsByParcel]);
+  }, [
+    location,
+    renderedCameraLands,
+    nearbySculptures,
+    selectedLandSnapshot,
+    manualFloorOffsetsByParcel,
+    sharedFloorOffsetsByParcel
+  ]);
 
   return {
     nearbySculptures,
