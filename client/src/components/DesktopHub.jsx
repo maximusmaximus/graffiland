@@ -5146,14 +5146,16 @@ export default function DesktopHub({
     rootEl.setAttribute('data-desktop-nav-open', 'true');
     const syncNavHeight = () => {
       const el = desktopNavRef.current;
-      const measured =
-        el && typeof el.getBoundingClientRect === 'function'
-          ? Math.ceil(el.getBoundingClientRect().height)
-          : 0;
-      const heightPx = measured >= 44 && measured <= 140 ? measured : 61;
+      const rect = el && typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      const measured = rect ? Math.ceil(Math.max(rect.height || 0, rect.bottom || 0)) : 0;
+      const heightPx = measured >= 44 && measured <= 420 ? measured : 61;
       rootEl.style.setProperty('--desktop-nav-h', `${heightPx}px`);
     };
     syncNavHeight();
+    const rafId =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(syncNavHeight)
+        : 0;
     let ro = null;
     if (
       typeof window !== 'undefined' &&
@@ -5167,6 +5169,9 @@ export default function DesktopHub({
       window.addEventListener('resize', syncNavHeight);
     }
     return () => {
+      if (rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
       ro?.disconnect?.();
       if (typeof window !== 'undefined') {
         window.removeEventListener('resize', syncNavHeight);
@@ -5181,6 +5186,14 @@ export default function DesktopHub({
     const rootEl = document.documentElement;
     if (hasActiveDesktopOverlay) {
       rootEl.setAttribute('data-desktop-overlay-open', 'true');
+      const el = desktopNavRef.current;
+      if (el && typeof el.getBoundingClientRect === 'function') {
+        const rect = el.getBoundingClientRect();
+        const measured = Math.ceil(Math.max(rect.height || 0, rect.bottom || 0));
+        if (measured >= 44 && measured <= 420) {
+          rootEl.style.setProperty('--desktop-nav-h', `${measured}px`);
+        }
+      }
     } else {
       rootEl.removeAttribute('data-desktop-overlay-open');
     }

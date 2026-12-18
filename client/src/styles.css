@@ -37858,10 +37858,6 @@ body.is-whats-new-page {
   --desktop-nav-h: 61px;
 }
 
-.desktop-shell {
-  --desktop-nav-h: 61px;
-}
-
 /* Keep the desktop top nav bar (and clickable SPRAY.LAND Home logo) cleanly above workspace overlays */
 .desktop-shell.has-workspace-overlay > .desktop-nav {
   z-index: 10460;
