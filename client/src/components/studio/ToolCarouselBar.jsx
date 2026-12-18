@@ -24,6 +24,7 @@ export default function ToolCarouselBar({
   mode,
   dockOpen,
   hasArSelectCard = false,
+  calibrationActive = false,
   voxelsLength,
   placedCatalogItem = null,
   transformCollision = null,
@@ -78,7 +79,8 @@ export default function ToolCarouselBar({
     voxelsLength,
     placedCatalogItem,
     mode,
-    hasDoneHandler: typeof onDonePublish === 'function'
+    hasDoneHandler: typeof onDonePublish === 'function',
+    calibrationActive
   });
 
   return (

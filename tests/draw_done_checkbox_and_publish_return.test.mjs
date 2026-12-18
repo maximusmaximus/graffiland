@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom';
 import {
   capturePublishReturnView,
   formatPublishReturnLabel,
+  isCalibrationBlockingDoneButton,
   shouldShowDrawDoneCheckbox
 } from '../client/src/utils/publishReturnView.js';
 
@@ -48,6 +49,124 @@ describe('Drawing/Painting Done Checkbox & Publish Return-to-Previous-View Flow'
       );
       assert.equal(
         shouldShowDrawDoneCheckbox({ voxelsLength: 5, mode: 'draw', hasDoneHandler: false }),
+        false
+      );
+      assert.equal(
+        shouldShowDrawDoneCheckbox({
+          voxelsLength: 12,
+          mode: 'draw',
+          hasDoneHandler: true,
+          calibrationActive: true
+        }),
+        false,
+        'Done checkbox must never appear while calibration is active'
+      );
+      assert.equal(
+        shouldShowDrawDoneCheckbox({
+          voxelsLength: 0,
+          placedCatalogItem: { id: 'cat:1' },
+          mode: 'draw',
+          hasDoneHandler: true,
+          calibrationActive: true
+        }),
+        false,
+        'Done checkbox must stay hidden for staged 3D items while calibration is active'
+      );
+    });
+
+    test('isCalibrationBlockingDoneButton blocks Done during active calibration, lost/restart, 100% READY Fullscreen AR prompt, and expanded calibration card', () => {
+      // Active calibration
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: false,
+          calibrationState: 'calibrating',
+          scanBoxCollapsed: false
+        }),
+        true
+      );
+      // Lost / restart prompt
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: true,
+          calibrationState: 'lost',
+          scanBoxCollapsed: true
+        }),
+        true
+      );
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: true,
+          calibrationState: 'calibrated',
+          mappingRestartPrompt: { reason: 'device_moved' },
+          scanBoxCollapsed: true
+        }),
+        true
+      );
+      // 100% READY + Go Fullscreen AR centered prompt
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: true,
+          calibrationState: 'calibrated',
+          showWebXrPreCalPrompt: true,
+          webxrActive: false,
+          scanBoxCollapsed: true,
+          sceneCoverageVisible: true
+        }),
+        true
+      );
+      // WebXR starting transition
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: true,
+          calibrationState: 'calibrated',
+          webxrStarting: true,
+          scanBoxCollapsed: true
+        }),
+        true
+      );
+      // Expanded calibration card while calibrated
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: true,
+          calibrationState: 'calibrated',
+          scanBoxCollapsed: false,
+          sceneCoverageVisible: true
+        }),
+        true
+      );
+      // Calibrated & collapsed to minimized fab -> Done allowed
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: true,
+          calibrationState: 'calibrated',
+          showWebXrPreCalPrompt: false,
+          webxrActive: false,
+          webxrStarting: false,
+          scanBoxCollapsed: true,
+          sceneCoverageVisible: true
+        }),
+        false
+      );
+      // Review mode (SceneCoverageWidget unmounted) while calibrated -> Done allowed
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: true,
+          calibrationState: 'calibrated',
+          showWebXrPreCalPrompt: true,
+          scanBoxCollapsed: false,
+          sceneCoverageVisible: false
+        }),
+        false
+      );
+      // Paused/dismissed calibration fallback (calibration UI not open) -> Done allowed
+      assert.equal(
+        isCalibrationBlockingDoneButton({
+          calibrationReady: false,
+          calibrationState: 'calibrating',
+          dismissedReason: 'too_dark',
+          scanBoxCollapsed: true,
+          sceneCoverageVisible: true
+        }),
         false
       );
     });
@@ -531,6 +650,56 @@ describe('Drawing/Painting Done Checkbox & Publish Return-to-Previous-View Flow'
       assert.equal(stateEl.getAttribute('data-tool'), 'pencil');
 
       cleanup();
+    });
+
+    test('ToolCarouselBar hides Done button when calibrationActive is true and MobileStudio wires isCalibrationBlockingDoneButton', async () => {
+      const { default: ToolCarouselBar } = await loadJsxModule(
+        'client/src/components/studio/ToolCarouselBar.jsx'
+      );
+      const baseProps = {
+        activeKeyTool: 'brush',
+        toolAvailability: { brush: { usable: true, reason: '' } },
+        canTouch: true,
+        swipeDragPx: 0,
+        isDraggingKey: false,
+        painting: false,
+        mode: 'draw',
+        dockOpen: false,
+        voxelsLength: 14,
+        onDonePublish: () => {},
+        onStepKeyTool: () => {},
+        onKeyPointerDown: () => {},
+        onKeyPointerMove: () => {},
+        onKeyPointerUp: () => {},
+        onKeyPointerCancel: () => {}
+      };
+
+      const view = RTL.render(
+        React.createElement(ToolCarouselBar, { ...baseProps, calibrationActive: true })
+      );
+      assert.equal(
+        view.queryByTestId('draw-done-publish-btn'),
+        null,
+        'Done button must not render while calibrationActive is true'
+      );
+      assert.equal(view.queryByTestId('draw-done-center-dock'), null);
+
+      view.rerender(
+        React.createElement(ToolCarouselBar, { ...baseProps, calibrationActive: false })
+      );
+      assert.ok(
+        view.getByTestId('draw-done-publish-btn'),
+        'Done button should reappear once calibration finishes and card collapses'
+      );
+      cleanup();
+
+      const mobileSrc = fs.readFileSync(
+        path.join(ROOT, 'client/src/components/MobileStudio.jsx'),
+        'utf8'
+      );
+      assert.match(mobileSrc, /isCalibrationBlockingDoneButton/);
+      assert.match(mobileSrc, /const isCalibrationBlockingDone = isCalibrationBlockingDoneButton\(\{/);
+      assert.match(mobileSrc, /<ToolCarouselBar[\s\S]*?calibrationActive=\{isCalibrationBlockingDone\}/);
     });
   });
 });
