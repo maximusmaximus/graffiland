@@ -262,9 +262,19 @@ export function stepWalkingApproachTracker(
   let detectedSpeed = safeSpeed;
   let movedNow = safeSpeed >= WALKING_MIN_SPEED_MPS;
 
-  // 1) GPS walking displacement check (covers devices where coords.speed is null)
+  // 1) GPS walking displacement check (covers devices where coords.speed is null).
+  //    Scale minimum displacement by GPS accuracy so ±1–4m indoor GPS multipath jitter
+  //    never falsely flips `isWalking = true` while standing still indoors.
   const lat = Number(location?.lat);
   const lng = Number(location?.lng);
+  const rawGpsAcc = Math.max(
+    Number.isFinite(Number(location?.rawAccuracy)) ? Number(location.rawAccuracy) : 0,
+    Number.isFinite(Number(location?.accuracy)) ? Number(location.accuracy) : 0
+  );
+  const minGpsWalkDispM =
+    rawGpsAcc > 0
+      ? Math.max(WALKING_MIN_DISPLACEMENT_M, Math.min(6.0, rawGpsAcc * 0.35))
+      : WALKING_MIN_DISPLACEMENT_M;
   if (Number.isFinite(lat) && Number.isFinite(lng)) {
     if (!st.anchorGps || nowMs - st.anchorGpsAt > 5000) {
       st.anchorGps = { lat, lng };
@@ -272,9 +282,9 @@ export function stepWalkingApproachTracker(
     } else {
       const gpsDelta = haversineMeters(st.anchorGps.lat, st.anchorGps.lng, lat, lng);
       const dtSec = Math.max(0.25, (nowMs - st.anchorGpsAt) / 1000);
-      // Guard against single noisy GPS jump (> 18 m/s sprint spike)
+      // Guard against single noisy GPS jump (> 8.5 m/s sprint spike)
       const estSpeed = gpsDelta / dtSec;
-      if (gpsDelta >= WALKING_MIN_DISPLACEMENT_M && estSpeed <= 8.5) {
+      if (gpsDelta >= minGpsWalkDispM && estSpeed <= 8.5) {
         movedNow = true;
         detectedSpeed = Math.max(detectedSpeed, estSpeed);
         st.anchorGps = { lat, lng };

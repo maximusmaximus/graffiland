@@ -737,6 +737,9 @@ function ARViewportCanvasInner({
     const latchedSubDelta = { east: 0, north: 0 };
     let lastSubDeltaAnchorKey = '';
     let smoothOrbPullM = 0;
+    let orbPullParcelId = '';
+    let orbPullWorldDirX = 0;
+    let orbPullWorldDirZ = 0;
     const scanFwdVec = new THREE.Vector3();
     const sprayFwdVec = new THREE.Vector3();
     const sprayUpVec = new THREE.Vector3();
@@ -866,7 +869,11 @@ function ARViewportCanvasInner({
         }
       } else if (orientationFusionRef?.current?.initialized) {
         orientationFusionRef.current.getCameraQuaternion(fusedQuat);
-        camera.quaternion.slerp(fusedQuat, 0.78);
+        if (orientationFusionRef.current.shouldUseDirectCameraQuaternion?.()) {
+          camera.quaternion.copy(fusedQuat);
+        } else {
+          camera.quaternion.slerp(fusedQuat, 0.85);
+        }
       } else if (rawOrientationRef.current) {
         const { alpha, beta, gamma } = rawOrientationRef.current;
         const screenAngle = window.screen?.orientation?.angle || 0;
@@ -1046,8 +1053,8 @@ function ARViewportCanvasInner({
         }
 
         // Phase 2 Visual ORB Scale-Lock on approach: during GPS dropouts (>= 3s) or multipath,
-        // pull nearbyGroup gently toward the camera along the horizontal view ray so the
-        // approached land grows smoothly in lockstep with live camera landmarks.
+        // pull nearbyGroup gently toward the camera along the approached land's FIXED world ENU
+        // bearing (never camera.quaternion forward!) so turning the phone NEVER orbits stationary lands.
         const orbScaleLock = orbScaleLockRef?.current;
         const targetOrbPullM =
           calibrationReadyRef.current &&
@@ -1061,13 +1068,34 @@ function ARViewportCanvasInner({
         smoothOrbPullM += (targetOrbPullM - smoothOrbPullM) * orbPullAlpha;
         if (Math.abs(smoothOrbPullM) < 0.02 && targetOrbPullM === 0) {
           smoothOrbPullM = 0;
+          orbPullParcelId = '';
+          orbPullWorldDirX = 0;
+          orbPullWorldDirZ = 0;
         }
         if (smoothOrbPullM > 0.02) {
-          scanFwdVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
-          const horizLen = Math.hypot(scanFwdVec.x, scanFwdVec.z);
-          if (horizLen > 0.15) {
-            nearbyGroup.position.x -= (scanFwdVec.x / horizLen) * smoothOrbPullM;
-            nearbyGroup.position.z -= (scanFwdVec.z / horizLen) * smoothOrbPullM;
+          const lockPid = String(orbScaleLock?.parcelId || '').trim();
+          if (
+            lockPid &&
+            (lockPid !== orbPullParcelId || (orbPullWorldDirX === 0 && orbPullWorldDirZ === 0))
+          ) {
+            const targetNode = nearbyGroup.children.find(
+              (child) => child?.userData?.isParcelPerimeter && child.userData.parcelId === lockPid
+            );
+            const center = targetNode?.userData?.landCenterLocal || targetNode?.userData?.centerLocal;
+            if (center) {
+              const dx = nearbyGroup.position.x + Number(center.x || 0) - camera.position.x;
+              const dz = nearbyGroup.position.z + Number(center.z || 0) - camera.position.z;
+              const dLen = Math.hypot(dx, dz);
+              if (dLen > 0.25) {
+                orbPullParcelId = lockPid;
+                orbPullWorldDirX = dx / dLen;
+                orbPullWorldDirZ = dz / dLen;
+              }
+            }
+          }
+          if (orbPullWorldDirX !== 0 || orbPullWorldDirZ !== 0) {
+            nearbyGroup.position.x -= orbPullWorldDirX * smoothOrbPullM;
+            nearbyGroup.position.z -= orbPullWorldDirZ * smoothOrbPullM;
           }
         }
       } else {
@@ -1080,6 +1108,9 @@ function ARViewportCanvasInner({
         latchedSubDelta.north = 0;
         lastSubDeltaAnchorKey = '';
         smoothOrbPullM = 0;
+        orbPullParcelId = '';
+        orbPullWorldDirX = 0;
+        orbPullWorldDirZ = 0;
       }
 
       // Ensure camera world matrix is 100% current before raycasting / computeTargetVoxel
@@ -1720,7 +1751,13 @@ function ARViewportCanvasInner({
             lastOrbExtractPush = now;
             orbExtractBusy = true;
             orbTrackerRef.current
-              ?.extractKeyframeFeatures(videoRef.current, { yawDeg, pitchDeg })
+              ?.extractKeyframeFeatures(videoRef.current, {
+                yawDeg,
+                pitchDeg,
+                headingFrame: orientationFusionRef?.current?.trueNorthLocked
+                  ? 'true-north'
+                  : 'relative'
+              })
               .then((kf) => {
                 if (kf?.features?.length >= 4 && !orbKeyframesRef.current.has(bucket)) {
                   orbKeyframesRef.current.set(bucket, kf);

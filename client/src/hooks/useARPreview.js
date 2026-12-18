@@ -51,6 +51,7 @@ import {
 } from '../components/VoxelEngine3D.js';
 import {
   ORB_DEFAULT_MAX_REPROJ_ERR_PX,
+  computeTrueNorthOrbYawErrorRad,
   meetsClientInitialCalibrationGate,
   unwrapOrbPackCacheEntry
 } from '../utils/orbMatcher.js';
@@ -1595,7 +1596,9 @@ export function useARPreview({
             }
           }
           if (buf.size < 3) {
-            const headingDeg = Number(orientationFusionRef?.current?.getHeadingDeg?.() ?? 0);
+            const fusion = orientationFusionRef?.current;
+            const headingDeg = Number(fusion?.getTrueHeadingDeg?.() ?? 0);
+            const isTrueNorth = Boolean(fusion?.trueNorthLocked);
             const yawNorm = (((headingDeg + 180) % 360) + 360) % 360 - 180;
             const slotBucket =
               !buf.has('center') && Math.abs(yawNorm) <= 18
@@ -1607,8 +1610,9 @@ export function useARPreview({
                     : `view-${buf.size}`;
             const kf = await orbTrackerRef.current
               ?.extractKeyframeFeatures(videoRef.current, {
-                yawDeg: yawNorm,
+                yawDeg: headingDeg,
                 pitchDeg: 0,
+                headingFrame: isTrueNorth ? 'true-north' : 'relative',
                 solarRegime: entry.effectivePolicy?.solarRegime || ''
               })
               .catch(() => null);
@@ -1669,11 +1673,20 @@ export function useARPreview({
               ? match.matchedDescriptors
               : []
           };
-          if (Number.isFinite(match.poseCorrectionYawRad) && Math.abs(match.poseCorrectionYawRad) <= 0.65) {
-            orbHeadingCorrectionRadRef.current =
-              orbHeadingCorrectionRadRef.current * 0.72 + match.poseCorrectionYawRad * 0.28;
-            if (orientationFusionRef?.current) {
-              orientationFusionRef.current.setOrbYawCorrectionRad(orbHeadingCorrectionRadRef.current);
+          const fusion = orientationFusionRef?.current;
+          const liveHeadingDeg = fusion?.initialized ? fusion.getTrueHeadingDeg() : null;
+          const residualYawRad = computeTrueNorthOrbYawErrorRad({
+            match,
+            liveTrueHeadingDeg: liveHeadingDeg,
+            maxCorrectionRad: 0.45
+          });
+          if (residualYawRad !== null) {
+            orbHeadingCorrectionRadRef.current = Math.max(
+              -0.45,
+              Math.min(0.45, orbHeadingCorrectionRadRef.current + residualYawRad * 0.25)
+            );
+            if (fusion) {
+              fusion.setOrbYawCorrectionRad(orbHeadingCorrectionRadRef.current);
             } else if (nearbyGroupRef.current) {
               nearbyGroupRef.current.rotation.y = orbHeadingCorrectionRadRef.current;
             }
