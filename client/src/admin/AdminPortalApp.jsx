@@ -125,6 +125,8 @@ export default function AdminPortalApp() {
   const [calSort, setCalSort] = useState('recent');
   const [selectedCalLoc, setSelectedCalLoc] = useState(null);
   const [calLocLoading, setCalLocLoading] = useState(false);
+  const [confirmResetCalKey, setConfirmResetCalKey] = useState('');
+  const [resettingCalBaseline, setResettingCalBaseline] = useState(false);
 
   const [busyKey, setBusyKey] = useState('');
   const googleBtnRef = useRef(null);
@@ -2648,13 +2650,71 @@ export default function AdminPortalApp() {
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                className="adm-btn sm"
-                onClick={() => setSelectedCalLoc(null)}
-              >
-                ✕ Close
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {selectedCalLoc?.location && can('admin:moderate') && (
+                  confirmResetCalKey === selectedCalLoc.location.locationKey ? (
+                    <>
+                      <button
+                        type="button"
+                        className="adm-btn sm danger"
+                        data-testid="admin-confirm-reset-cal-baseline-btn"
+                        disabled={resettingCalBaseline}
+                        onClick={async () => {
+                          setResettingCalBaseline(true);
+                          try {
+                            const locKey = selectedCalLoc.location.locationKey;
+                            await adminApi.resetCalibrationLocation(locKey, {
+                              clearParcelAnchorPack: true,
+                              reason: 'Admin Portal baseline reset'
+                            });
+                            setConfirmResetCalKey('');
+                            setSelectedCalLoc(null);
+                            flash(
+                              'Room baseline cleared — next mobile visits will build fresh geometry.',
+                              'ok'
+                            );
+                            await loadActiveTab();
+                          } catch (err) {
+                            flash(err?.message || 'Could not reset room baseline.', 'err');
+                          } finally {
+                            setResettingCalBaseline(false);
+                          }
+                        }}
+                      >
+                        {resettingCalBaseline ? 'Resetting…' : 'Confirm Reset'}
+                      </button>
+                      <button
+                        type="button"
+                        className="adm-btn sm"
+                        disabled={resettingCalBaseline}
+                        onClick={() => setConfirmResetCalKey('')}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="adm-btn sm danger"
+                      data-testid="admin-reset-cal-baseline-btn"
+                      title="Clear stale room corners, floor planes, drift history, samples & ORB pack so the next crowd visits rebuild fresh geometry"
+                      onClick={() => setConfirmResetCalKey(selectedCalLoc.location.locationKey)}
+                    >
+                      🔄 Reset Room Baseline
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  className="adm-btn sm"
+                  onClick={() => {
+                    setConfirmResetCalKey('');
+                    setSelectedCalLoc(null);
+                  }}
+                >
+                  ✕ Close
+                </button>
+              </div>
             </div>
 
             {selectedCalLoc?.location && (

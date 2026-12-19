@@ -185,6 +185,100 @@ export function collectCalibrationDeviceProfile({
   };
 }
 
+const GUEST_CAL_SESSION_STORAGE_KEY = 'sprayland_guest_cal_sid_v1';
+
+/**
+ * Returns an ephemeral per-tab guest session identifier (stored only in sessionStorage,
+ * zero PII) so signed-out mobile sessions can rate-limit pre-mint room geometry & drift
+ * contributions cleanly.
+ */
+export function getOrCreateGuestCalibrationSessionId() {
+  if (typeof window === 'undefined') return '';
+  try {
+    let existing = window.sessionStorage?.getItem(GUEST_CAL_SESSION_STORAGE_KEY) || '';
+    if (!existing) {
+      existing =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID().replace(/-/g, '').slice(0, 20)
+          : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      window.sessionStorage?.setItem(GUEST_CAL_SESSION_STORAGE_KEY, existing);
+    }
+    return existing;
+  } catch {
+    return '';
+  }
+}
+
+export const DRIFT_RELOCK_YAW_DEG_PER_MIN_THRESHOLD = 6.0;
+export const DRIFT_RELOCK_MAX_YAW_STEP_DEG_THRESHOLD = 10.0;
+export const DRIFT_RELOCK_LOSS_COUNT_THRESHOLD = 2;
+export const DRIFT_RELOCK_RELOC_COUNT_THRESHOLD = 3;
+export const DRIFT_RELOCK_SNOOZE_MS = 120_000;
+
+/**
+ * Evaluates whether a subtle 1-tap "Re-lock Room" pill should appear for the mobile AR user
+ * based on live post-lock drift & relocalization stability. Suppresses during calibration,
+ * active WebXR 6-DoF lock, or within the 2-minute dismiss snooze window.
+ */
+export function evaluateDriftRelockPrompt(
+  snapshot,
+  {
+    calibrationReady = false,
+    webxrActive = false,
+    dismissedAtMs = 0,
+    nowMs = Date.now()
+  } = {}
+) {
+  if (!calibrationReady || webxrActive || !snapshot) {
+    return { shouldPrompt: false, reason: '', label: '' };
+  }
+  if (dismissedAtMs > 0 && nowMs - dismissedAtMs < DRIFT_RELOCK_SNOOZE_MS) {
+    return { shouldPrompt: false, reason: '', label: '' };
+  }
+
+  const lossCount = Number(snapshot.trackingLossCount || 0);
+  const relocCount = Number(snapshot.relocalizationCount || 0);
+  const yawDrift = Number(snapshot.yawDriftDegPerMin || 0);
+  const maxStep = Number(snapshot.maxYawStepDeg || 0);
+  const elapsedSec = Number(snapshot.elapsedSec || 0);
+
+  if (lossCount >= DRIFT_RELOCK_LOSS_COUNT_THRESHOLD) {
+    return {
+      shouldPrompt: true,
+      reason: 'tracking_drops',
+      label: 'Room lock slipped',
+      yawDriftDegPerMin: yawDrift,
+      trackingLossCount: lossCount,
+      relocalizationCount: relocCount
+    };
+  }
+  if (relocCount >= DRIFT_RELOCK_RELOC_COUNT_THRESHOLD) {
+    return {
+      shouldPrompt: true,
+      reason: 'repeated_relocs',
+      label: 'Room view shifted',
+      yawDriftDegPerMin: yawDrift,
+      trackingLossCount: lossCount,
+      relocalizationCount: relocCount
+    };
+  }
+  if (
+    elapsedSec >= 15 &&
+    (yawDrift >= DRIFT_RELOCK_YAW_DEG_PER_MIN_THRESHOLD ||
+      maxStep >= DRIFT_RELOCK_MAX_YAW_STEP_DEG_THRESHOLD)
+  ) {
+    return {
+      shouldPrompt: true,
+      reason: 'yaw_drift',
+      label: 'Tracking drifted slightly',
+      yawDriftDegPerMin: yawDrift,
+      trackingLossCount: lossCount,
+      relocalizationCount: relocCount
+    };
+  }
+  return { shouldPrompt: false, reason: '', label: '' };
+}
+
 /**
  * Tracks post-lock AR tracking drift & relocalization stability inside a room/parcel without
  * mistaking intentional user head turns for drift. Measures ORB yaw-correction deltas,
@@ -354,11 +448,31 @@ export function createCalibrationDriftTracker() {
     };
   }
 
+  function getLiveSnapshot(nowMs = Date.now()) {
+    if (!state.locationKey || state.startedAtMs <= 0) return null;
+    const elapsedSec = Math.max(0, (nowMs - state.startedAtMs) / 1000);
+    const yawDriftDegPerMin =
+      elapsedSec >= 5
+        ? Math.min(180, Number(((state.totalDriftDeg / Math.max(elapsedSec, 1)) * 60).toFixed(2)))
+        : 0;
+    return {
+      locationKey: state.locationKey,
+      elapsedSec: Number(elapsedSec.toFixed(1)),
+      yawDriftDegPerMin,
+      maxYawStepDeg: Number(Math.min(180, state.maxYawStepDeg).toFixed(2)),
+      orbCorrectionDeg: Number(Math.min(180, state.maxOrbCorrectionDeg).toFixed(2)),
+      relocalizationCount: state.relocalizationCount,
+      trackingLossCount: state.trackingLossCount,
+      interferenceEventsCount: state.interferenceEventsCount
+    };
+  }
+
   return {
     reset,
     recordStateTransition,
     recordSample,
     buildReport,
+    getLiveSnapshot,
     getLocationKey: () => state.locationKey
   };
 }

@@ -342,6 +342,11 @@ export const adminApi = {
   },
   getCalibrationLocationDetail: (locationKey) =>
     adminFetch(`/api/admin/v2/calibration/locations/${encodeURIComponent(locationKey)}`),
+  resetCalibrationLocation: (locationKey, { clearParcelAnchorPack = true, reason = '' } = {}) =>
+    adminFetch(`/api/admin/v2/calibration/locations/${encodeURIComponent(locationKey)}/reset`, {
+      method: 'POST',
+      body: { clearParcelAnchorPack, reason }
+    }),
   deleteCalibrationSample: (sampleId) =>
     adminFetch(`/api/admin/v2/calibration/samples/${encodeURIComponent(sampleId)}`, {
       method: 'DELETE'

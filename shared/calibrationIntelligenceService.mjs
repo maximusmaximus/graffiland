@@ -919,6 +919,19 @@ async function resolveLocationLabel(db, parcelId) {
   }
 }
 
+export async function buildAnonymousCalibrationActor(rawClientKey = '') {
+  const digest = await computeCanonicalDigestHex({
+    v: 1,
+    guest: String(rawClientKey || 'mobile-guest').slice(0, 128)
+  });
+  return {
+    id: `guest:${digest.slice(0, 16)}`,
+    name: 'Guest Explorer',
+    username: '',
+    isGuest: true
+  };
+}
+
 /**
  * Main Recursive Collaborative Calibration entrypoint:
  * Accepts ORB keyframes + architectural room geometry (corners, floor angle) + tracking telemetry
@@ -934,12 +947,30 @@ export async function contributeCollaborativeCalibration(
     user = null,
     body = {},
     userAgent = '',
+    allowGuestPreMint = false,
+    guestKey = '',
     storeSampleImageFn = null,
     deleteSampleImageFn = null,
     pinJsonFn = null
   } = {}
 ) {
-  if (!user?.id) throw new LandmarkServiceError('Google sign-in required.', 401);
+  const cleanParcelId = normalizeParcelId(parcelId || body?.parcelId);
+  const isParcelScoped = Boolean(
+    cleanParcelId && cleanParcelId !== 'NEARBY' && !cleanParcelId.startsWith('GEO:')
+  );
+
+  let effectiveUser = user;
+  let isGuestActor = false;
+  if (!effectiveUser?.id) {
+    if (!allowGuestPreMint || isParcelScoped) {
+      throw new LandmarkServiceError('Google sign-in required.', 401);
+    }
+    effectiveUser = await buildAnonymousCalibrationActor(
+      guestKey || body?.guestSessionId || userAgent
+    );
+    isGuestActor = true;
+  }
+
   if (!looksMobileRequest(body?.deviceProfile, userAgent)) {
     throw new LandmarkServiceError(
       'Mobile device on site is required to contribute collaborative AR spatial calibration.',
@@ -951,11 +982,6 @@ export async function contributeCollaborativeCalibration(
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
     throw new LandmarkServiceError('Live GPS coordinates (lat, lng) are required.', 400);
   }
-
-  const cleanParcelId = normalizeParcelId(parcelId || body?.parcelId);
-  const isParcelScoped = Boolean(
-    cleanParcelId && cleanParcelId !== 'NEARBY' && !cleanParcelId.startsWith('GEO:')
-  );
 
   let geohash = String(body?.geohash || '').trim().toLowerCase();
   let parcelRow = null;
@@ -1203,7 +1229,11 @@ export async function contributeCollaborativeCalibration(
     }
   }
 
-  const actorLabel = user.username ? `@${user.username}` : user.name || String(user.id).slice(0, 16);
+  const actorLabel = isGuestActor
+    ? 'Guest Explorer'
+    : effectiveUser.username
+      ? `@${effectiveUser.username}`
+      : effectiveUser.name || String(effectiveUser.id).slice(0, 16);
   const contributionId = `cal_${crypto.randomUUID()}`;
   const dominantLighting =
     cleanKeyframes[0]?.lightingTag || normalizeLightingSlot(body?.lightingTag, solar.regime);
@@ -1229,7 +1259,7 @@ export async function contributeCollaborativeCalibration(
       locationKey,
       isParcelScoped ? cleanParcelId : '',
       geohash,
-      String(user.id),
+      String(effectiveUser.id),
       actorLabel,
       accepted ? 1 : 0,
       promotedKeyframes,
@@ -1262,10 +1292,14 @@ export async function contributeCollaborativeCalibration(
     ]
   );
 
-  // Optional private diagnostic calibration sample image capture (bounded <= 12 per location)
+  // Optional private diagnostic calibration sample image capture (bounded <= 12 per location).
+  // Unauthenticated guest sessions NEVER upload diagnostic camera images.
   let sampleSaved = false;
   let sampleId = '';
-  const diag = body?.diagnosticSample && typeof body.diagnosticSample === 'object' ? body.diagnosticSample : null;
+  const diag =
+    !isGuestActor && body?.diagnosticSample && typeof body.diagnosticSample === 'object'
+      ? body.diagnosticSample
+      : null;
   if (diag?.imageDataUrl && typeof diag.imageDataUrl === 'string' && diag.imageDataUrl.startsWith('data:image/')) {
     const sampleKind = VALID_SAMPLE_KINDS.has(String(diag.sampleKind || '').toLowerCase())
       ? String(diag.sampleKind).toLowerCase()
@@ -1340,7 +1374,7 @@ export async function contributeCollaborativeCalibration(
           isParcelScoped ? cleanParcelId : '',
           geohash,
           contributionId,
-          String(user.id),
+          String(effectiveUser.id),
           actorLabel,
           sampleKind,
           stored.r2Key || '',
@@ -1399,7 +1433,7 @@ export async function contributeCollaborativeCalibration(
 
   const prevContribs = parseJsonSafe(existingCalRow?.contributors_json, []);
   const contribSet = new Set(Array.isArray(prevContribs) ? prevContribs : []);
-  contribSet.add(String(user.id));
+  contribSet.add(String(effectiveUser.id));
   const nextContribs = Array.from(contribSet).slice(-500);
 
   const prevTotal = Number(existingCalRow?.total_contributions_count || 0);
@@ -1581,9 +1615,25 @@ export async function contributeCollaborativeCalibration(
  */
 export async function recordCalibrationDriftReport(
   db,
-  { parcelId = '', user = null, body = {}, userAgent = '' } = {}
+  { parcelId = '', user = null, body = {}, userAgent = '', allowGuestPreMint = false, guestKey = '' } = {}
 ) {
-  if (!user?.id) throw new LandmarkServiceError('Google sign-in required.', 401);
+  const cleanParcelId = normalizeParcelId(parcelId || body?.parcelId);
+  const isParcelScoped = Boolean(
+    cleanParcelId && cleanParcelId !== 'NEARBY' && !cleanParcelId.startsWith('GEO:')
+  );
+
+  let effectiveUser = user;
+  let isGuestActor = false;
+  if (!effectiveUser?.id) {
+    if (!allowGuestPreMint || isParcelScoped) {
+      throw new LandmarkServiceError('Google sign-in required.', 401);
+    }
+    effectiveUser = await buildAnonymousCalibrationActor(
+      guestKey || body?.guestSessionId || userAgent
+    );
+    isGuestActor = true;
+  }
+
   if (!looksMobileRequest(body?.deviceProfile, userAgent)) {
     throw new LandmarkServiceError(
       'Mobile device on site is required to report AR tracking drift telemetry.',
@@ -1600,11 +1650,6 @@ export async function recordCalibrationDriftReport(
   if (elapsedSec < 10) {
     throw new LandmarkServiceError('Drift telemetry window must be at least 10 seconds.', 400);
   }
-
-  const cleanParcelId = normalizeParcelId(parcelId || body?.parcelId);
-  const isParcelScoped = Boolean(
-    cleanParcelId && cleanParcelId !== 'NEARBY' && !cleanParcelId.startsWith('GEO:')
-  );
 
   let geohash = String(body?.geohash || '').trim().toLowerCase();
   if (isParcelScoped) {
@@ -1658,7 +1703,11 @@ export async function recordCalibrationDriftReport(
   );
 
   const deviceInfo = sanitizeCalibrationDeviceProfile(body?.deviceProfile, body, userAgent);
-  const actorLabel = user.username ? `@${user.username}` : user.name || String(user.id).slice(0, 16);
+  const actorLabel = isGuestActor
+    ? 'Guest Explorer'
+    : effectiveUser.username
+      ? `@${effectiveUser.username}`
+      : effectiveUser.name || String(effectiveUser.id).slice(0, 16);
   const reportId = `caldrf_${crypto.randomUUID()}`;
   const now = new Date().toISOString();
 
@@ -1676,7 +1725,7 @@ export async function recordCalibrationDriftReport(
       locationKey,
       isParcelScoped ? cleanParcelId : '',
       geohash,
-      String(user.id),
+      String(effectiveUser.id),
       actorLabel,
       trackingSource,
       deviceInfo.sensorCapabilities?.webxrActive ? 1 : 0,
@@ -2356,4 +2405,93 @@ export async function deleteAdminCalibrationSample(db, sampleId, { deleteSampleI
     ])
     .catch(() => {});
   return { ok: true, deleted: true, id: row.id, locationKey: row.location_key };
+}
+
+/**
+ * Resets a location's entire calibration baseline (consensus room corners, floor angle,
+ * drift rollups, contributor history, private diagnostic sample images, and optionally
+ * its parcel ORB anchor pack) so rearranged/high-drift spaces rebuild cleanly from the
+ * next crowd visits. Never touches land ownership or placed 3D artworks.
+ */
+export async function resetAdminCalibrationLocation(
+  db,
+  locationKeyOrParcelId,
+  { deleteSampleImageFn = null, clearParcelAnchorPack = true } = {}
+) {
+  const cleanKey = normalizeParcelId(locationKeyOrParcelId);
+  if (!cleanKey) {
+    return { ok: false, reset: false, error: 'Location key is required.' };
+  }
+  const row = await db
+    .get(
+      'SELECT location_key, parcel_id FROM parcel_spatial_calibrations WHERE location_key = ? OR parcel_id = ? LIMIT 1',
+      [cleanKey, cleanKey]
+    )
+    .catch(() => null);
+  if (!row) {
+    return { ok: false, reset: false, error: 'Calibration location not found.' };
+  }
+
+  const samples = await db
+    .all('SELECT id, r2_key FROM calibration_diagnostic_samples WHERE location_key = ?', [
+      row.location_key
+    ])
+    .catch(() => []);
+  for (const s of samples || []) {
+    if (s.r2_key && typeof deleteSampleImageFn === 'function') {
+      await deleteSampleImageFn(s.r2_key).catch(() => {});
+    }
+  }
+
+  const [contribCountRow, driftCountRow] = await Promise.all([
+    db
+      .get('SELECT COUNT(*) AS cnt FROM calibration_contributions WHERE location_key = ?', [
+        row.location_key
+      ])
+      .catch(() => ({ cnt: 0 })),
+    db
+      .get('SELECT COUNT(*) AS cnt FROM calibration_drift_reports WHERE location_key = ?', [
+        row.location_key
+      ])
+      .catch(() => ({ cnt: 0 }))
+  ]);
+
+  await db
+    .run('DELETE FROM calibration_diagnostic_samples WHERE location_key = ?', [row.location_key])
+    .catch(() => {});
+  await db
+    .run('DELETE FROM calibration_drift_reports WHERE location_key = ?', [row.location_key])
+    .catch(() => {});
+  await db
+    .run('DELETE FROM calibration_contributions WHERE location_key = ?', [row.location_key])
+    .catch(() => {});
+  await db
+    .run('DELETE FROM parcel_spatial_calibrations WHERE location_key = ?', [row.location_key])
+    .catch(() => {});
+
+  let clearedAnchorPack = false;
+  if (clearParcelAnchorPack && row.parcel_id) {
+    const existingAnchor = await db
+      .get('SELECT parcel_id FROM parcel_landmark_anchors WHERE parcel_id = ? LIMIT 1', [
+        row.parcel_id
+      ])
+      .catch(() => null);
+    if (existingAnchor) {
+      await db
+        .run('DELETE FROM parcel_landmark_anchors WHERE parcel_id = ?', [row.parcel_id])
+        .catch(() => {});
+      clearedAnchorPack = true;
+    }
+  }
+
+  return {
+    ok: true,
+    reset: true,
+    locationKey: row.location_key,
+    parcelId: row.parcel_id || '',
+    clearedSamples: (samples || []).length,
+    clearedContributions: Number(contribCountRow?.cnt || 0),
+    clearedDriftReports: Number(driftCountRow?.cnt || 0),
+    clearedAnchorPack
+  };
 }
