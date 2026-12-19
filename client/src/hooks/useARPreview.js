@@ -1611,7 +1611,9 @@ export function useARPreview({
       if (!targetCacheKey) return;
 
       const fusionForPose = orientationFusionRef?.current;
-      const liveYawForStruct = fusionForPose?.initialized ? fusionForPose.getTrueHeadingDeg() : 0;
+      const liveYawForStruct = fusionForPose?.initialized
+        ? Number(fusionForPose?.getTrueHeadingDeg?.() ?? 0)
+        : 0;
       const livePose = fusionForPose?.getCameraPitchRollDeg?.() || { pitchDeg: 0, rollDeg: 0 };
       const livePitchDeg = Number.isFinite(Number(livePose.pitchDeg)) ? Number(livePose.pitchDeg) : 0;
       const liveRollDeg = Number.isFinite(Number(livePose.rollDeg)) ? Number(livePose.rollDeg) : 0;
