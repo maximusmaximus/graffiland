@@ -92,7 +92,7 @@ export function extractDeviceMotionGyroRadPerSec(
   return outVec;
 }
 
-function extractPitchRollDegFromQuat(quat) {
+export function extractPitchRollDegFromQuat(quat) {
   if (!quat) return { pitchDeg: 0, rollDeg: 0 };
   _tmpFwd.set(0, 0, -1).applyQuaternion(quat);
   _tmpRight.set(1, 0, 0).applyQuaternion(quat);
@@ -1128,6 +1128,16 @@ export class ArOrientationFusion {
   getTrueHeadingDeg() {
     const q = this.getCameraQuaternion(_tmpQ1);
     return Number(extractCameraHeadingDegFromQuat(q).toFixed(1));
+  }
+
+  getCameraPitchRollDeg() {
+    if (!this.initialized) return { pitchDeg: 0, rollDeg: 0 };
+    const q = this.getCameraQuaternion(_tmpQ1);
+    const { pitchDeg, rollDeg } = extractPitchRollDegFromQuat(q);
+    return {
+      pitchDeg: Number(pitchDeg.toFixed(1)),
+      rollDeg: Number(rollDeg.toFixed(1))
+    };
   }
 
   getSensorQuality({ gpsAccuracyM = null, webxrActive = false } = {}) {

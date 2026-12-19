@@ -130,6 +130,24 @@ jobs:
           retry_d1 run_d1_alter_cmd "ALTER TABLE users ADD COLUMN show_activities_menu INTEGER NOT NULL DEFAULT 0;"
           retry_d1 run_d1_alter_cmd "ALTER TABLE users ADD COLUMN show_governance_menu INTEGER NOT NULL DEFAULT 0;"
           retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0034_collaborative_ar_calibration.sql --yes
+          retry_d1 npx wrangler d1 execute graffiland-db --remote --config worker/wrangler.toml --file=worker/migrations/0035_calibration_pose_device_drift.sql --yes
+          retry_d1 run_d1_alter_cmd "ALTER TABLE parcel_spatial_calibrations ADD COLUMN avg_yaw_drift_deg_per_min REAL NOT NULL DEFAULT 0;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE parcel_spatial_calibrations ADD COLUMN max_yaw_drift_deg_per_min REAL NOT NULL DEFAULT 0;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE parcel_spatial_calibrations ADD COLUMN drift_reports_count INTEGER NOT NULL DEFAULT 0;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE parcel_spatial_calibrations ADD COLUMN relocalizations_total INTEGER NOT NULL DEFAULT 0;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE parcel_spatial_calibrations ADD COLUMN tracking_losses_total INTEGER NOT NULL DEFAULT 0;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE parcel_spatial_calibrations ADD COLUMN avg_session_stable_sec REAL NOT NULL DEFAULT 0;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE parcel_spatial_calibrations ADD COLUMN device_profiles_json TEXT NOT NULL DEFAULT '{}';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_contributions ADD COLUMN camera_pitch_deg REAL;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_contributions ADD COLUMN camera_roll_deg REAL;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_contributions ADD COLUMN camera_fov_deg REAL;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_contributions ADD COLUMN device_os TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_contributions ADD COLUMN device_browser TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_contributions ADD COLUMN device_model_hint TEXT NOT NULL DEFAULT '';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_contributions ADD COLUMN sensor_capabilities_json TEXT NOT NULL DEFAULT '{}';"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_diagnostic_samples ADD COLUMN roll_deg REAL;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_diagnostic_samples ADD COLUMN camera_fov_deg REAL;"
+          retry_d1 run_d1_alter_cmd "ALTER TABLE calibration_diagnostic_samples ADD COLUMN device_summary TEXT NOT NULL DEFAULT '';"
 
       - name: Upload immutable Worker + Static Assets version
         id: upload

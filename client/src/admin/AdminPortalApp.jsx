@@ -2341,7 +2341,8 @@ export default function AdminPortalApp() {
                   <div className="adm-kpi-val">{fmtNum(calData.summary?.calibratedLocations)}</div>
                   <div className="adm-kpi-sub">
                     {fmtNum(calData.summary?.indoorLocations)} indoor ·{' '}
-                    {fmtNum(calData.summary?.improvedLocations)} recursively improved
+                    {fmtNum(calData.summary?.preMintLocations)} pre-mint ·{' '}
+                    {fmtNum(calData.summary?.improvedLocations)} improved
                   </div>
                 </div>
                 <div className="adm-kpi" style={{ '--kpi-color': '#34d399' }}>
@@ -2370,6 +2371,19 @@ export default function AdminPortalApp() {
                     {calData.summary?.avgReprojErrPx
                       ? `${calData.summary.avgReprojErrPx}px reproj err`
                       : 'No reproj data yet'}
+                  </div>
+                </div>
+                <div className="adm-kpi" style={{ '--kpi-color': '#fb7185' }}>
+                  <div className="adm-kpi-label">Post-Lock Drift</div>
+                  <div className="adm-kpi-val">
+                    {Number(calData.summary?.totalDriftReports || 0) > 0
+                      ? `${calData.summary?.avgYawDriftDegPerMin ?? 0}°/m`
+                      : '—'}
+                  </div>
+                  <div className="adm-kpi-sub">
+                    {fmtNum(calData.summary?.totalRelocalizations)} relocs ·{' '}
+                    {fmtNum(calData.summary?.totalTrackingLosses)} drops ·{' '}
+                    {fmtNum(calData.summary?.highDriftLocations)} unstable
                   </div>
                 </div>
               </div>
@@ -2413,6 +2427,8 @@ export default function AdminPortalApp() {
                     <option value="all">All Locations</option>
                     <option value="improved">Recursively Improved</option>
                     <option value="indoor">Indoor / Semi-Indoor Rooms</option>
+                    <option value="pre_mint">Pre-Mint Geohash Spaces</option>
+                    <option value="high_drift">High Drift / Unstable Rooms</option>
                     <option value="has_samples">Has Diagnostic Samples</option>
                     <option value="needs_attention">Needs Attention / Interference</option>
                   </select>
@@ -2422,6 +2438,7 @@ export default function AdminPortalApp() {
                     onChange={(e) => setCalSort(e.target.value)}
                   >
                     <option value="recent">Most Recently Updated</option>
+                    <option value="highest_drift">Highest Yaw Drift</option>
                     <option value="contributors">Most Contributors</option>
                     <option value="quality_gain">Highest Quality Gain</option>
                     <option value="needs_help">Lowest Quality First</option>
@@ -2447,10 +2464,23 @@ export default function AdminPortalApp() {
                         const initPct = Math.round(Number(loc.initialQualityScore || 0) * 100);
                         const curPct = Math.round(Number(loc.currentQualityScore || 0) * 100);
                         const gainPct = Math.round(Number(loc.qualityDelta || 0) * 100);
+                        const isPreMint =
+                          loc.locationScope === 'pre_mint_geohash' ||
+                          (!loc.parcelId && String(loc.locationKey || '').startsWith('GEO:'));
+                        const isHighDrift =
+                          Number(loc.avgYawDriftDegPerMin || 0) >= 4 ||
+                          Number(loc.trackingLossesTotal || 0) >= 2;
                         return (
                           <tr key={loc.locationKey}>
                             <td>
-                              <div style={{ fontWeight: 700 }}>{loc.displayName}</div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <span style={{ fontWeight: 700 }}>{loc.displayName}</span>
+                                {isPreMint && (
+                                  <span className="adm-pill pink" style={{ fontSize: 9.5 }}>
+                                    Pre-Mint
+                                  </span>
+                                )}
+                              </div>
                               <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
                                 {loc.parcelId || loc.locationKey}
                                 {loc.areaLabel ? ` · ${loc.areaLabel}` : ''}
@@ -2530,6 +2560,20 @@ export default function AdminPortalApp() {
                                   ? ` · ⚠ ${loc.interferenceEventsCount}`
                                   : ''}
                               </div>
+                              {(loc.driftReportsCount > 0 ||
+                                loc.relocalizationsTotal > 0 ||
+                                loc.trackingLossesTotal > 0) && (
+                                <div
+                                  style={{
+                                    fontSize: 10,
+                                    color: isHighDrift ? '#fb7185' : '#34d399',
+                                    marginTop: 2
+                                  }}
+                                >
+                                  Drift {loc.avgYawDriftDegPerMin}°/m · {loc.relocalizationsTotal} reloc ·{' '}
+                                  {loc.trackingLossesTotal} drop
+                                </div>
+                              )}
                             </td>
                             <td className="mono">{fmtNum(loc.sampleImageCount)}</td>
                             <td>
@@ -2650,7 +2694,65 @@ export default function AdminPortalApp() {
                       {selectedCalLoc.location.webxrPct}% WebXR 6-DoF
                     </div>
                   </div>
+                  <div className="adm-kpi" style={{ '--kpi-color': '#fb7185' }}>
+                    <div className="adm-kpi-label">Post-Lock Drift</div>
+                    <div className="adm-kpi-val">
+                      {Number(selectedCalLoc.location.driftReportsCount || 0) > 0
+                        ? `${selectedCalLoc.location.avgYawDriftDegPerMin}°/m`
+                        : '—'}
+                    </div>
+                    <div className="adm-kpi-sub">
+                      Max {selectedCalLoc.location.maxYawDriftDegPerMin ?? 0}°/m ·{' '}
+                      {selectedCalLoc.location.relocalizationsTotal ?? 0} relocs ·{' '}
+                      {selectedCalLoc.location.trackingLossesTotal ?? 0} drops
+                    </div>
+                  </div>
                 </div>
+
+                {selectedCalLoc.location.deviceProfiles &&
+                  Object.keys(selectedCalLoc.location.deviceProfiles).length > 0 && (
+                    <div className="adm-card" style={{ padding: 12 }}>
+                      <strong style={{ fontSize: 12.5 }}>
+                        📱 Device, OS &amp; Sensor Profile Breakdown
+                      </strong>
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                          marginTop: 8
+                        }}
+                      >
+                        {Object.entries(selectedCalLoc.location.deviceProfiles).map(([bucket, info]) => (
+                          <div
+                            key={bucket}
+                            className="mono"
+                            style={{
+                              fontSize: 10.5,
+                              padding: '6px 9px',
+                              borderRadius: 8,
+                              background: 'rgba(255,255,255,0.04)',
+                              border: '1px solid rgba(255,255,255,0.08)'
+                            }}
+                          >
+                            <div style={{ fontWeight: 700 }}>
+                              {bucket} ({info?.count ?? 1}×)
+                            </div>
+                            <div style={{ color: 'var(--muted)', marginTop: 2 }}>
+                              {info?.modelHint ? `${info.modelHint} · ` : ''}
+                              {info?.avgFovDeg != null ? `FOV ${info.avgFovDeg}° · ` : ''}
+                              {info?.avgYawDriftDegPerMin != null
+                                ? `Drift ${info.avgYawDriftDegPerMin}°/m`
+                                : 'No drift samples'}
+                              {Number(info?.trackingLosses || 0) > 0
+                                ? ` · ${info.trackingLosses} drops`
+                                : ''}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                 {selectedCalLoc.location.qualityHistory?.length > 0 && (
                   <div className="adm-card" style={{ padding: 12 }}>
@@ -2749,7 +2851,7 @@ export default function AdminPortalApp() {
                           <th>Result</th>
                           <th>Quality</th>
                           <th>Corners / Floor</th>
-                          <th>Sensor / GPS</th>
+                          <th>Sensor / Pose / Device</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2777,9 +2879,23 @@ export default function AdminPortalApp() {
                               {c.floorAngleDeg !== null ? ` · ${c.floorAngleDeg}°` : ''}
                             </td>
                             <td className="mono" style={{ fontSize: 10.5 }}>
-                              {c.webxrActive ? '6-DoF' : c.trackingSource || 'sensor'}
-                              {c.gpsAccuracyM != null ? ` · ±${Math.round(c.gpsAccuracyM)}m` : ''}
-                              {c.reprojErrPx != null ? ` · ${c.reprojErrPx}px` : ''}
+                              <div>
+                                {c.webxrActive ? '6-DoF' : c.trackingSource || 'sensor'}
+                                {c.gpsAccuracyM != null ? ` · ±${Math.round(c.gpsAccuracyM)}m` : ''}
+                                {c.reprojErrPx != null ? ` · ${c.reprojErrPx}px` : ''}
+                              </div>
+                              {(c.cameraPitchDeg != null ||
+                                c.cameraRollDeg != null ||
+                                c.cameraFovDeg != null ||
+                                c.deviceOs) && (
+                                <div style={{ fontSize: 9.5, color: 'var(--muted)' }}>
+                                  {c.cameraPitchDeg != null ? `P ${c.cameraPitchDeg}°` : ''}
+                                  {c.cameraRollDeg != null ? ` R ${c.cameraRollDeg}°` : ''}
+                                  {c.cameraFovDeg != null ? ` · FOV ${Math.round(c.cameraFovDeg)}°` : ''}
+                                  {c.deviceOs ? ` · ${c.deviceOs}` : ''}
+                                  {c.deviceBrowser ? `/${c.deviceBrowser}` : ''}
+                                </div>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -2787,6 +2903,64 @@ export default function AdminPortalApp() {
                     </table>
                   </div>
                 </div>
+
+                {(selectedCalLoc.driftReports || []).length > 0 && (
+                  <div className="adm-card" style={{ padding: 12 }}>
+                    <strong style={{ fontSize: 12.5 }}>
+                      🧭 Post-Lock Drift &amp; Relocalization Reports (
+                      {selectedCalLoc.driftReports.length})
+                    </strong>
+                    <div className="adm-table-wrap" style={{ marginTop: 8 }}>
+                      <table className="adm-table">
+                        <thead>
+                          <tr>
+                            <th>UTC</th>
+                            <th>User</th>
+                            <th>Window</th>
+                            <th>Yaw Drift</th>
+                            <th>Relocs / Drops</th>
+                            <th>Pose / Device</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedCalLoc.driftReports.slice(0, 15).map((d) => (
+                            <tr key={d.id}>
+                              <td className="mono" style={{ fontSize: 10.5 }}>
+                                {fmtTime(d.createdAt)}
+                              </td>
+                              <td className="mono">{d.actorLabel}</td>
+                              <td className="mono">{Math.round(d.sessionElapsedSec)}s</td>
+                              <td className="mono">
+                                <span
+                                  className={`adm-pill ${
+                                    d.yawDriftDegPerMin >= 4 ? 'pink' : 'teal'
+                                  }`}
+                                >
+                                  {d.yawDriftDegPerMin}°/m
+                                </span>
+                                <span style={{ fontSize: 10, color: 'var(--muted)', marginLeft: 4 }}>
+                                  max {d.maxYawStepDeg}°
+                                </span>
+                              </td>
+                              <td className="mono">
+                                {d.relocalizationCount}r / {d.trackingLossCount}d
+                                {d.interferenceEventsCount > 0
+                                  ? ` · ⚠${d.interferenceEventsCount}`
+                                  : ''}
+                              </td>
+                              <td className="mono" style={{ fontSize: 10 }}>
+                                {d.trackingSource || 'sensor'}
+                                {d.cameraPitchDeg != null ? ` · P ${d.cameraPitchDeg}°` : ''}
+                                {d.cameraRollDeg != null ? ` R ${d.cameraRollDeg}°` : ''}
+                                {d.deviceOs ? ` · ${d.deviceOs}` : ''}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

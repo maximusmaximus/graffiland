@@ -1212,7 +1212,11 @@ export default function MobileStudio({
     walkingApproachRef,
     webxrActiveRef: pol.webxrActiveRef,
     shareCalibrationDiagnostics: arSettings.shareCalibrationDiagnostics !== false,
-    calibrationStartedAt: pol.calibrationStartedAt || 0
+    calibrationStartedAt: pol.calibrationStartedAt || 0,
+    calibrationReady: Boolean(pol.calibrationReady),
+    calibrationState: pol.calibrationState || 'idle',
+    webxrSupported: Boolean(pol.webxrSupported),
+    webxrPromptDismissed: Boolean(webxrPromptDismissed)
   });
 
   const isInteractingWithLand = Boolean(ar.activeArLand || focusedArLandId);

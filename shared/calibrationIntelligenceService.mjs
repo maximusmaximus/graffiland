@@ -33,6 +33,8 @@ export const RECURSIVE_MAX_KEYFRAMES_PER_SLOT = 4;
 export const RECURSIVE_MAX_TOTAL_KEYFRAMES = 8;
 export const MAX_CONSENSUS_CORNERS = 36;
 export const MAX_DIAGNOSTIC_SAMPLES_PER_LOCATION = 12;
+export const MAX_DRIFT_REPORTS_PER_LOCATION = 40;
+export const MAX_DEVICE_PROFILE_BUCKETS = 16;
 export const MAX_QUALITY_HISTORY_ENTRIES = 30;
 export const RECURSIVE_MIN_YAW_GAP_DEG = 20;
 export const RECURSIVE_MIN_QUALITY_UPGRADE_DELTA = 0.05;
@@ -80,6 +82,196 @@ async function computeCanonicalDigestHex(obj) {
   const bytes = new TextEncoder().encode(JSON.stringify(obj));
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function parseDeviceHintsFromUserAgent(ua = '') {
+  const s = String(ua || '');
+  let os = '';
+  let browser = '';
+  let modelHint = '';
+
+  const iosMatch = s.match(/(?:iPhone|iPad|iPod)[^)]*OS\s+(\d+)[_.](\d+)/i);
+  const androidMatch = s.match(/Android\s+(\d+(?:\.\d+)?)/i);
+  if (iosMatch) {
+    os = /iPad/i.test(s) ? `iPadOS ${iosMatch[1]}` : `iOS ${iosMatch[1]}`;
+    modelHint = /iPad/i.test(s) ? 'iPad' : 'iPhone';
+  } else if (androidMatch) {
+    os = `Android ${androidMatch[1]}`;
+    const modelM = s.match(/Android\s+[\d.]+;\s*([^;)]+?)(?:\s+Build\/|[;)])/i);
+    if (modelM && modelM[1]) {
+      const candidate = modelM[1].trim();
+      if (candidate && candidate.toLowerCase() !== 'k' && candidate.length <= 42) {
+        modelHint = candidate;
+      }
+    }
+  } else if (/Mobile/i.test(s)) {
+    os = 'Mobile';
+  }
+
+  if (/SamsungBrowser/i.test(s)) browser = 'Samsung Internet';
+  else if (/CriOS|Chrome/i.test(s) && !/Edg/i.test(s)) browser = 'Chrome';
+  else if (/FxiOS|Firefox/i.test(s)) browser = 'Firefox';
+  else if (/EdgA|EdgiOS|Edg/i.test(s)) browser = 'Edge';
+  else if (/Safari/i.test(s)) browser = 'Safari';
+
+  return { os, browser, modelHint };
+}
+
+/**
+ * Sanitizes camera pose (pitch/roll/FOV), OS/browser/device hints, and sensor capability flags
+ * into privacy-safe structured telemetry with no raw UA or PII leakage.
+ */
+export function sanitizeCalibrationDeviceProfile(deviceProfile = {}, sessionMetrics = {}, userAgent = '') {
+  const dp = deviceProfile && typeof deviceProfile === 'object' ? deviceProfile : {};
+  const sm = sessionMetrics && typeof sessionMetrics === 'object' ? sessionMetrics : {};
+  const uaHints = parseDeviceHintsFromUserAgent(userAgent);
+
+  const pitchRaw = sm.cameraPitchDeg ?? dp.cameraPitchDeg ?? sm.pitchDeg ?? dp.pitchDeg;
+  const rollRaw = sm.cameraRollDeg ?? dp.cameraRollDeg ?? sm.rollDeg ?? dp.rollDeg;
+  const fovRaw = sm.cameraFovDeg ?? dp.cameraFovDeg ?? dp.fovDeg ?? sm.fovDeg;
+
+  const cameraPitchDeg =
+    pitchRaw !== null && pitchRaw !== undefined && Number.isFinite(Number(pitchRaw))
+      ? roundDec(clampNum(pitchRaw, -90, 90, 0), 1)
+      : null;
+  const cameraRollDeg =
+    rollRaw !== null && rollRaw !== undefined && Number.isFinite(Number(rollRaw))
+      ? roundDec(clampNum(rollRaw, -180, 180, 0), 1)
+      : null;
+  const cameraFovDeg =
+    fovRaw !== null && fovRaw !== undefined && Number.isFinite(Number(fovRaw))
+      ? roundDec(clampNum(fovRaw, 25, 130, 60), 1)
+      : null;
+
+  const deviceOs = String(dp.os || dp.deviceOs || uaHints.os || '').trim().slice(0, 32);
+  const deviceBrowser = String(dp.browser || dp.deviceBrowser || uaHints.browser || '').trim().slice(0, 32);
+  const deviceModelHint = String(dp.modelHint || dp.deviceModelHint || uaHints.modelHint || '')
+    .trim()
+    .replace(/[^\w\s.+/-]/g, '')
+    .slice(0, 48);
+
+  const capsIn = dp.sensors && typeof dp.sensors === 'object' ? dp.sensors : dp;
+  const webxrSupported = Boolean(capsIn.webxrSupported ?? dp.webxrSupported);
+  const webxrActive = Boolean(sm.webxrActive ?? capsIn.webxrActive ?? dp.webxrActive);
+  const relativeOrientation = Boolean(capsIn.relativeOrientation ?? dp.relativeOrientation);
+  const absoluteOrientation = Boolean(capsIn.absoluteOrientation ?? dp.absoluteOrientation);
+  const webkitCompass = Boolean(capsIn.webkitCompass ?? dp.webkitCompass);
+  const deviceMotion = Boolean(capsIn.deviceMotion ?? dp.deviceMotion);
+  const cameraWidth = Number.isFinite(Number(dp.cameraWidth))
+    ? Math.max(0, Math.min(8192, Math.round(Number(dp.cameraWidth))))
+    : null;
+  const cameraHeight = Number.isFinite(Number(dp.cameraHeight))
+    ? Math.max(0, Math.min(8192, Math.round(Number(dp.cameraHeight))))
+    : null;
+  const cameraFacingMode = String(dp.cameraFacingMode || '').trim().slice(0, 24);
+  const sensorQuality = String(sm.sensorQuality || dp.sensorQuality || '').trim().slice(0, 24);
+
+  const sensorCapabilities = {
+    webxrSupported,
+    webxrActive,
+    relativeOrientation,
+    absoluteOrientation,
+    webkitCompass,
+    deviceMotion,
+    ...(cameraWidth ? { cameraWidth } : {}),
+    ...(cameraHeight ? { cameraHeight } : {}),
+    ...(cameraFacingMode ? { cameraFacingMode } : {}),
+    ...(cameraFovDeg !== null ? { cameraFovDeg } : {}),
+    ...(sensorQuality ? { sensorQuality } : {})
+  };
+
+  const sensorTag = webxrActive
+    ? 'WebXR'
+    : webxrSupported
+      ? 'WebXR-Capable'
+      : relativeOrientation
+        ? 'RelOrient'
+        : webkitCompass
+          ? 'WebKitCompass'
+          : 'Gyro';
+
+  const summaryParts = [
+    deviceOs || 'Mobile',
+    deviceBrowser || '',
+    deviceModelHint || '',
+    cameraFovDeg !== null ? `FOV ${Math.round(cameraFovDeg)}°` : '',
+    sensorTag
+  ].filter(Boolean);
+
+  const deviceSummary = summaryParts.join(' · ').slice(0, 140);
+  const osFamily = deviceOs.split(/\s+/)[0] || 'Mobile';
+  const deviceBucketKey = [osFamily, deviceBrowser || 'Browser', sensorTag].join(' · ').slice(0, 64);
+
+  return {
+    cameraPitchDeg,
+    cameraRollDeg,
+    cameraFovDeg,
+    deviceOs,
+    deviceBrowser,
+    deviceModelHint,
+    sensorCapabilities,
+    deviceSummary,
+    deviceBucketKey
+  };
+}
+
+function mergeDeviceProfilesMap(
+  prevMap,
+  deviceInfo,
+  { webxrActive = false, yawDriftDegPerMin = null, trackingLossCount = 0, now = new Date().toISOString() } = {}
+) {
+  const base = prevMap && typeof prevMap === 'object' && !Array.isArray(prevMap) ? { ...prevMap } : {};
+  const key = String(deviceInfo?.deviceBucketKey || 'Mobile · Browser · Gyro').slice(0, 64);
+  const existing = base[key] && typeof base[key] === 'object' ? base[key] : {};
+
+  const prevCount = Number(existing.count || 0);
+  const nextCount = prevCount + 1;
+  const prevFovSamples = Number(existing.fovSamples || 0);
+  const hasFov = deviceInfo?.cameraFovDeg !== null && deviceInfo?.cameraFovDeg !== undefined;
+  const nextFovSamples = prevFovSamples + (hasFov ? 1 : 0);
+  const nextAvgFov = hasFov
+    ? roundDec(
+        (Number(existing.avgFovDeg || 0) * Math.min(25, prevFovSamples) + Number(deviceInfo.cameraFovDeg)) /
+          (Math.min(25, prevFovSamples) + 1),
+        1
+      )
+    : existing.avgFovDeg ?? null;
+
+  const prevDriftSamples = Number(existing.driftSamples || 0);
+  const hasDrift = yawDriftDegPerMin !== null && yawDriftDegPerMin !== undefined && Number.isFinite(Number(yawDriftDegPerMin));
+  const nextDriftSamples = prevDriftSamples + (hasDrift ? 1 : 0);
+  const nextAvgDrift = hasDrift
+    ? roundDec(
+        (Number(existing.avgYawDriftDegPerMin || 0) * Math.min(25, prevDriftSamples) + Number(yawDriftDegPerMin)) /
+          (Math.min(25, prevDriftSamples) + 1),
+        2
+      )
+    : existing.avgYawDriftDegPerMin ?? null;
+
+  base[key] = {
+    count: nextCount,
+    os: deviceInfo?.deviceOs || existing.os || '',
+    browser: deviceInfo?.deviceBrowser || existing.browser || '',
+    modelHint: deviceInfo?.deviceModelHint || existing.modelHint || '',
+    webxrCount: Number(existing.webxrCount || 0) + (webxrActive ? 1 : 0),
+    webxrSupported: Boolean(existing.webxrSupported || deviceInfo?.sensorCapabilities?.webxrSupported),
+    relativeOrientation: Boolean(
+      existing.relativeOrientation || deviceInfo?.sensorCapabilities?.relativeOrientation
+    ),
+    avgFovDeg: nextAvgFov,
+    fovSamples: nextFovSamples,
+    avgYawDriftDegPerMin: nextAvgDrift,
+    driftSamples: nextDriftSamples,
+    trackingLosses: Number(existing.trackingLosses || 0) + Math.max(0, Number(trackingLossCount || 0)),
+    lastSeenAt: now
+  };
+
+  const entries = Object.entries(base);
+  if (entries.length > MAX_DEVICE_PROFILE_BUCKETS) {
+    entries.sort((a, b) => Number(b[1]?.count || 0) - Number(a[1]?.count || 0));
+    return Object.fromEntries(entries.slice(0, MAX_DEVICE_PROFILE_BUCKETS));
+  }
+  return base;
 }
 
 /**
@@ -588,10 +780,23 @@ export async function syncSpatialCalibrationFromAnchorSave(
       'SELECT * FROM parcel_spatial_calibrations WHERE location_key = ?',
       [cleanId]
     );
+    const cleanGeo7 = String(geohash || '').trim().toLowerCase().slice(0, 7);
+    const preMintFallback =
+      !existing && cleanGeo7.length >= 7
+        ? await db
+            .get('SELECT * FROM parcel_spatial_calibrations WHERE location_key = ? LIMIT 1', [
+              `GEO:${cleanGeo7.toUpperCase()}`
+            ])
+            .catch(() => null)
+        : null;
     const incomingStructs = (keyframes || [])
       .map((kf) => kf?.structural)
       .filter(Boolean);
-    const existingProfile = existing ? formatStructuralProfileFromRow(existing) : null;
+    const existingProfile = existing
+      ? formatStructuralProfileFromRow(existing)
+      : preMintFallback
+        ? formatStructuralProfileFromRow(preMintFallback)
+        : null;
     const mergedStruct = mergeStructuralProfiles(existingProfile, incomingStructs, {
       priorContributions: Number(existing?.accepted_contributions_count || 0)
     });
@@ -748,7 +953,9 @@ export async function contributeCollaborativeCalibration(
   }
 
   const cleanParcelId = normalizeParcelId(parcelId || body?.parcelId);
-  const isParcelScoped = Boolean(cleanParcelId && !cleanParcelId.startsWith('GEO:'));
+  const isParcelScoped = Boolean(
+    cleanParcelId && cleanParcelId !== 'NEARBY' && !cleanParcelId.startsWith('GEO:')
+  );
 
   let geohash = String(body?.geohash || '').trim().toLowerCase();
   let parcelRow = null;
@@ -804,6 +1011,7 @@ export async function contributeCollaborativeCalibration(
   ];
 
   const metrics = body?.sessionMetrics && typeof body.sessionMetrics === 'object' ? body.sessionMetrics : {};
+  const deviceInfo = sanitizeCalibrationDeviceProfile(body?.deviceProfile, metrics, userAgent);
   const trackingSource = String(metrics.trackingSource || body?.trackingSource || '').trim().slice(0, 40);
   const gpsAccuracyM = Number.isFinite(Number(metrics.gpsAccuracyM ?? body?.gpsAccuracyM))
     ? clampNum(metrics.gpsAccuracyM ?? body?.gpsAccuracyM, 0, 500, 0)
@@ -824,7 +1032,19 @@ export async function contributeCollaborativeCalibration(
   const existingCalRow = await db
     .get('SELECT * FROM parcel_spatial_calibrations WHERE location_key = ?', [locationKey])
     .catch(() => null);
-  const existingProfile = existingCalRow ? formatStructuralProfileFromRow(existingCalRow) : null;
+  const preMintSeedRow =
+    isParcelScoped && !existingCalRow && geohash && geohash.length >= 7
+      ? await db
+          .get('SELECT * FROM parcel_spatial_calibrations WHERE location_key = ? LIMIT 1', [
+            `GEO:${geohash.slice(0, 7).toUpperCase()}`
+          ])
+          .catch(() => null)
+      : null;
+  const existingProfile = existingCalRow
+    ? formatStructuralProfileFromRow(existingCalRow)
+    : preMintSeedRow
+      ? formatStructuralProfileFromRow(preMintSeedRow)
+      : null;
 
   let existingKeyframes = [];
   if (existingAnchor?.anchor_pack_json) {
@@ -999,8 +1219,11 @@ export async function contributeCollaborativeCalibration(
       tracking_source, lighting_slot, heading_frame,
       feature_count, corner_count, floor_angle_deg, floor_plane_confidence, indoor_likelihood,
       inlier_count, reproj_err_px, lock_ms, gps_accuracy_m,
-      magnetic_interference, webxr_active, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      magnetic_interference, webxr_active,
+      camera_pitch_deg, camera_roll_deg, camera_fov_deg,
+      device_os, device_browser, device_model_hint, sensor_capabilities_json,
+      created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       contributionId,
       locationKey,
@@ -1028,6 +1251,13 @@ export async function contributeCollaborativeCalibration(
       gpsAccuracyM,
       magneticInterference ? 1 : 0,
       webxrActive ? 1 : 0,
+      deviceInfo.cameraPitchDeg,
+      deviceInfo.cameraRollDeg,
+      deviceInfo.cameraFovDeg,
+      deviceInfo.deviceOs,
+      deviceInfo.deviceBrowser,
+      deviceInfo.deviceModelHint,
+      JSON.stringify(deviceInfo.sensorCapabilities || {}),
       now
     ]
   );
@@ -1070,6 +1300,16 @@ export async function contributeCollaborativeCalibration(
         v: f.v,
         response: f.response
       }));
+      const samplePitchDeg = Number.isFinite(Number(diag.pitchDeg))
+        ? roundDec(clampNum(diag.pitchDeg, -90, 90, 0), 1)
+        : deviceInfo.cameraPitchDeg;
+      const sampleRollDeg = Number.isFinite(Number(diag.rollDeg))
+        ? roundDec(clampNum(diag.rollDeg, -180, 180, 0), 1)
+        : deviceInfo.cameraRollDeg;
+      const sampleFovDeg = Number.isFinite(Number(diag.cameraFovDeg))
+        ? roundDec(clampNum(diag.cameraFovDeg, 25, 130, 60), 1)
+        : deviceInfo.cameraFovDeg;
+      const sampleDeviceSummary = String(diag.deviceSummary || deviceInfo.deviceSummary || '').slice(0, 140);
       const overlayJson = JSON.stringify({
         corners: overlayStruct?.corners || [],
         floorHorizonV: overlayStruct?.floorHorizonV ?? null,
@@ -1078,6 +1318,10 @@ export async function contributeCollaborativeCalibration(
         floorPlaneConfidence: overlayStruct?.floorPlaneConfidence ?? 0,
         verticalEdgeStrength: overlayStruct?.verticalEdgeStrength ?? 0,
         cameraRollResidualDeg: overlayStruct?.cameraRollResidualDeg ?? 0,
+        cameraPitchDeg: samplePitchDeg,
+        cameraRollDeg: sampleRollDeg,
+        cameraFovDeg: sampleFovDeg,
+        deviceSummary: sampleDeviceSummary,
         sceneKind: overlayStruct?.sceneKind || 'unknown',
         orbPoints: orbPts
       });
@@ -1086,9 +1330,10 @@ export async function contributeCollaborativeCalibration(
           id, location_key, parcel_id, geohash, contribution_id, user_sub, actor_label,
           sample_kind, r2_key, mime_type, byte_length, width, height, thumbnail_data_url,
           lighting_slot, mean_luminance, tracking_source, gps_accuracy_m,
-          yaw_deg, pitch_deg, reproj_err_px, inlier_count, quality_score,
+          yaw_deg, pitch_deg, roll_deg, camera_fov_deg, device_summary,
+          reproj_err_px, inlier_count, quality_score,
           structural_overlay_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           candidateId,
           locationKey,
@@ -1109,7 +1354,10 @@ export async function contributeCollaborativeCalibration(
           trackingSource,
           gpsAccuracyM,
           Number.isFinite(Number(diag.yawDeg)) ? roundDec(diag.yawDeg, 1) : null,
-          Number.isFinite(Number(diag.pitchDeg)) ? roundDec(diag.pitchDeg, 1) : null,
+          samplePitchDeg,
+          sampleRollDeg,
+          sampleFovDeg,
+          sampleDeviceSummary,
           reprojErrPx,
           inlierCount,
           qualityAfter,
@@ -1201,6 +1449,12 @@ export async function contributeCollaborativeCalibration(
     }
   ].slice(-MAX_QUALITY_HISTORY_ENTRIES);
 
+  const prevDeviceProfiles = parseJsonSafe(existingCalRow?.device_profiles_json, {});
+  const nextDeviceProfiles = mergeDeviceProfilesMap(prevDeviceProfiles, deviceInfo, {
+    webxrActive,
+    now
+  });
+
   const locationLabel =
     String(body?.locationLabel || '').trim().slice(0, 120) ||
     existingCalRow?.location_label ||
@@ -1217,8 +1471,9 @@ export async function contributeCollaborativeCalibration(
       camera_roll_residual_deg, true_north_keyframes_count, lighting_slots_json,
       avg_inliers, avg_reproj_err_px, avg_lock_ms, avg_gps_accuracy_m,
       webxr_sessions_count, interference_events_count, sample_image_count,
+      device_profiles_json,
       quality_history_json, first_calibrated_at, last_updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(location_key) DO UPDATE SET
       geohash = COALESCE(NULLIF(excluded.geohash, ''), parcel_spatial_calibrations.geohash),
       location_label = COALESCE(NULLIF(excluded.location_label, ''), parcel_spatial_calibrations.location_label),
@@ -1249,6 +1504,7 @@ export async function contributeCollaborativeCalibration(
       webxr_sessions_count = excluded.webxr_sessions_count,
       interference_events_count = excluded.interference_events_count,
       sample_image_count = excluded.sample_image_count,
+      device_profiles_json = excluded.device_profiles_json,
       quality_history_json = excluded.quality_history_json,
       last_updated_at = excluded.last_updated_at`,
     [
@@ -1284,6 +1540,7 @@ export async function contributeCollaborativeCalibration(
       nextWebxrCount,
       nextInterferenceCount,
       sampleImageCount,
+      JSON.stringify(nextDeviceProfiles),
       JSON.stringify(nextHistory),
       existingCalRow?.first_calibrated_at || now,
       now
@@ -1294,6 +1551,7 @@ export async function contributeCollaborativeCalibration(
     ok: true,
     contributionId,
     locationKey,
+    locationScope: isParcelScoped ? 'parcel' : 'pre_mint_geohash',
     parcelId: isParcelScoped ? cleanParcelId : '',
     accepted,
     rejectReason,
@@ -1307,8 +1565,255 @@ export async function contributeCollaborativeCalibration(
     recursiveUpdatesCount: nextRecursive,
     sampleSaved,
     sampleId,
+    cameraPitchDeg: deviceInfo.cameraPitchDeg,
+    cameraRollDeg: deviceInfo.cameraRollDeg,
+    cameraFovDeg: deviceInfo.cameraFovDeg,
+    deviceSummary: deviceInfo.deviceSummary,
     structuralProfile: nextStructuralProfile,
     lightingSlots: qualityAfterObj.metrics.lightingSlots || []
+  };
+}
+
+/**
+ * Records a post-lock AR tracking drift & relocalization report for a parcel or pre-mint
+ * `GEO:<geohash7>` room so Admin Portal & Admin Menu can detect unstable locations and
+ * device/sensor combinations experiencing yaw drift or tracking loss.
+ */
+export async function recordCalibrationDriftReport(
+  db,
+  { parcelId = '', user = null, body = {}, userAgent = '' } = {}
+) {
+  if (!user?.id) throw new LandmarkServiceError('Google sign-in required.', 401);
+  if (!looksMobileRequest(body?.deviceProfile, userAgent)) {
+    throw new LandmarkServiceError(
+      'Mobile device on site is required to report AR tracking drift telemetry.',
+      403
+    );
+  }
+  const lat = Number(body?.lat);
+  const lng = Number(body?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new LandmarkServiceError('Live GPS coordinates (lat, lng) are required.', 400);
+  }
+
+  const elapsedSec = roundDec(clampNum(body?.elapsedSec ?? body?.sessionElapsedSec, 0, 3600, 0), 1);
+  if (elapsedSec < 10) {
+    throw new LandmarkServiceError('Drift telemetry window must be at least 10 seconds.', 400);
+  }
+
+  const cleanParcelId = normalizeParcelId(parcelId || body?.parcelId);
+  const isParcelScoped = Boolean(
+    cleanParcelId && cleanParcelId !== 'NEARBY' && !cleanParcelId.startsWith('GEO:')
+  );
+
+  let geohash = String(body?.geohash || '').trim().toLowerCase();
+  if (isParcelScoped) {
+    const [parcelRow, existingAnchor] = await Promise.all([
+      db.get('SELECT * FROM land_parcels WHERE parcel_id = ?', [cleanParcelId]).catch(() => null),
+      db
+        .get('SELECT * FROM parcel_landmark_anchors WHERE parcel_id = ?', [cleanParcelId])
+        .catch(() => null)
+    ]);
+    geohash =
+      parcelRow?.geohash ||
+      existingAnchor?.geohash ||
+      geohash ||
+      cleanParcelId.replace(/^GLAND-/, '').toLowerCase();
+    if (geohash && geohash.length >= 4) {
+      const bounds = decodeGeohashBounds(geohash);
+      const distM = haversineMeters(lat, lng, bounds.center[0], bounds.center[1]);
+      if (distM > LANDMARK_FETCH_MAX_DISTANCE_M) {
+        throw new LandmarkServiceError(
+          `Must be within ${LANDMARK_FETCH_MAX_DISTANCE_M}m of ${cleanParcelId} to report tracking drift (currently ${Math.round(distM)}m away).`,
+          403
+        );
+      }
+    }
+  } else {
+    geohash = geohash || encodeGeohash(lat, lng, 7);
+  }
+
+  const locationKey = isParcelScoped ? cleanParcelId : `GEO:${geohash.slice(0, 7).toUpperCase()}`;
+  const trackingSource = String(body?.trackingSource || '').trim().slice(0, 40);
+  const yawDriftDegPerMin = roundDec(clampNum(body?.yawDriftDegPerMin, 0, 180, 0), 2);
+  const maxYawStepDeg = roundDec(clampNum(body?.maxYawStepDeg, 0, 180, 0), 2);
+  const orbCorrectionDeg = roundDec(clampNum(body?.orbCorrectionDeg, 0, 180, 0), 2);
+  const avgReprojErrPx = Number.isFinite(Number(body?.avgReprojErrPx))
+    ? roundDec(clampNum(body.avgReprojErrPx, 0, 100, 0), 2)
+    : null;
+  const relocalizationCount = Math.max(0, Math.min(500, Math.round(Number(body?.relocalizationCount || 0))));
+  const trackingLossCount = Math.max(0, Math.min(500, Math.round(Number(body?.trackingLossCount || 0))));
+  const interferenceEventsCount = Math.max(
+    0,
+    Math.min(500, Math.round(Number(body?.interferenceEventsCount || 0)))
+  );
+  const stableSec = roundDec(
+    clampNum(
+      body?.stableSec ?? (trackingLossCount === 0 ? elapsedSec : Math.max(0, elapsedSec * 0.5)),
+      0,
+      elapsedSec,
+      0
+    ),
+    1
+  );
+
+  const deviceInfo = sanitizeCalibrationDeviceProfile(body?.deviceProfile, body, userAgent);
+  const actorLabel = user.username ? `@${user.username}` : user.name || String(user.id).slice(0, 16);
+  const reportId = `caldrf_${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+
+  await db.run(
+    `INSERT INTO calibration_drift_reports (
+      id, location_key, parcel_id, geohash, user_sub, actor_label,
+      tracking_source, webxr_active, elapsed_sec,
+      yaw_drift_deg_per_min, max_yaw_step_deg, orb_correction_deg,
+      relocalization_count, tracking_loss_count, interference_count,
+      avg_reproj_err_px, camera_pitch_deg, camera_roll_deg,
+      device_os, device_browser, device_summary, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      reportId,
+      locationKey,
+      isParcelScoped ? cleanParcelId : '',
+      geohash,
+      String(user.id),
+      actorLabel,
+      trackingSource,
+      deviceInfo.sensorCapabilities?.webxrActive ? 1 : 0,
+      elapsedSec,
+      yawDriftDegPerMin,
+      maxYawStepDeg,
+      orbCorrectionDeg,
+      relocalizationCount,
+      trackingLossCount,
+      interferenceEventsCount,
+      avgReprojErrPx,
+      deviceInfo.cameraPitchDeg,
+      deviceInfo.cameraRollDeg,
+      deviceInfo.deviceOs,
+      deviceInfo.deviceBrowser,
+      deviceInfo.deviceSummary,
+      now
+    ]
+  );
+
+  // Retain latest MAX_DRIFT_REPORTS_PER_LOCATION per location
+  const oldReports = await db
+    .all(
+      `SELECT id FROM calibration_drift_reports
+       WHERE location_key = ?
+       ORDER BY created_at DESC
+       LIMIT 50 OFFSET ?`,
+      [locationKey, MAX_DRIFT_REPORTS_PER_LOCATION]
+    )
+    .catch(() => []);
+  for (const old of oldReports || []) {
+    await db.run('DELETE FROM calibration_drift_reports WHERE id = ?', [old.id]).catch(() => {});
+  }
+
+  const existingCalRow = await db
+    .get('SELECT * FROM parcel_spatial_calibrations WHERE location_key = ?', [locationKey])
+    .catch(() => null);
+
+  const prevDriftCount = Number(existingCalRow?.drift_reports_count || 0);
+  const nextDriftCount = prevDriftCount + 1;
+  const w = Math.min(25, prevDriftCount);
+  const nextAvgDrift =
+    prevDriftCount <= 0
+      ? yawDriftDegPerMin
+      : roundDec((Number(existingCalRow?.avg_yaw_drift_deg_per_min || 0) * w + yawDriftDegPerMin) / (w + 1), 2);
+  const nextMaxDrift = roundDec(
+    Math.max(Number(existingCalRow?.max_yaw_drift_deg_per_min || 0), yawDriftDegPerMin),
+    2
+  );
+  const nextRelocs = Number(existingCalRow?.relocalizations_total || 0) + relocalizationCount;
+  const nextLosses = Number(existingCalRow?.tracking_losses_total || 0) + trackingLossCount;
+  const nextAvgStableSec =
+    prevDriftCount <= 0
+      ? stableSec
+      : roundDec((Number(existingCalRow?.avg_session_stable_sec || 0) * w + stableSec) / (w + 1), 1);
+  const nextInterference =
+    Number(existingCalRow?.interference_events_count || 0) + (interferenceEventsCount > 0 ? 1 : 0);
+
+  const prevDeviceProfiles = parseJsonSafe(existingCalRow?.device_profiles_json, {});
+  const nextDeviceProfiles = mergeDeviceProfilesMap(prevDeviceProfiles, deviceInfo, {
+    webxrActive: Boolean(deviceInfo.sensorCapabilities?.webxrActive),
+    yawDriftDegPerMin,
+    trackingLossCount,
+    now
+  });
+
+  if (existingCalRow) {
+    await db.run(
+      `UPDATE parcel_spatial_calibrations
+       SET avg_yaw_drift_deg_per_min = ?,
+           max_yaw_drift_deg_per_min = ?,
+           drift_reports_count = ?,
+           relocalizations_total = ?,
+           tracking_losses_total = ?,
+           avg_session_stable_sec = ?,
+           interference_events_count = ?,
+           device_profiles_json = ?,
+           last_updated_at = ?
+       WHERE location_key = ?`,
+      [
+        nextAvgDrift,
+        nextMaxDrift,
+        nextDriftCount,
+        nextRelocs,
+        nextLosses,
+        nextAvgStableSec,
+        nextInterference,
+        JSON.stringify(nextDeviceProfiles),
+        now,
+        locationKey
+      ]
+    );
+  } else {
+    const locationLabel =
+      String(body?.locationLabel || '').trim().slice(0, 120) ||
+      (await resolveLocationLabel(db, isParcelScoped ? cleanParcelId : locationKey));
+    await db.run(
+      `INSERT INTO parcel_spatial_calibrations (
+        location_key, parcel_id, geohash, location_label, scene_kind, indoor_likelihood,
+        avg_yaw_drift_deg_per_min, max_yaw_drift_deg_per_min, drift_reports_count,
+        relocalizations_total, tracking_losses_total, avg_session_stable_sec,
+        interference_events_count, device_profiles_json,
+        first_calibrated_at, last_updated_at
+      ) VALUES (?, ?, ?, ?, 'unknown', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        locationKey,
+        isParcelScoped ? cleanParcelId : '',
+        geohash,
+        locationLabel,
+        nextAvgDrift,
+        nextMaxDrift,
+        nextDriftCount,
+        nextRelocs,
+        nextLosses,
+        nextAvgStableSec,
+        nextInterference,
+        JSON.stringify(nextDeviceProfiles),
+        now,
+        now
+      ]
+    );
+  }
+
+  return {
+    ok: true,
+    reportId,
+    locationKey,
+    locationScope: isParcelScoped ? 'parcel' : 'pre_mint_geohash',
+    parcelId: isParcelScoped ? cleanParcelId : '',
+    yawDriftDegPerMin,
+    maxYawStepDeg,
+    orbCorrectionDeg,
+    relocalizationCount,
+    trackingLossCount,
+    avgYawDriftDegPerMin: nextAvgDrift,
+    maxYawDriftDegPerMin: nextMaxDrift,
+    driftReportsCount: nextDriftCount
   };
 }
 
@@ -1372,6 +1877,7 @@ export async function getLocationSpatialCalibrationForFetch(db, parcelId) {
 function formatAdminLocationRow(r) {
   const lightingSlots = parseJsonSafe(r.lighting_slots_json, []);
   const qualityHistory = parseJsonSafe(r.quality_history_json, []);
+  const deviceProfiles = parseJsonSafe(r.device_profiles_json, {});
   const totalContrib = Number(r.total_contributions_count || 0);
   const webxrCount = Number(r.webxr_sessions_count || 0);
   const interferenceCount = Number(r.interference_events_count || 0);
@@ -1382,6 +1888,7 @@ function formatAdminLocationRow(r) {
     : r.geohash
       ? `#${String(r.geohash).slice(0, 7)}`
       : '';
+  const isPreMint = !r.parcel_id || String(r.location_key || '').startsWith('GEO:');
   const displayName =
     customName ||
     String(r.location_label || '').trim() ||
@@ -1390,6 +1897,7 @@ function formatAdminLocationRow(r) {
 
   return {
     locationKey: r.location_key,
+    locationScope: isPreMint ? 'pre_mint_geohash' : 'parcel',
     parcelId: r.parcel_id || '',
     geohash: r.geohash || '',
     displayName,
@@ -1427,6 +1935,13 @@ function formatAdminLocationRow(r) {
     webxrPct: totalContrib > 0 ? Math.round((webxrCount / totalContrib) * 100) : 0,
     interferenceEventsCount: interferenceCount,
     interferencePct: totalContrib > 0 ? Math.round((interferenceCount / totalContrib) * 100) : 0,
+    avgYawDriftDegPerMin: Number(r.avg_yaw_drift_deg_per_min || 0),
+    maxYawDriftDegPerMin: Number(r.max_yaw_drift_deg_per_min || 0),
+    driftReportsCount: Number(r.drift_reports_count || 0),
+    relocalizationsTotal: Number(r.relocalizations_total || 0),
+    trackingLossesTotal: Number(r.tracking_losses_total || 0),
+    avgSessionStableSec: Number(r.avg_session_stable_sec || 0),
+    deviceProfiles: deviceProfiles && typeof deviceProfiles === 'object' ? deviceProfiles : {},
     sampleImageCount: Number(r.sample_image_count || 0),
     historyPointsCount: Array.isArray(qualityHistory) ? qualityHistory.length : 0,
     firstCalibratedAt: r.first_calibrated_at || '',
@@ -1455,7 +1970,13 @@ export async function getAdminCalibrationOverview(db, { topLimit = 8 } = {}) {
            COALESCE(AVG(CASE WHEN avg_reproj_err_px > 0 THEN avg_reproj_err_px END), 0) AS avg_reproj_err_px,
            COALESCE(AVG(corner_count), 0) AS avg_corners,
            SUM(CASE WHEN scene_kind IN ('indoor_room', 'semi_indoor') THEN 1 ELSE 0 END) AS indoor_locations,
-           SUM(CASE WHEN quality_delta > 0.01 THEN 1 ELSE 0 END) AS improved_locations
+           SUM(CASE WHEN quality_delta > 0.01 THEN 1 ELSE 0 END) AS improved_locations,
+           SUM(CASE WHEN parcel_id = '' OR location_key LIKE 'GEO:%' THEN 1 ELSE 0 END) AS pre_mint_locations,
+           COALESCE(AVG(CASE WHEN drift_reports_count > 0 THEN avg_yaw_drift_deg_per_min END), 0) AS avg_yaw_drift_deg_per_min,
+           COALESCE(SUM(drift_reports_count), 0) AS total_drift_reports,
+           COALESCE(SUM(relocalizations_total), 0) AS total_relocalizations,
+           COALESCE(SUM(tracking_losses_total), 0) AS total_tracking_losses,
+           SUM(CASE WHEN (avg_yaw_drift_deg_per_min >= 4.0 OR tracking_losses_total >= 2) THEN 1 ELSE 0 END) AS high_drift_locations
          FROM parcel_spatial_calibrations`,
         []
       ),
@@ -1483,6 +2004,8 @@ export async function getAdminCalibrationOverview(db, { topLimit = 8 } = {}) {
         calibratedLocations: Number(agg?.calibrated_locations || 0),
         improvedLocations: Number(agg?.improved_locations || 0),
         indoorLocations: Number(agg?.indoor_locations || 0),
+        preMintLocations: Number(agg?.pre_mint_locations || 0),
+        highDriftLocations: Number(agg?.high_drift_locations || 0),
         uniqueContributors: Number(uniqueUsersRow?.cnt || 0),
         totalContributions: totalContribs,
         acceptedContributions: Number(agg?.accepted_contributions || 0),
@@ -1493,6 +2016,10 @@ export async function getAdminCalibrationOverview(db, { topLimit = 8 } = {}) {
         avgQualityDelta: roundDec(Number(agg?.avg_quality_delta || 0), 3),
         avgReprojErrPx: roundDec(Number(agg?.avg_reproj_err_px || 0), 2),
         avgCornersPerLocation: roundDec(Number(agg?.avg_corners || 0), 1),
+        avgYawDriftDegPerMin: roundDec(Number(agg?.avg_yaw_drift_deg_per_min || 0), 2),
+        totalDriftReports: Number(agg?.total_drift_reports || 0),
+        totalRelocalizations: Number(agg?.total_relocalizations || 0),
+        totalTrackingLosses: Number(agg?.total_tracking_losses || 0),
         webxrSessions,
         webxrPct: totalContribs > 0 ? Math.round((webxrSessions / totalContribs) * 100) : 0,
         interferenceEvents: Number(agg?.interference_events || 0)
@@ -1505,6 +2032,8 @@ export async function getAdminCalibrationOverview(db, { topLimit = 8 } = {}) {
         calibratedLocations: 0,
         improvedLocations: 0,
         indoorLocations: 0,
+        preMintLocations: 0,
+        highDriftLocations: 0,
         uniqueContributors: 0,
         totalContributions: 0,
         acceptedContributions: 0,
@@ -1515,6 +2044,10 @@ export async function getAdminCalibrationOverview(db, { topLimit = 8 } = {}) {
         avgQualityDelta: 0,
         avgReprojErrPx: 0,
         avgCornersPerLocation: 0,
+        avgYawDriftDegPerMin: 0,
+        totalDriftReports: 0,
+        totalRelocalizations: 0,
+        totalTrackingLosses: 0,
         webxrSessions: 0,
         webxrPct: 0,
         interferenceEvents: 0
@@ -1551,8 +2084,14 @@ export async function listAdminCalibrationLocations(
     where.push("psc.scene_kind IN ('indoor_room', 'semi_indoor')");
   } else if (filter === 'has_samples') {
     where.push('psc.sample_image_count > 0');
+  } else if (filter === 'pre_mint') {
+    where.push("(psc.parcel_id = '' OR psc.location_key LIKE 'GEO:%')");
+  } else if (filter === 'high_drift') {
+    where.push('(psc.avg_yaw_drift_deg_per_min >= 4.0 OR psc.max_yaw_drift_deg_per_min >= 8.0 OR psc.tracking_losses_total >= 2)');
   } else if (filter === 'needs_attention') {
-    where.push('(psc.current_quality_score < 0.55 OR psc.avg_reproj_err_px > 8.5 OR psc.interference_events_count > 0)');
+    where.push(
+      '(psc.current_quality_score < 0.55 OR psc.avg_reproj_err_px > 8.5 OR psc.interference_events_count > 0 OR psc.avg_yaw_drift_deg_per_min >= 4.0 OR psc.tracking_losses_total >= 2)'
+    );
   }
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -1561,9 +2100,11 @@ export async function listAdminCalibrationLocations(
       ? 'psc.unique_contributors_count DESC, psc.recursive_updates_count DESC'
       : sort === 'quality_gain'
         ? 'psc.quality_delta DESC, psc.current_quality_score DESC'
-        : sort === 'needs_help'
-          ? 'psc.current_quality_score ASC, psc.interference_events_count DESC'
-          : 'psc.last_updated_at DESC';
+        : sort === 'highest_drift'
+          ? 'psc.avg_yaw_drift_deg_per_min DESC, psc.tracking_losses_total DESC, psc.relocalizations_total DESC'
+          : sort === 'needs_help'
+            ? 'psc.current_quality_score ASC, psc.avg_yaw_drift_deg_per_min DESC, psc.interference_events_count DESC'
+            : 'psc.last_updated_at DESC';
 
   const [overview, countRow, rows] = await Promise.all([
     getAdminCalibrationOverview(db, { topLimit: 5 }),
@@ -1602,8 +2143,8 @@ export async function listAdminCalibrationLocations(
 
 /**
  * Full per-location calibration deep dive: room geometry consensus (corners + floor angle),
- * recursive quality progression timeline, contributor history, and private diagnostic samples
- * with detected corner/floor-line overlays.
+ * recursive quality progression timeline, contributor history, post-lock drift reports,
+ * device/sensor profiles, and private diagnostic samples with detected corner/floor-line overlays.
  */
 export async function getAdminCalibrationLocationDetail(db, locationKeyOrParcelId) {
   const cleanKey = normalizeParcelId(locationKeyOrParcelId);
@@ -1622,7 +2163,7 @@ export async function getAdminCalibrationLocationDetail(db, locationKeyOrParcelI
     .catch(() => null);
   if (!row) return null;
 
-  const [contributions, samples, anchorRow] = await Promise.all([
+  const [contributions, samples, driftReports, anchorRow] = await Promise.all([
     db
       .all(
         `SELECT * FROM calibration_contributions
@@ -1638,12 +2179,22 @@ export async function getAdminCalibrationLocationDetail(db, locationKeyOrParcelI
                 sample_kind, r2_key, mime_type, byte_length, width, height,
                 (CASE WHEN thumbnail_data_url != '' THEN 1 ELSE 0 END) AS has_inline_thumb,
                 lighting_slot, mean_luminance, tracking_source, gps_accuracy_m,
-                yaw_deg, pitch_deg, reproj_err_px, inlier_count, quality_score,
+                yaw_deg, pitch_deg, roll_deg, camera_fov_deg, device_summary,
+                reproj_err_px, inlier_count, quality_score,
                 structural_overlay_json, created_at
          FROM calibration_diagnostic_samples
          WHERE location_key = ?
          ORDER BY created_at DESC
          LIMIT 20`,
+        [row.location_key]
+      )
+      .catch(() => []),
+    db
+      .all(
+        `SELECT * FROM calibration_drift_reports
+         WHERE location_key = ?
+         ORDER BY created_at DESC
+         LIMIT 30`,
         [row.location_key]
       )
       .catch(() => []),
@@ -1699,7 +2250,50 @@ export async function getAdminCalibrationLocationDetail(db, locationKeyOrParcelI
       gpsAccuracyM: c.gps_accuracy_m === null ? null : Number(c.gps_accuracy_m),
       magneticInterference: Number(c.magnetic_interference || 0) === 1,
       webxrActive: Number(c.webxr_active || 0) === 1,
+      cameraPitchDeg:
+        c.camera_pitch_deg === null || c.camera_pitch_deg === undefined
+          ? null
+          : Number(c.camera_pitch_deg),
+      cameraRollDeg:
+        c.camera_roll_deg === null || c.camera_roll_deg === undefined
+          ? null
+          : Number(c.camera_roll_deg),
+      cameraFovDeg:
+        c.camera_fov_deg === null || c.camera_fov_deg === undefined
+          ? null
+          : Number(c.camera_fov_deg),
+      deviceOs: c.device_os || '',
+      deviceBrowser: c.device_browser || '',
+      deviceModelHint: c.device_model_hint || '',
+      sensorCapabilities: parseJsonSafe(c.sensor_capabilities_json, {}),
       createdAt: c.created_at || ''
+    })),
+    driftReports: (driftReports || []).map((d) => ({
+      id: d.id,
+      userSub: d.user_sub || '',
+      actorLabel: d.actor_label || 'Visitor',
+      trackingSource: d.tracking_source || '',
+      webxrActive: Number(d.webxr_active || 0) === 1,
+      sessionElapsedSec: Number(d.elapsed_sec || 0),
+      yawDriftDegPerMin: Number(d.yaw_drift_deg_per_min || 0),
+      maxYawStepDeg: Number(d.max_yaw_step_deg || 0),
+      orbCorrectionDeg: Number(d.orb_correction_deg || 0),
+      avgReprojErrPx: d.avg_reproj_err_px === null ? null : Number(d.avg_reproj_err_px),
+      relocalizationCount: Number(d.relocalization_count || 0),
+      trackingLossCount: Number(d.tracking_loss_count || 0),
+      interferenceEventsCount: Number(d.interference_count || 0),
+      cameraPitchDeg:
+        d.camera_pitch_deg === null || d.camera_pitch_deg === undefined
+          ? null
+          : Number(d.camera_pitch_deg),
+      cameraRollDeg:
+        d.camera_roll_deg === null || d.camera_roll_deg === undefined
+          ? null
+          : Number(d.camera_roll_deg),
+      deviceOs: d.device_os || '',
+      deviceBrowser: d.device_browser || '',
+      deviceSummary: d.device_summary || '',
+      createdAt: d.created_at || ''
     })),
     samples: (samples || []).map((s) => ({
       id: s.id,
@@ -1720,6 +2314,12 @@ export async function getAdminCalibrationLocationDetail(db, locationKeyOrParcelI
       gpsAccuracyM: s.gps_accuracy_m === null ? null : Number(s.gps_accuracy_m),
       yawDeg: s.yaw_deg === null ? null : Number(s.yaw_deg),
       pitchDeg: s.pitch_deg === null ? null : Number(s.pitch_deg),
+      rollDeg: s.roll_deg === null || s.roll_deg === undefined ? null : Number(s.roll_deg),
+      cameraFovDeg:
+        s.camera_fov_deg === null || s.camera_fov_deg === undefined
+          ? null
+          : Number(s.camera_fov_deg),
+      deviceSummary: s.device_summary || '',
       reprojErrPx: s.reproj_err_px === null ? null : Number(s.reproj_err_px),
       inlierCount: Number(s.inlier_count || 0),
       qualityScore: Number(s.quality_score || 0),

@@ -140,6 +140,7 @@ import {
   getAdminCalibrationOverview,
   getAdminCalibrationSampleRecord,
   listAdminCalibrationLocations,
+  recordCalibrationDriftReport,
   syncSpatialCalibrationFromAnchorSave
 } from '../../shared/calibrationIntelligenceService.mjs';
 import {
@@ -7733,6 +7734,30 @@ export default {
       }
     }
 
+    const landCalDriftMatch = pathname.match(/^\/api\/lands\/([^/]+)\/calibration\/drift$/);
+    if (landCalDriftMatch && request.method === 'POST') {
+      const user = await getAuthUser(request, env, cfg);
+      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+      try {
+        const body = await request.json().catch(() => ({}));
+        const rawPid = decodeURIComponent(landCalDriftMatch[1]);
+        const parcelId = rawPid.toLowerCase() === 'nearby' ? '' : rawPid;
+        const out = await recordCalibrationDriftReport(d1Adapter, {
+          parcelId,
+          user,
+          body,
+          userAgent: request.headers.get('User-Agent') || ''
+        });
+        return jsonResponse(out, 200, request);
+      } catch (err) {
+        return jsonResponse(
+          { error: err.message || 'Calibration drift report failed' },
+          err?.statusCode || 400,
+          request
+        );
+      }
+    }
+
     const landLandmarkFetchMatch = pathname.match(/^\/api\/lands\/([^/]+)\/landmark-pack\/fetch$/);
     if (landLandmarkFetchMatch && request.method === 'POST') {
       try {
@@ -9765,6 +9790,7 @@ export default {
         if (url.searchParams.get('format') === 'csv') {
           const csv = rowsToSafeCsv(out.locations, [
             'locationKey',
+            'locationScope',
             'parcelId',
             'displayName',
             'areaLabel',
@@ -9783,6 +9809,12 @@ export default {
             'avgReprojErrPx',
             'avgLockMs',
             'avgGpsAccuracyM',
+            'avgYawDriftDegPerMin',
+            'maxYawDriftDegPerMin',
+            'driftReportsCount',
+            'relocalizationsTotal',
+            'trackingLossesTotal',
+            'avgSessionStableSec',
             'webxrPct',
             'interferencePct',
             'sampleImageCount',

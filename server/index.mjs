@@ -387,6 +387,7 @@ import {
   getAdminCalibrationOverview,
   getAdminCalibrationSampleRecord,
   listAdminCalibrationLocations,
+  recordCalibrationDriftReport,
   syncSpatialCalibrationFromAnchorSave
 } from '../shared/calibrationIntelligenceService.mjs';
 import {
@@ -4757,6 +4758,21 @@ export function createAppServer(serverOptions = {}) {
         body: req.body,
         userAgent: req.headers['user-agent'] || '',
         pinJsonFn: (obj, name) => pinJsonDocumentToIpfs(obj, name)
+      });
+    })
+  );
+
+  app.post(
+    '/api/lands/:parcelId/calibration/drift',
+    requireAuth,
+    handleChatRoute((req) => {
+      const rawPid = String(req.params.parcelId || '').trim();
+      const parcelId = rawPid.toLowerCase() === 'nearby' ? '' : rawPid;
+      return recordCalibrationDriftReport(chatDb, {
+        parcelId,
+        user: req.user,
+        body: req.body,
+        userAgent: req.headers['user-agent'] || ''
       });
     })
   );

@@ -210,9 +210,20 @@ export default function CalibrationSampleCard({ sample, canDelete = false, onDel
         <span className="adm-pill teal mono">Q {Math.round(Number(sample.qualityScore || 0) * 100)}%</span>
         <span className="adm-pill mono">Corners: {corners.length}</span>
         {floorAngleDeg !== null && <span className="adm-pill gold mono">Floor {floorAngleDeg}°</span>}
+        {sample.pitchDeg != null && <span className="adm-pill mono">Pitch {sample.pitchDeg}°</span>}
+        {sample.rollDeg != null && <span className="adm-pill mono">Roll {sample.rollDeg}°</span>}
+        {sample.cameraFovDeg != null && (
+          <span className="adm-pill mono">FOV {Math.round(Number(sample.cameraFovDeg))}°</span>
+        )}
         {sample.gpsAccuracyM != null && <span className="adm-pill mono">GPS ±{Math.round(sample.gpsAccuracyM)}m</span>}
         {sample.reprojErrPx != null && <span className="adm-pill mono">Err {sample.reprojErrPx}px</span>}
       </div>
+
+      {sample.deviceSummary && (
+        <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+          📱 {sample.deviceSummary}
+        </div>
+      )}
 
       <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
         {String(sample.createdAt || '').replace('T', ' ').slice(0, 19)} UTC · {Math.round((sample.byteLength || 0) / 1024)} KB
