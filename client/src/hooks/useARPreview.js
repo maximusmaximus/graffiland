@@ -62,6 +62,11 @@ import {
   createOrbApproachScaleTracker,
   stepOrbApproachScaleLock
 } from '../utils/orbApproachScaleLock.js';
+import {
+  collectCalibrationDeviceProfile,
+  createCalibrationDriftTracker,
+  encodeGeohashClient
+} from '../utils/calibrationDeviceProfile.js';
 
 const AR_FLOOR_OFFSETS_STORAGE_KEY = 'sprayland_ar_floor_offsets_v1';
 const SUB_FLOOR_XRAY_TINT_HEX = 0x66a3e0;
@@ -154,7 +159,11 @@ export function useARPreview({
   vehicleArMode = false,
   lastLocationTsRef = null,
   shareCalibrationDiagnostics = true,
-  calibrationStartedAt = 0
+  calibrationStartedAt = 0,
+  calibrationReady = false,
+  calibrationState = 'idle',
+  webxrSupported = false,
+  webxrPromptDismissed = false
 }) {
   const effectiveMaxVisibleMeters = vehicleArMode
     ? VEHICLE_AR_LOOKAHEAD_METERS
@@ -184,11 +193,24 @@ export function useARPreview({
   const autoCalAttemptedRef = useRef(new Set());
   const autoCalBuffersRef = useRef(new Map());
   const recursiveContribSentRef = useRef(new Set());
+  const driftTrackerRef = useRef(createCalibrationDriftTracker());
+  const driftLastSentAtRef = useRef(new Map());
+  const preMintStructExtractAtRef = useRef(0);
   const [sharedFloorOffsetsByParcel, setSharedFloorOffsetsByParcel] = useState({});
   const shareCalibrationDiagnosticsRef = useRef(Boolean(shareCalibrationDiagnostics));
   shareCalibrationDiagnosticsRef.current = Boolean(shareCalibrationDiagnostics);
   const calibrationStartedAtRef = useRef(Number(calibrationStartedAt || 0));
   calibrationStartedAtRef.current = Number(calibrationStartedAt || 0);
+  const calibrationReadyRef = useRef(Boolean(calibrationReady));
+  calibrationReadyRef.current = Boolean(calibrationReady);
+  const webxrSupportedRef = useRef(Boolean(webxrSupported));
+  webxrSupportedRef.current = Boolean(webxrSupported);
+  const webxrDeclinedRef = useRef(Boolean(webxrPromptDismissed));
+  webxrDeclinedRef.current = Boolean(webxrPromptDismissed);
+
+  useEffect(() => {
+    driftTrackerRef.current?.recordStateTransition?.(calibrationState, Date.now());
+  }, [calibrationState]);
   const [arModelLoadedTick, setArModelLoadedTick] = useState(0);
   const [visibleOtherItemsCount, setVisibleOtherItemsCount] = useState(0);
   const [manualFloorOffsetsByParcel, setManualFloorOffsetsByParcel] = useState(() =>
@@ -1488,18 +1510,22 @@ export function useARPreview({
     vehicleArMode
   ]);
 
-  // Live off-thread ORB visual landmark relocalization & background calibration loop
+  // Live off-thread ORB visual landmark relocalization, recursive calibration & post-lock drift loop
   // (runs inside orbWorker.js across ALL camera-open modes — draw, transform, preview,
-  // and land visits — whenever approaching or near any land within 300 ft).
+  // and land visits — whenever near any land OR when a signed-in user calibrates a pre-mint room).
   useEffect(() => {
     const isCameraOpenMode =
       mode === 'draw' || mode === 'transform' || mode === 'preview' || isArViewOnly;
+    const canPreMintCalibrate = Boolean(
+      isCameraOpenMode && user?.id && (calibrationReady || orbKeyframesRef?.current?.size > 0)
+    );
     const shouldRelocalize = Boolean(
       (mode === 'preview' ||
         isArViewOnly ||
         arSelectedLandId ||
         focusedLandId ||
-        (isCameraOpenMode && hasVisibleNearbyLand)) &&
+        (isCameraOpenMode && hasVisibleNearbyLand) ||
+        canPreMintCalibrate) &&
         location &&
         cameraReady
     );
@@ -1508,6 +1534,52 @@ export function useARPreview({
     }
     let cancelled = false;
     let busy = false;
+    const driftTracker = driftTrackerRef.current;
+    let lastTickContext = null;
+
+    const buildLiveDeviceProfile = (sensorQual, pitchDeg, rollDeg) =>
+      collectCalibrationDeviceProfile({
+        videoEl: videoRef.current,
+        sensorQuality: sensorQual,
+        webxrSupported: webxrSupportedRef.current,
+        webxrActive: Boolean(webxrActiveRef?.current),
+        webxrDeclined: webxrDeclinedRef.current,
+        cameraPitchDeg: pitchDeg,
+        cameraRollDeg: rollDeg
+      });
+
+    const flushDriftReportIfReady = ({
+      parcelIdForApi,
+      cacheKey,
+      geohash7,
+      loc,
+      sensorQual,
+      pitchDeg,
+      rollDeg,
+      minElapsedSec = 30
+    }) => {
+      if (!user?.id || typeof api.reportCalibrationDrift !== 'function') return;
+      const nowMs = Date.now();
+      const lastSentAt = Number(driftLastSentAtRef.current.get(cacheKey) || 0);
+      if (minElapsedSec >= 30 && lastSentAt > 0 && nowMs - lastSentAt < 90_000) return;
+      const report = driftTrackerRef.current?.buildReport?.({ nowMs, minElapsedSec });
+      if (!report || report.locationKey !== cacheKey) return;
+      driftLastSentAtRef.current.set(cacheKey, nowMs);
+      const deviceProfile = buildLiveDeviceProfile(sensorQual, pitchDeg, rollDeg);
+      driftTrackerRef.current?.reset?.(cacheKey, nowMs);
+      api
+        .reportCalibrationDrift(parcelIdForApi || 'nearby', {
+          ...report,
+          lat: loc.lat,
+          lng: loc.lng,
+          geohash: geohash7,
+          cameraFovDeg: deviceProfile.cameraFovDeg,
+          deviceProfile
+        })
+        .catch(() => {
+          // Non-blocking drift telemetry report
+        });
+    };
 
     async function tickOrbMatch() {
       if (cancelled || busy || !videoRef.current || videoRef.current.readyState < 2) return;
@@ -1525,17 +1597,45 @@ export function useARPreview({
         nearestCameraLandPid ||
         nearbySculptures.find((sc) => haversineMeters(loc.lat, loc.lng, sc.lat, sc.lng) <= 65)?.parcelId ||
         '';
-      if (!activeParcelId) return;
+
+      const isPreMintMode = !activeParcelId;
+      if (
+        isPreMintMode &&
+        (!user?.id || (!calibrationReadyRef.current && !(orbKeyframesRef.current?.size > 0)))
+      ) {
+        return;
+      }
+
+      const geo7 = encodeGeohashClient(loc.lat, loc.lng, 7);
+      const targetCacheKey = isPreMintMode ? (geo7 ? `GEO:${geo7.toUpperCase()}` : '') : activeParcelId;
+      if (!targetCacheKey) return;
+
+      const fusionForPose = orientationFusionRef?.current;
+      const liveYawForStruct = fusionForPose?.initialized
+        ? Number(fusionForPose?.getTrueHeadingDeg?.() ?? 0)
+        : 0;
+      const livePose = fusionForPose?.getCameraPitchRollDeg?.() || { pitchDeg: 0, rollDeg: 0 };
+      const livePitchDeg = Number.isFinite(Number(livePose.pitchDeg)) ? Number(livePose.pitchDeg) : 0;
+      const liveRollDeg = Number.isFinite(Number(livePose.rollDeg)) ? Number(livePose.rollDeg) : 0;
+      const sensorQual = fusionForPose?.getSensorQuality?.({
+        gpsAccuracyM: Number.isFinite(Number(loc.accuracy)) ? Number(loc.accuracy) : null,
+        webxrActive: Boolean(webxrActiveRef?.current)
+      }) || {};
+      const liveDeviceProfile = buildLiveDeviceProfile(sensorQual, livePitchDeg, liveRollDeg);
+      const trackingSource = webxrActiveRef?.current
+        ? 'webxr'
+        : sensorQual.relSource || sensorQual.source || 'compass';
 
       busy = true;
       try {
-        let rawEntry = orbPackCacheRef.current.get(activeParcelId);
+        let rawEntry = orbPackCacheRef.current.get(targetCacheKey);
         if (rawEntry === undefined) {
           const fetched = await api
-            .fetchParcelLandmarkPack(activeParcelId, {
+            .fetchParcelLandmarkPack(isPreMintMode ? 'nearby' : activeParcelId, {
               lat: loc.lat,
               lng: loc.lng,
-              deviceProfile: { isMobile: true }
+              ...(geo7 ? { geohash: geo7 } : {}),
+              deviceProfile: liveDeviceProfile
             })
             .catch(() => null);
           rawEntry = fetched
@@ -1543,8 +1643,12 @@ export function useARPreview({
                 available: Boolean(fetched.available && fetched.anchorPack),
                 anchorPack: fetched.available ? fetched.anchorPack : null,
                 effectivePolicy: fetched.effectivePolicy || null,
-                orbStatus: fetched.orbStatus || (fetched.available ? 'optional' : 'no_pack'),
-                upgradePath: fetched.upgradePath || (fetched.available ? '' : 'first_mobile_scan'),
+                orbStatus:
+                  fetched.orbStatus ||
+                  (isPreMintMode ? 'pre_mint_geohash' : fetched.available ? 'optional' : 'no_pack'),
+                upgradePath:
+                  fetched.upgradePath ||
+                  (isPreMintMode ? 'pre_mint_room_calibration' : fetched.available ? '' : 'first_mobile_scan'),
                 lightingSlots: Array.isArray(fetched.lightingSlots) ? fetched.lightingSlots : [],
                 desiredLightingSlot: fetched.desiredLightingSlot || '',
                 missingLightingSlots: Array.isArray(fetched.missingLightingSlots)
@@ -1555,7 +1659,7 @@ export function useARPreview({
                 needsDiagnosticSample: Boolean(fetched.needsDiagnosticSample)
               }
             : null;
-          orbPackCacheRef.current.set(activeParcelId, rawEntry);
+          orbPackCacheRef.current.set(targetCacheKey, rawEntry);
         }
         if (cancelled) return;
 
@@ -1569,6 +1673,7 @@ export function useARPreview({
         // Apply crowd-calibrated consensus floor height alignment if user hasn't manually overridden it
         const sharedFloorOff = Number(entry.structuralProfile?.consensusFloorOffsetM || 0);
         if (
+          !isPreMintMode &&
           Number.isFinite(sharedFloorOff) &&
           Math.abs(sharedFloorOff) >= 0.05 &&
           Number(entry.structuralProfile?.floorPlaneConfidence || 0) >= 0.25
@@ -1578,7 +1683,9 @@ export function useARPreview({
           );
         }
         setOrbStatus((prev) => {
-          const nextPackStatus = entry.orbStatus || (entry.available ? 'optional' : 'no_pack');
+          const nextPackStatus =
+            entry.orbStatus ||
+            (isPreMintMode ? 'pre_mint_geohash' : entry.available ? 'optional' : 'no_pack');
           const nextEnvTier = entry.effectivePolicy?.envTier || prev.envTier || '';
           const nextMaxErr = entry.effectivePolicy?.maxReprojErrPx ?? prev.effectiveMaxReprojErrPx ?? null;
           const nextMinInliers = entry.effectivePolicy?.minOrbInliers ?? prev.effectiveMinInliers ?? null;
@@ -1604,12 +1711,14 @@ export function useARPreview({
         });
 
         // Automatic background calibration for packless Browser/Agent lands OR missing complementary lighting slot
-        const targetCalSlot =
-          !entry.available
+        const targetCalSlot = !isPreMintMode
+          ? !entry.available
             ? entry.desiredLightingSlot || 'daylight'
-            : entry.missingLightingSlots[0] || '';
+            : entry.missingLightingSlots[0] || ''
+          : '';
         const attemptKey = targetCalSlot ? `${activeParcelId}:${targetCalSlot}` : '';
         if (
+          !isPreMintMode &&
           user?.id &&
           targetCalSlot &&
           attemptKey &&
@@ -1629,10 +1738,8 @@ export function useARPreview({
             }
           }
           if (buf.size < 3) {
-            const fusion = orientationFusionRef?.current;
-            const headingDeg = Number(fusion?.getTrueHeadingDeg?.() ?? 0);
-            const isTrueNorth = Boolean(fusion?.trueNorthLocked);
-            const yawNorm = (((headingDeg + 180) % 360) + 360) % 360 - 180;
+            const isTrueNorth = Boolean(fusionForPose?.trueNorthLocked);
+            const yawNorm = (((liveYawForStruct + 180) % 360) + 360) % 360 - 180;
             const slotBucket =
               !buf.has('center') && Math.abs(yawNorm) <= 18
                 ? 'center'
@@ -1643,8 +1750,8 @@ export function useARPreview({
                     : `view-${buf.size}`;
             const kf = await orbTrackerRef.current
               ?.extractKeyframeFeatures(videoRef.current, {
-                yawDeg: headingDeg,
-                pitchDeg: 0,
+                yawDeg: liveYawForStruct,
+                pitchDeg: livePitchDeg,
                 headingFrame: isTrueNorth ? 'true-north' : 'relative',
                 solarRegime: entry.effectivePolicy?.solarRegime || ''
               })
@@ -1666,7 +1773,7 @@ export function useARPreview({
                 lng: loc.lng,
                 keyframes: candidateKfs,
                 allowInitialClaim: true,
-                deviceProfile: { isMobile: true }
+                deviceProfile: liveDeviceProfile
               })
               .then((saved) => {
                 if (saved?.ok && !cancelled) {
@@ -1685,11 +1792,8 @@ export function useARPreview({
           }
         }
 
-        const fusionForPose = orientationFusionRef?.current;
-        const liveYawForStruct = fusionForPose?.initialized ? fusionForPose.getTrueHeadingDeg() : 0;
-
         let match = null;
-        if (entry.anchorPack && !cancelled) {
+        if (!isPreMintMode && entry.anchorPack && !cancelled) {
           const effectiveMaxErr = Number(
             entry.effectivePolicy?.maxReprojErrPx || ORB_DEFAULT_MAX_REPROJ_ERR_PX
           );
@@ -1699,17 +1803,40 @@ export function useARPreview({
             {
               maxReprojErr: effectiveMaxErr,
               yawDeg: liveYawForStruct,
-              pitchDeg: 0
+              pitchDeg: livePitchDeg
             }
           );
         }
         if (cancelled) return;
 
-        // Evaluate structural room corner + floor angle reuse against crowd-fused profile
-        const liveStruct =
+        // Evaluate structural room corner + floor angle reuse against crowd-fused profile.
+        // In pre-mint geohash spaces (no anchorPack yet), harvest one fresh keyframe if needed.
+        let liveStruct =
           match?.liveStructural ||
           Array.from(orbKeyframesRef.current?.values?.() || []).find((k) => k?.structural)?.structural ||
           null;
+        if (
+          !liveStruct &&
+          isPreMintMode &&
+          !recursiveContribSentRef.current.has(targetCacheKey) &&
+          Date.now() - preMintStructExtractAtRef.current >= 2500
+        ) {
+          preMintStructExtractAtRef.current = Date.now();
+          const kf = await orbTrackerRef.current
+            ?.extractKeyframeFeatures(videoRef.current, {
+              yawDeg: liveYawForStruct,
+              pitchDeg: livePitchDeg,
+              headingFrame: fusionForPose?.trueNorthLocked ? 'true-north' : 'relative'
+            })
+            .catch(() => null);
+          if (!cancelled && kf) {
+            if (kf.features?.length >= 4 && !orbKeyframesRef.current.has('center')) {
+              orbKeyframesRef.current.set('center', kf);
+            }
+            if (kf.structural) liveStruct = kf.structural;
+          }
+        }
+
         const structMatch =
           liveStruct && entry.structuralProfile
             ? matchStructuralGeometry(liveStruct, entry.structuralProfile, {
@@ -1717,12 +1844,12 @@ export function useARPreview({
               })
             : null;
 
-        // Recursive collaborative calibration contribution (runs once per parcel per session
-        // even when a pack already exists, so concurrent/returning visitors continuously improve
+        // Recursive collaborative calibration contribution (runs once per parcel OR per
+        // pre-mint GEO:<geohash7> room per session so concurrent/returning visitors improve
         // multi-angle ORB anchors, recurring room corners, floor angles & diagnostic samples).
         if (
           user?.id &&
-          !recursiveContribSentRef.current.has(activeParcelId) &&
+          !recursiveContribSentRef.current.has(targetCacheKey) &&
           typeof api.contributeParcelCalibration === 'function'
         ) {
           const sessionKfs = Array.from(orbKeyframesRef.current?.values?.() || []).slice(0, 3);
@@ -1732,11 +1859,7 @@ export function useARPreview({
             liveStruct && (liveStruct.cornerCount >= 3 || liveStruct.floorPlaneConfidence >= 0.2)
           );
           if (hasRichSessionKfs || hasStrongMatch || hasRoomStruct) {
-            recursiveContribSentRef.current.add(activeParcelId);
-            const sensorQual = fusionForPose?.getSensorQuality?.() || {};
-            const trackingSource = webxrActiveRef?.current
-              ? 'webxr'
-              : sensorQual.relSource || (sensorQual.hasGyro ? 'devicemotion' : 'compass');
+            recursiveContribSentRef.current.add(targetCacheKey);
             const wantsSample = Boolean(
               shareCalibrationDiagnosticsRef.current &&
                 (entry.needsDiagnosticSample ||
@@ -1756,9 +1879,10 @@ export function useARPreview({
                 : null;
 
             api
-              .contributeParcelCalibration(activeParcelId, {
+              .contributeParcelCalibration(isPreMintMode ? 'nearby' : activeParcelId, {
                 lat: loc.lat,
                 lng: loc.lng,
+                ...(geo7 ? { geohash: geo7 } : {}),
                 keyframes: sessionKfs,
                 structural: liveStruct,
                 sessionMetrics: {
@@ -1772,7 +1896,14 @@ export function useARPreview({
                   lockDurationMs,
                   magneticInterference: Boolean(sensorQual.magneticInterference),
                   webxrActive: Boolean(webxrActiveRef?.current),
-                  floorOffsetMeters: Number(manualFloorOffsetsRef.current?.[activeParcelId] || 0) || null
+                  cameraPitchDeg: livePitchDeg,
+                  cameraRollDeg: liveRollDeg,
+                  cameraFovDeg: liveDeviceProfile.cameraFovDeg,
+                  sensorQuality: liveDeviceProfile.sensorQuality,
+                  floorOffsetMeters:
+                    !isPreMintMode
+                      ? Number(manualFloorOffsetsRef.current?.[activeParcelId] || 0) || null
+                      : null
                 },
                 ...(capturedSample?.imageDataUrl
                   ? {
@@ -1786,19 +1917,22 @@ export function useARPreview({
                             ? 'multi_angle_refinement'
                             : 'calibration_lock',
                         yawDeg: liveYawForStruct,
-                        pitchDeg: 0,
+                        pitchDeg: livePitchDeg,
+                        rollDeg: liveRollDeg,
+                        cameraFovDeg: liveDeviceProfile.cameraFovDeg,
+                        deviceSummary: liveDeviceProfile.deviceSummary,
                         structural: liveStruct
                       }
                     }
                   : {}),
-                deviceProfile: { isMobile: true }
+                deviceProfile: liveDeviceProfile
               })
               .then((res) => {
                 if (!cancelled && res?.ok && res?.accepted) {
-                  if (res.promotedKeyframes > 0) {
-                    orbPackCacheRef.current.delete(activeParcelId);
+                  if (!isPreMintMode && res.promotedKeyframes > 0) {
+                    orbPackCacheRef.current.delete(targetCacheKey);
                   } else if (res.structuralProfile && rawEntry && typeof rawEntry === 'object') {
-                    orbPackCacheRef.current.set(activeParcelId, {
+                    orbPackCacheRef.current.set(targetCacheKey, {
                       ...rawEntry,
                       structuralProfile: res.structuralProfile,
                       needsDiagnosticSample: false
@@ -1812,6 +1946,68 @@ export function useARPreview({
           }
         }
 
+        let residualYawDegForDrift = null;
+        if (match && !cancelled && match.inlierCount >= 4) {
+          latestOrbProofRef.current = {
+            descriptorDigest: match.descriptorDigest,
+            inlierCount: match.inlierCount,
+            reprojectionErrorPx: match.reprojectionErrorPx,
+            poseCorrectionYawRad: match.poseCorrectionYawRad || 0,
+            matchedDescriptors: Array.isArray(match.matchedDescriptors)
+              ? match.matchedDescriptors
+              : []
+          };
+          const liveHeadingDeg = fusionForPose?.initialized ? fusionForPose.getTrueHeadingDeg() : null;
+          const residualYawRad = computeTrueNorthOrbYawErrorRad({
+            match,
+            liveTrueHeadingDeg: liveHeadingDeg,
+            maxCorrectionRad: 0.45
+          });
+          if (residualYawRad !== null) {
+            residualYawDegForDrift = (residualYawRad * 180) / Math.PI;
+            orbHeadingCorrectionRadRef.current = Math.max(
+              -0.45,
+              Math.min(0.45, orbHeadingCorrectionRadRef.current + residualYawRad * 0.25)
+            );
+            if (fusionForPose) {
+              fusionForPose.setOrbYawCorrectionRad(orbHeadingCorrectionRadRef.current);
+            } else if (nearbyGroupRef.current) {
+              nearbyGroupRef.current.rotation.y = orbHeadingCorrectionRadRef.current;
+            }
+          }
+        }
+
+        // Post-lock tracking drift & relocalization telemetry (active once calibrated or matched)
+        if (user?.id && (calibrationReadyRef.current || (match && match.inlierCount >= 4))) {
+          lastTickContext = {
+            parcelIdForApi: isPreMintMode ? 'nearby' : activeParcelId,
+            cacheKey: targetCacheKey,
+            geohash7: geo7,
+            loc: { lat: loc.lat, lng: loc.lng, accuracy: loc.accuracy },
+            sensorQual,
+            pitchDeg: livePitchDeg,
+            rollDeg: liveRollDeg
+          };
+          driftTracker?.recordSample?.({
+            locationKey: targetCacheKey,
+            nowMs: Date.now(),
+            orbYawCorrectionRad: orbHeadingCorrectionRadRef.current,
+            rawOrbResidualDeg: residualYawDegForDrift,
+            reprojErrPx:
+              match && match.inlierCount > 0 && Number.isFinite(Number(match.reprojectionErrorPx))
+                ? match.reprojectionErrorPx
+                : null,
+            magneticInterference: Boolean(sensorQual.magneticInterference),
+            cameraPitchDeg: livePitchDeg,
+            cameraRollDeg: liveRollDeg,
+            trackingSource
+          });
+          flushDriftReportIfReady({
+            ...lastTickContext,
+            minElapsedSec: 30
+          });
+        }
+
         if (!match || cancelled) {
           if (liveStruct || structMatch) {
             setOrbStatus((prev) => ({
@@ -1823,35 +2019,6 @@ export function useARPreview({
             }));
           }
           return;
-        }
-        if (match.inlierCount >= 4) {
-          latestOrbProofRef.current = {
-            descriptorDigest: match.descriptorDigest,
-            inlierCount: match.inlierCount,
-            reprojectionErrorPx: match.reprojectionErrorPx,
-            poseCorrectionYawRad: match.poseCorrectionYawRad || 0,
-            matchedDescriptors: Array.isArray(match.matchedDescriptors)
-              ? match.matchedDescriptors
-              : []
-          };
-          const fusion = orientationFusionRef?.current;
-          const liveHeadingDeg = fusion?.initialized ? fusion.getTrueHeadingDeg() : null;
-          const residualYawRad = computeTrueNorthOrbYawErrorRad({
-            match,
-            liveTrueHeadingDeg: liveHeadingDeg,
-            maxCorrectionRad: 0.45
-          });
-          if (residualYawRad !== null) {
-            orbHeadingCorrectionRadRef.current = Math.max(
-              -0.45,
-              Math.min(0.45, orbHeadingCorrectionRadRef.current + residualYawRad * 0.25)
-            );
-            if (fusion) {
-              fusion.setOrbYawCorrectionRad(orbHeadingCorrectionRadRef.current);
-            } else if (nearbyGroupRef.current) {
-              nearbyGroupRef.current.rotation.y = orbHeadingCorrectionRadRef.current;
-            }
-          }
         }
         // Phase 2 Visual ORB Scale-Lock on approach: locks smooth land growth to live
         // camera landmarks when GPS stalls (>= 3s) or experiences multipath interference.
@@ -1894,10 +2061,18 @@ export function useARPreview({
     return () => {
       cancelled = true;
       clearInterval(timer);
+      // Flush any unsent post-lock drift window (>= 15s) when leaving the session
+      if (lastTickContext && user?.id && driftTracker?.getLocationKey?.() === lastTickContext.cacheKey) {
+        flushDriftReportIfReady({
+          ...lastTickContext,
+          minElapsedSec: 15
+        });
+      }
     };
   }, [
     arSelectedLandId,
     arTargetedSculpture?.sculpture,
+    calibrationReady,
     cameraReady,
     focusedLandId,
     hasVisibleNearbyLand,
@@ -1940,9 +2115,13 @@ export function useARPreview({
     }
     if (nearbyGroupRef.current) nearbyGroupRef.current.rotation.y = 0;
     if (videoRef.current?.readyState >= 2) {
+      const fusion = orientationFusionRef?.current;
+      const liveHeading = fusion?.initialized ? fusion.getTrueHeadingDeg() : 0;
+      const livePose = fusion?.getCameraPitchRollDeg?.() || { pitchDeg: 0 };
       const kf = await orbTrackerRef.current?.extractKeyframeFeatures(videoRef.current, {
-        yawDeg: 0,
-        pitchDeg: 0
+        yawDeg: liveHeading,
+        pitchDeg: Number.isFinite(Number(livePose.pitchDeg)) ? Number(livePose.pitchDeg) : 0,
+        headingFrame: fusion?.trueNorthLocked ? 'true-north' : 'relative'
       });
       if (kf?.features?.length) {
         orbKeyframesRef.current.set('center', kf);

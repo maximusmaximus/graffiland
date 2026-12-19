@@ -1,5 +1,5 @@
 import { haversineMeters, looksMobileRequest } from './chatPolicy.mjs';
-import { computeSolarPosition, decodeGeohashBounds } from '../server/services/pol.mjs';
+import { computeSolarPosition, decodeGeohashBounds, encodeGeohash } from '../server/services/pol.mjs';
 import { seedEnvironmentTierForCoords } from './geocodeService.mjs';
 
 export const LANDMARK_FETCH_MAX_DISTANCE_M = 65;
@@ -991,11 +991,66 @@ export async function saveParcelLandmarkAnchor(
   };
 }
 
+function formatSpatialRowForLandmarkFetch(spatialRow, fallbackLocationKey, inheritedFromGeohash = '') {
+  if (!spatialRow) {
+    return { structuralProfile: null, calibrationStats: null, needsDiagnosticSample: true };
+  }
+  let consensusCorners = [];
+  try {
+    const parsedCorners = JSON.parse(spatialRow.consensus_corners_json || '[]');
+    if (Array.isArray(parsedCorners)) consensusCorners = parsedCorners;
+  } catch {
+    consensusCorners = [];
+  }
+  const structuralProfile = {
+    locationKey: spatialRow.location_key || fallbackLocationKey,
+    parcelId: spatialRow.parcel_id || '',
+    geohash: spatialRow.geohash || '',
+    sceneKind: spatialRow.scene_kind || 'unknown',
+    indoorLikelihood: Number(spatialRow.indoor_likelihood || 0),
+    cornerCount: Number(spatialRow.corner_count || consensusCorners.length || 0),
+    consensusCorners,
+    floorAngleDeg:
+      spatialRow.floor_angle_deg === null || spatialRow.floor_angle_deg === undefined
+        ? null
+        : Number(spatialRow.floor_angle_deg),
+    floorHorizonV:
+      spatialRow.floor_horizon_v === null || spatialRow.floor_horizon_v === undefined
+        ? null
+        : Number(spatialRow.floor_horizon_v),
+    floorPlaneConfidence: Number(spatialRow.floor_plane_confidence || 0),
+    consensusFloorOffsetM: Number(spatialRow.consensus_floor_offset_m || 0),
+    verticalEdgeStrength: Number(spatialRow.vertical_edge_strength || 0),
+    cameraRollResidualDeg: Number(spatialRow.camera_roll_residual_deg || 0),
+    currentQualityScore: Number(spatialRow.current_quality_score || 0),
+    initialQualityScore: Number(spatialRow.initial_quality_score || 0),
+    qualityDelta: Number(spatialRow.quality_delta || 0),
+    uniqueContributorsCount: Number(spatialRow.unique_contributors_count || 0),
+    recursiveUpdatesCount: Number(spatialRow.recursive_updates_count || 0),
+    sampleImageCount: Number(spatialRow.sample_image_count || 0),
+    ...(inheritedFromGeohash ? { inheritedFromGeohash } : {})
+  };
+  const calibrationStats = {
+    uniqueContributorsCount: structuralProfile.uniqueContributorsCount,
+    recursiveUpdatesCount: structuralProfile.recursiveUpdatesCount,
+    currentQualityScore: structuralProfile.currentQualityScore,
+    qualityDelta: structuralProfile.qualityDelta,
+    cornerCount: structuralProfile.cornerCount,
+    floorAngleDeg: structuralProfile.floorAngleDeg,
+    floorPlaneConfidence: structuralProfile.floorPlaneConfidence,
+    avgYawDriftDegPerMin: Number(spatialRow.avg_yaw_drift_deg_per_min || 0),
+    driftReportsCount: Number(spatialRow.drift_reports_count || 0),
+    sampleImageCount: structuralProfile.sampleImageCount
+  };
+  const needsDiagnosticSample =
+    structuralProfile.sampleImageCount < 6 || structuralProfile.currentQualityScore < 0.72;
+  return { structuralProfile, calibrationStats, needsDiagnosticSample };
+}
+
 /**
  * Gates ORB landmark pack retrieval strictly to mobile devices physically near/inside the parcel (<= 65m)
  * so remote scrapers cannot synthesize AR relocalization spoofs off-site.
- */
-/**
+ *
  * @param {any} db
  * @param {{ parcelId: string, body?: Record<string, any>, userAgent?: string }} opts
  */
@@ -1016,7 +1071,48 @@ export async function fetchParcelLandmarkAnchor(
     throw new LandmarkServiceError('Live GPS coordinates (lat, lng) are required.', 403);
   }
 
-  const [row, policy, spatialRow] = await Promise.all([
+  const rawGeo = String(body?.geohash || '').trim().toLowerCase();
+  const geo7 = (
+    cleanId.startsWith('GEO:')
+      ? cleanId.slice(4).toLowerCase()
+      : rawGeo || encodeGeohash(lat, lng, 7)
+  ).slice(0, 7);
+  const geoLocationKey = geo7 ? `GEO:${geo7.toUpperCase()}` : '';
+
+  // Pre-mint geohash-level spatial calibration fetch (no parcel minted here yet)
+  if (!cleanId || cleanId === 'NEARBY' || cleanId.startsWith('GEO:')) {
+    const spatialRow = geoLocationKey
+      ? await db
+          .get('SELECT * FROM parcel_spatial_calibrations WHERE location_key = ? LIMIT 1', [
+            geoLocationKey
+          ])
+          .catch(() => null)
+      : null;
+    const { structuralProfile, calibrationStats, needsDiagnosticSample } =
+      formatSpatialRowForLandmarkFetch(spatialRow, geoLocationKey);
+    const solar = computeSolarPosition(lat, lng, new Date());
+    const desiredSlot = normalizeLightingSlot('', solar.regime);
+    return {
+      available: false,
+      parcelId: '',
+      locationKey: geoLocationKey,
+      locationScope: 'pre_mint_geohash',
+      geohash: geo7,
+      anchorPack: null,
+      structuralProfile,
+      calibrationStats,
+      needsDiagnosticSample,
+      orbStatus: 'pre_mint_geohash',
+      upgradePath: 'pre_mint_room_calibration',
+      lightingSlots: [],
+      desiredLightingSlot: desiredSlot,
+      missingLightingSlots: [desiredSlot],
+      policy: null,
+      effectivePolicy: null
+    };
+  }
+
+  const [row, policy, directSpatialRow] = await Promise.all([
     db.get('SELECT * FROM parcel_landmark_anchors WHERE parcel_id = ?', [cleanId]),
     getLandSecurityPolicy(db, cleanId),
     db
@@ -1027,57 +1123,22 @@ export async function fetchParcelLandmarkAnchor(
       .catch(() => null)
   ]);
 
-  let structuralProfile = null;
-  let calibrationStats = null;
-  let needsDiagnosticSample = true;
-  if (spatialRow) {
-    let consensusCorners = [];
-    try {
-      const parsedCorners = JSON.parse(spatialRow.consensus_corners_json || '[]');
-      if (Array.isArray(parsedCorners)) consensusCorners = parsedCorners;
-    } catch {
-      consensusCorners = [];
+  let spatialRow = directSpatialRow;
+  let inheritedFromGeohash = '';
+  if (!spatialRow && geoLocationKey) {
+    const geoSpatial = await db
+      .get('SELECT * FROM parcel_spatial_calibrations WHERE location_key = ? LIMIT 1', [
+        geoLocationKey
+      ])
+      .catch(() => null);
+    if (geoSpatial) {
+      spatialRow = geoSpatial;
+      inheritedFromGeohash = geoLocationKey;
     }
-    structuralProfile = {
-      locationKey: spatialRow.location_key || cleanId,
-      parcelId: spatialRow.parcel_id || cleanId,
-      geohash: spatialRow.geohash || '',
-      sceneKind: spatialRow.scene_kind || 'unknown',
-      indoorLikelihood: Number(spatialRow.indoor_likelihood || 0),
-      cornerCount: Number(spatialRow.corner_count || consensusCorners.length || 0),
-      consensusCorners,
-      floorAngleDeg:
-        spatialRow.floor_angle_deg === null || spatialRow.floor_angle_deg === undefined
-          ? null
-          : Number(spatialRow.floor_angle_deg),
-      floorHorizonV:
-        spatialRow.floor_horizon_v === null || spatialRow.floor_horizon_v === undefined
-          ? null
-          : Number(spatialRow.floor_horizon_v),
-      floorPlaneConfidence: Number(spatialRow.floor_plane_confidence || 0),
-      consensusFloorOffsetM: Number(spatialRow.consensus_floor_offset_m || 0),
-      verticalEdgeStrength: Number(spatialRow.vertical_edge_strength || 0),
-      cameraRollResidualDeg: Number(spatialRow.camera_roll_residual_deg || 0),
-      currentQualityScore: Number(spatialRow.current_quality_score || 0),
-      initialQualityScore: Number(spatialRow.initial_quality_score || 0),
-      qualityDelta: Number(spatialRow.quality_delta || 0),
-      uniqueContributorsCount: Number(spatialRow.unique_contributors_count || 0),
-      recursiveUpdatesCount: Number(spatialRow.recursive_updates_count || 0),
-      sampleImageCount: Number(spatialRow.sample_image_count || 0)
-    };
-    calibrationStats = {
-      uniqueContributorsCount: structuralProfile.uniqueContributorsCount,
-      recursiveUpdatesCount: structuralProfile.recursiveUpdatesCount,
-      currentQualityScore: structuralProfile.currentQualityScore,
-      qualityDelta: structuralProfile.qualityDelta,
-      cornerCount: structuralProfile.cornerCount,
-      floorAngleDeg: structuralProfile.floorAngleDeg,
-      floorPlaneConfidence: structuralProfile.floorPlaneConfidence,
-      sampleImageCount: structuralProfile.sampleImageCount
-    };
-    needsDiagnosticSample =
-      structuralProfile.sampleImageCount < 6 || structuralProfile.currentQualityScore < 0.72;
   }
+
+  const { structuralProfile, calibrationStats, needsDiagnosticSample } =
+    formatSpatialRowForLandmarkFetch(spatialRow, cleanId, inheritedFromGeohash);
 
   const solar = getSolarRegimeForParcel({ lat, lng, parcelId: cleanId });
   const desiredSlot = normalizeLightingSlot('', solar.regime);

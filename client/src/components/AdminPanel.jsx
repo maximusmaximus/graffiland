@@ -434,6 +434,17 @@ export default function AdminPanel({
                 {metrics.calibrationOverview.summary?.sampleImages ?? 0}
               </div>
             </div>
+            <div style={{ padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>Drift / Pre-Mint</div>
+              <div className="mono" style={{ fontWeight: 700 }}>
+                {Number(metrics.calibrationOverview.summary?.totalDriftReports || 0) > 0
+                  ? `${metrics.calibrationOverview.summary?.avgYawDriftDegPerMin ?? 0}°/m`
+                  : '—'}{' '}
+                <span style={{ color: 'var(--muted)', fontSize: 10.5 }}>
+                  · {metrics.calibrationOverview.summary?.preMintLocations ?? 0} pre-mint
+                </span>
+              </div>
+            </div>
           </div>
 
           {metrics.calibrationOverview.topLocations?.length > 0 ? (
@@ -445,6 +456,9 @@ export default function AdminPanel({
                 const startPct = Math.round(Number(loc.initialQualityScore || 0) * 100);
                 const curPct = Math.round(Number(loc.currentQualityScore || 0) * 100);
                 const gainPct = Math.round(Number(loc.qualityDelta || 0) * 100);
+                const isPreMint =
+                  loc.locationScope === 'pre_mint_geohash' ||
+                  (!loc.parcelId && String(loc.locationKey || '').startsWith('GEO:'));
                 return (
                   <div
                     key={loc.locationKey}
@@ -465,6 +479,11 @@ export default function AdminPanel({
                       <span className="badge mono" style={{ fontSize: 10 }}>
                         {String(loc.sceneKind || 'unknown').replace(/_/g, ' ')}
                       </span>
+                      {isPreMint && (
+                        <span className="badge mono" style={{ fontSize: 10, marginLeft: 4 }}>
+                          Pre-Mint
+                        </span>
+                      )}
                       <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
                         {loc.uniqueContributorsCount} users · {loc.recursiveUpdatesCount} updates ·{' '}
                         {loc.cornerCount} corners
@@ -477,6 +496,9 @@ export default function AdminPanel({
                       </span>
                       {loc.avgReprojErrPx > 0 && (
                         <span className="badge mono">{loc.avgReprojErrPx}px</span>
+                      )}
+                      {loc.driftReportsCount > 0 && (
+                        <span className="badge mono">{loc.avgYawDriftDegPerMin}°/m</span>
                       )}
                       <span className="badge mono">{loc.sampleImageCount} img</span>
                     </div>

@@ -1838,6 +1838,13 @@ CREATE TABLE IF NOT EXISTS parcel_spatial_calibrations (
   interference_events_count INTEGER NOT NULL DEFAULT 0,
   sample_image_count INTEGER NOT NULL DEFAULT 0,
   quality_history_json TEXT NOT NULL DEFAULT '[]',
+  avg_yaw_drift_deg_per_min REAL NOT NULL DEFAULT 0,
+  max_yaw_drift_deg_per_min REAL NOT NULL DEFAULT 0,
+  drift_reports_count INTEGER NOT NULL DEFAULT 0,
+  relocalizations_total INTEGER NOT NULL DEFAULT 0,
+  tracking_losses_total INTEGER NOT NULL DEFAULT 0,
+  avg_session_stable_sec REAL NOT NULL DEFAULT 0,
+  device_profiles_json TEXT NOT NULL DEFAULT '{}',
   first_calibrated_at TEXT NOT NULL,
   last_updated_at TEXT NOT NULL
 );
@@ -1878,6 +1885,13 @@ CREATE TABLE IF NOT EXISTS calibration_contributions (
   gps_accuracy_m REAL,
   magnetic_interference INTEGER NOT NULL DEFAULT 0,
   webxr_active INTEGER NOT NULL DEFAULT 0,
+  camera_pitch_deg REAL,
+  camera_roll_deg REAL,
+  camera_fov_deg REAL,
+  device_os TEXT NOT NULL DEFAULT '',
+  device_browser TEXT NOT NULL DEFAULT '',
+  device_model_hint TEXT NOT NULL DEFAULT '',
+  sensor_capabilities_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
 
@@ -1911,6 +1925,9 @@ CREATE TABLE IF NOT EXISTS calibration_diagnostic_samples (
   gps_accuracy_m REAL,
   yaw_deg REAL,
   pitch_deg REAL,
+  roll_deg REAL,
+  camera_fov_deg REAL,
+  device_summary TEXT NOT NULL DEFAULT '',
   reproj_err_px REAL,
   inlier_count INTEGER NOT NULL DEFAULT 0,
   quality_score REAL NOT NULL DEFAULT 0,
@@ -1923,6 +1940,37 @@ CREATE INDEX IF NOT EXISTS idx_calibration_samples_loc
 
 CREATE INDEX IF NOT EXISTS idx_calibration_samples_parcel
   ON calibration_diagnostic_samples (parcel_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS calibration_drift_reports (
+  id TEXT PRIMARY KEY,
+  location_key TEXT NOT NULL,
+  parcel_id TEXT NOT NULL DEFAULT '',
+  geohash TEXT NOT NULL DEFAULT '',
+  user_sub TEXT NOT NULL DEFAULT '',
+  actor_label TEXT NOT NULL DEFAULT '',
+  tracking_source TEXT NOT NULL DEFAULT '',
+  webxr_active INTEGER NOT NULL DEFAULT 0,
+  elapsed_sec REAL NOT NULL DEFAULT 0,
+  yaw_drift_deg_per_min REAL NOT NULL DEFAULT 0,
+  max_yaw_step_deg REAL NOT NULL DEFAULT 0,
+  orb_correction_deg REAL NOT NULL DEFAULT 0,
+  relocalization_count INTEGER NOT NULL DEFAULT 0,
+  tracking_loss_count INTEGER NOT NULL DEFAULT 0,
+  interference_count INTEGER NOT NULL DEFAULT 0,
+  avg_reproj_err_px REAL,
+  camera_pitch_deg REAL,
+  camera_roll_deg REAL,
+  device_os TEXT NOT NULL DEFAULT '',
+  device_browser TEXT NOT NULL DEFAULT '',
+  device_summary TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_calibration_drift_loc
+  ON calibration_drift_reports (location_key, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_calibration_drift_created
+  ON calibration_drift_reports (created_at DESC);
 
 UPDATE users
 SET custom_payout_address = ''
