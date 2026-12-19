@@ -388,6 +388,7 @@ import {
   getAdminCalibrationSampleRecord,
   listAdminCalibrationLocations,
   recordCalibrationDriftReport,
+  resetAdminCalibrationLocation,
   syncSpatialCalibrationFromAnchorSave
 } from '../shared/calibrationIntelligenceService.mjs';
 import {
@@ -4748,31 +4749,77 @@ export function createAppServer(serverOptions = {}) {
 
   app.post(
     '/api/lands/:parcelId/calibration/contribute',
-    requireAuth,
-    handleChatRoute((req) => {
+    handleChatRoute(async (req) => {
+      const user = getAuthUserFromRequest(req);
       const rawPid = String(req.params.parcelId || '').trim();
-      const parcelId = rawPid.toLowerCase() === 'nearby' ? '' : rawPid;
+      const lowerPid = rawPid.toLowerCase();
+      const isPreMintTarget = !rawPid || lowerPid === 'nearby' || lowerPid.startsWith('geo:');
+      const parcelId = lowerPid === 'nearby' ? '' : rawPid;
+      let guestKey = '';
+      if (!user) {
+        if (!isPreMintTarget) {
+          const err = new Error('Google sign-in required.');
+          err.statusCode = 401;
+          throw err;
+        }
+        const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'anon')
+          .split(',')[0]
+          .trim();
+        const guestSid = String(req.body?.guestSessionId || '').trim().slice(0, 48);
+        guestKey = `${clientIp}:${guestSid || 'mobile'}`;
+        await checkRateLimit(chatDb, {
+          scope: 'guest_cal_contribute',
+          key: guestKey,
+          windowSec: 3600,
+          maxRequests: 6
+        });
+      }
       return contributeCollaborativeCalibration(chatDb, {
         parcelId,
-        user: req.user,
-        body: req.body,
+        user,
+        body: user ? req.body : { ...(req.body || {}), diagnosticSample: null },
         userAgent: req.headers['user-agent'] || '',
-        pinJsonFn: (obj, name) => pinJsonDocumentToIpfs(obj, name)
+        allowGuestPreMint: !user && isPreMintTarget,
+        guestKey,
+        pinJsonFn: user ? (obj, name) => pinJsonDocumentToIpfs(obj, name) : null
       });
     })
   );
 
   app.post(
     '/api/lands/:parcelId/calibration/drift',
-    requireAuth,
-    handleChatRoute((req) => {
+    handleChatRoute(async (req) => {
+      const user = getAuthUserFromRequest(req);
       const rawPid = String(req.params.parcelId || '').trim();
-      const parcelId = rawPid.toLowerCase() === 'nearby' ? '' : rawPid;
+      const lowerPid = rawPid.toLowerCase();
+      const isPreMintTarget = !rawPid || lowerPid === 'nearby' || lowerPid.startsWith('geo:');
+      const parcelId = lowerPid === 'nearby' ? '' : rawPid;
+      let guestKey = '';
+      if (!user) {
+        if (!isPreMintTarget) {
+          const err = new Error('Google sign-in required.');
+          err.statusCode = 401;
+          throw err;
+        }
+        const clientIp = String(req.headers['x-forwarded-for'] || req.ip || 'anon')
+          .split(',')[0]
+          .trim();
+        const guestSid = String(req.body?.guestSessionId || '').trim().slice(0, 48);
+        guestKey = `${clientIp}:${guestSid || 'mobile'}`;
+        await checkRateLimit(chatDb, {
+          scope: 'guest_cal_drift',
+          key: guestKey,
+          windowSec: 3600,
+          maxRequests: 12
+        });
+      }
       return recordCalibrationDriftReport(chatDb, {
         parcelId,
-        user: req.user,
+        user,
         body: req.body,
-        userAgent: req.headers['user-agent'] || ''
+        userAgent: req.headers['user-agent'] || '',
+        allowGuestPreMint: !user && isPreMintTarget,
+        guestKey
       });
     })
   );
@@ -5727,6 +5774,18 @@ export function createAppServer(serverOptions = {}) {
       res.json(detail);
     } catch (err) {
       res.status(500).json({ error: err.message || 'Could not load calibration location detail' });
+    }
+  });
+
+  app.post('/api/admin/v2/calibration/locations/:locationKey/reset', requireAdmin, async (req, res) => {
+    try {
+      const out = await resetAdminCalibrationLocation(chatDb, req.params.locationKey, {
+        clearParcelAnchorPack: req.body?.clearParcelAnchorPack !== false
+      });
+      if (!out.reset) return res.status(404).json({ error: out.error || 'Not found' });
+      res.json(out);
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Could not reset calibration location baseline' });
     }
   });
 

@@ -18523,6 +18523,58 @@ button.profile-stat-box.is-interactive.is-active-tab .profile-stat-lbl {
   text-overflow: ellipsis;
 }
 
+.ar-floating-drift-relock {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100vw - 24px);
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(8, 12, 24, 0.88);
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.ar-drift-relock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22d3ee;
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.85);
+  flex-shrink: 0;
+}
+
+.ar-drift-relock-copy {
+  font-size: 11px;
+  font-weight: 700;
+  color: #cffafe;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ar-drift-relock-btn {
+  border: 1px solid rgba(34, 211, 238, 0.52);
+  background: rgba(34, 211, 238, 0.16);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ar-drift-relock-btn:active {
+  transform: scale(0.95);
+}
+
 .vehicle-ar-bottom-dock {
   position: fixed;
   right: calc(env(safe-area-inset-right, 0px) + 18px);

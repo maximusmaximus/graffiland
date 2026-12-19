@@ -141,6 +141,7 @@ import {
   getAdminCalibrationSampleRecord,
   listAdminCalibrationLocations,
   recordCalibrationDriftReport,
+  resetAdminCalibrationLocation,
   syncSpatialCalibrationFromAnchorSave
 } from '../../shared/calibrationIntelligenceService.mjs';
 import {
@@ -7710,19 +7711,40 @@ export default {
     const landCalContributeMatch = pathname.match(/^\/api\/lands\/([^/]+)\/calibration\/contribute$/);
     if (landCalContributeMatch && request.method === 'POST') {
       const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
         const body = await request.json().catch(() => ({}));
         const rawPid = decodeURIComponent(landCalContributeMatch[1]);
-        const parcelId = rawPid.toLowerCase() === 'nearby' ? '' : rawPid;
+        const lowerPid = rawPid.toLowerCase();
+        const isPreMintTarget = !rawPid || lowerPid === 'nearby' || lowerPid.startsWith('geo:');
+        const parcelId = lowerPid === 'nearby' ? '' : rawPid;
+        let guestKey = '';
+        if (!user) {
+          if (!isPreMintTarget) {
+            return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+          }
+          const clientIp =
+            request.headers.get('CF-Connecting-IP') ||
+            String(request.headers.get('X-Forwarded-For') || '').split(',')[0].trim() ||
+            'anon';
+          const guestSid = String(body?.guestSessionId || '').trim().slice(0, 48);
+          guestKey = `${clientIp}:${guestSid || 'mobile'}`;
+          await checkRateLimit(d1Adapter, {
+            scope: 'guest_cal_contribute',
+            key: guestKey,
+            windowSec: 3600,
+            maxRequests: 6
+          });
+        }
         const out = await contributeCollaborativeCalibration(d1Adapter, {
           parcelId,
           user,
-          body,
+          body: user ? body : { ...body, diagnosticSample: null },
           userAgent: request.headers.get('User-Agent') || '',
-          storeSampleImageFn: (opts) => putCalibrationSampleImageToMedia(env, opts),
+          allowGuestPreMint: !user && isPreMintTarget,
+          guestKey,
+          storeSampleImageFn: user ? (opts) => putCalibrationSampleImageToMedia(env, opts) : null,
           deleteSampleImageFn: (key) => deleteCalibrationSampleImageFromMedia(env, key),
-          pinJsonFn: makeWorkerPinJsonHook()
+          pinJsonFn: user ? makeWorkerPinJsonHook() : null
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
@@ -7737,16 +7759,37 @@ export default {
     const landCalDriftMatch = pathname.match(/^\/api\/lands\/([^/]+)\/calibration\/drift$/);
     if (landCalDriftMatch && request.method === 'POST') {
       const user = await getAuthUser(request, env, cfg);
-      if (!user) return jsonResponse({ error: 'Google sign-in required' }, 401, request);
       try {
         const body = await request.json().catch(() => ({}));
         const rawPid = decodeURIComponent(landCalDriftMatch[1]);
-        const parcelId = rawPid.toLowerCase() === 'nearby' ? '' : rawPid;
+        const lowerPid = rawPid.toLowerCase();
+        const isPreMintTarget = !rawPid || lowerPid === 'nearby' || lowerPid.startsWith('geo:');
+        const parcelId = lowerPid === 'nearby' ? '' : rawPid;
+        let guestKey = '';
+        if (!user) {
+          if (!isPreMintTarget) {
+            return jsonResponse({ error: 'Google sign-in required' }, 401, request);
+          }
+          const clientIp =
+            request.headers.get('CF-Connecting-IP') ||
+            String(request.headers.get('X-Forwarded-For') || '').split(',')[0].trim() ||
+            'anon';
+          const guestSid = String(body?.guestSessionId || '').trim().slice(0, 48);
+          guestKey = `${clientIp}:${guestSid || 'mobile'}`;
+          await checkRateLimit(d1Adapter, {
+            scope: 'guest_cal_drift',
+            key: guestKey,
+            windowSec: 3600,
+            maxRequests: 12
+          });
+        }
         const out = await recordCalibrationDriftReport(d1Adapter, {
           parcelId,
           user,
           body,
-          userAgent: request.headers.get('User-Agent') || ''
+          userAgent: request.headers.get('User-Agent') || '',
+          allowGuestPreMint: !user && isPreMintTarget,
+          guestKey
         });
         return jsonResponse(out, 200, request);
       } catch (err) {
@@ -9851,6 +9894,35 @@ export default {
         );
         if (!detail) return jsonResponse({ error: 'Calibration location not found' }, 404, request);
         return jsonResponse(scrubForbiddenAdminFields(detail), 200, request);
+      }
+
+      const adminCalLocResetMatch = pathname.match(
+        /^\/api\/admin\/v2\/calibration\/locations\/([^/]+)\/reset$/
+      );
+      if (adminCalLocResetMatch && request.method === 'POST') {
+        const adm = await requireAdminRequest('admin:moderate');
+        if (adm.errorResponse) return adm.errorResponse;
+        const locationKey = decodeURIComponent(adminCalLocResetMatch[1]);
+        const body = await request.json().catch(() => ({}));
+        const out = await resetAdminCalibrationLocation(d1Adapter, locationKey, {
+          deleteSampleImageFn: (key) => deleteCalibrationSampleImageFromMedia(env, key),
+          clearParcelAnchorPack: body?.clearParcelAnchorPack !== false
+        });
+        if (!out.reset) return jsonResponse({ error: out.error || 'Not found' }, 404, request);
+        await logAdminAudit(adm, {
+          action: 'calibration:reset_location',
+          targetType: 'calibration_location',
+          targetId: out.locationKey,
+          meta: {
+            parcelId: out.parcelId,
+            clearedSamples: out.clearedSamples,
+            clearedContributions: out.clearedContributions,
+            clearedDriftReports: out.clearedDriftReports,
+            clearedAnchorPack: out.clearedAnchorPack,
+            reason: String(body?.reason || '').slice(0, 160)
+          }
+        });
+        return jsonResponse(out, 200, request);
       }
 
       const adminCalSampleImgMatch = pathname.match(

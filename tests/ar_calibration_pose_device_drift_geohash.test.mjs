@@ -22,7 +22,8 @@ const {
 const {
   collectCalibrationDeviceProfile,
   createCalibrationDriftTracker,
-  encodeGeohashClient
+  encodeGeohashClient,
+  evaluateDriftRelockPrompt
 } = await import('../client/src/utils/calibrationDeviceProfile.js');
 const { encodeGeohash } = await import('../server/services/pol.mjs');
 const { sanitizeCalibrationDeviceProfile } = await import(
@@ -516,5 +517,205 @@ describe('Calibration v2: real pose, device profile, post-lock drift & pre-mint 
     );
     assert.match(panelSrc, /avgYawDriftDegPerMin/);
     assert.match(panelSrc, /preMintLocations/);
+
+    const mobileStudioSrc = fs.readFileSync(
+      path.resolve('client/src/components/MobileStudio.jsx'),
+      'utf8'
+    );
+    assert.match(mobileStudioSrc, /ar-floating-drift-relock-pill/);
+    assert.match(mobileStudioSrc, /Re-lock Room/);
+    assert.match(portalSrc, /admin-reset-cal-baseline-btn/);
+    assert.match(portalSrc, /admin-confirm-reset-cal-baseline-btn/);
+    assert.match(portalSrc, /resetCalibrationLocation/);
+  });
+
+  test('evaluateDriftRelockPrompt fires on drift spikes or repeated drops and respects snooze & WebXR', () => {
+    const now = 1_700_000_200_000;
+    // Suppressed while calibrating or on WebXR 6-DoF
+    assert.equal(
+      evaluateDriftRelockPrompt(
+        { elapsedSec: 25, yawDriftDegPerMin: 9.5, maxYawStepDeg: 4, trackingLossCount: 0, relocalizationCount: 0 },
+        { calibrationReady: false, webxrActive: false, dismissedAtMs: 0, nowMs: now }
+      ).shouldPrompt,
+      false
+    );
+    assert.equal(
+      evaluateDriftRelockPrompt(
+        { elapsedSec: 25, yawDriftDegPerMin: 9.5, maxYawStepDeg: 4, trackingLossCount: 0, relocalizationCount: 0 },
+        { calibrationReady: true, webxrActive: true, dismissedAtMs: 0, nowMs: now }
+      ).shouldPrompt,
+      false
+    );
+    // Fires on high yaw drift after >= 15s
+    const driftPrompt = evaluateDriftRelockPrompt(
+      { elapsedSec: 20, yawDriftDegPerMin: 7.2, maxYawStepDeg: 4, trackingLossCount: 0, relocalizationCount: 0 },
+      { calibrationReady: true, webxrActive: false, dismissedAtMs: 0, nowMs: now }
+    );
+    assert.equal(driftPrompt.shouldPrompt, true);
+    assert.equal(driftPrompt.reason, 'yaw_drift');
+
+    // Fires on repeated tracking drops even early in session
+    const dropPrompt = evaluateDriftRelockPrompt(
+      { elapsedSec: 8, yawDriftDegPerMin: 1.0, maxYawStepDeg: 2, trackingLossCount: 2, relocalizationCount: 0 },
+      { calibrationReady: true, webxrActive: false, dismissedAtMs: 0, nowMs: now }
+    );
+    assert.equal(dropPrompt.shouldPrompt, true);
+    assert.equal(dropPrompt.reason, 'tracking_drops');
+
+    // Snoozed for 2 minutes after dismiss
+    assert.equal(
+      evaluateDriftRelockPrompt(
+        { elapsedSec: 25, yawDriftDegPerMin: 9.5, maxYawStepDeg: 12, trackingLossCount: 2, relocalizationCount: 3 },
+        { calibrationReady: true, webxrActive: false, dismissedAtMs: now - 30_000, nowMs: now }
+      ).shouldPrompt,
+      false
+    );
+  });
+
+  test('Signed-out mobile guests can contribute rate-limited pre-mint geometry & drift without uploading images or touching minted parcels, and Admin Reset clears stale baseline safely', async () => {
+    const mobileUa =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+    const guestLat = 37.76151;
+    const guestLng = -122.43521;
+    const guestGeo7 = encodeGeohash(guestLat, guestLng, 7);
+    const guestGeoKey = `GEO:${guestGeo7.toUpperCase()}`;
+
+    // 1. Minted parcel STILL rejects signed-out guests with 401
+    const unauthParcelContrib = await apiJson('/api/lands/GLAND-9Q8YYX9/calibration/contribute', {
+      method: 'POST',
+      headers: { 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        lat: guestLat,
+        lng: guestLng,
+        structural: makeRoomStructural(),
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(unauthParcelContrib.status, 401);
+
+    const unauthParcelDrift = await apiJson('/api/lands/GLAND-9Q8YYX9/calibration/drift', {
+      method: 'POST',
+      headers: { 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        lat: guestLat,
+        lng: guestLng,
+        elapsedSec: 35,
+        yawDriftDegPerMin: 5.5,
+        deviceProfile: { isMobile: true }
+      })
+    });
+    assert.equal(unauthParcelDrift.status, 401);
+
+    // 2. Pre-mint `nearby` allows signed-out mobile guest geometry + strips diagnostic image
+    const guestContrib = await apiJson('/api/lands/nearby/calibration/contribute', {
+      method: 'POST',
+      headers: { 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        lat: guestLat,
+        lng: guestLng,
+        geohash: guestGeo7,
+        guestSessionId: 'guest-sid-alpha',
+        structural: makeRoomStructural(),
+        sessionMetrics: {
+          trackingSource: 'ios-compass-fused',
+          cameraPitchDeg: -11.2,
+          cameraRollDeg: 0.9,
+          cameraFovDeg: 65
+        },
+        diagnosticSample: {
+          imageDataUrl: TINY_JPEG_DATA_URL,
+          width: 320,
+          height: 240,
+          structural: makeRoomStructural()
+        },
+        deviceProfile: { isMobile: true, os: 'iOS 18', browser: 'Safari', modelHint: 'iPhone' }
+      })
+    });
+    assert.equal(guestContrib.status, 200, JSON.stringify(guestContrib.body));
+    assert.equal(guestContrib.body.accepted, true);
+    assert.equal(guestContrib.body.locationKey, guestGeoKey);
+    assert.equal(guestContrib.body.sampleSaved, false, 'Guests must NEVER upload diagnostic images');
+
+    // 3. Pre-mint `nearby` allows signed-out mobile guest drift report
+    const guestDrift = await apiJson('/api/lands/nearby/calibration/drift', {
+      method: 'POST',
+      headers: { 'User-Agent': mobileUa },
+      body: JSON.stringify({
+        lat: guestLat,
+        lng: guestLng,
+        geohash: guestGeo7,
+        guestSessionId: 'guest-sid-alpha',
+        elapsedSec: 38,
+        stableSec: 32,
+        yawDriftDegPerMin: 6.4,
+        maxYawStepDeg: 4.1,
+        relocalizationCount: 1,
+        trackingLossCount: 1,
+        deviceProfile: { isMobile: true, os: 'iOS 18', browser: 'Safari' }
+      })
+    });
+    assert.equal(guestDrift.status, 200, JSON.stringify(guestDrift.body));
+    assert.equal(guestDrift.body.locationKey, guestGeoKey);
+    assert.equal(guestDrift.body.avgYawDriftDegPerMin, 6.4);
+
+    // 4. Strict rate limit blocks guest spam past 6/hour with 429
+    let saw429 = false;
+    for (let i = 0; i < 6; i += 1) {
+      const r = await apiJson('/api/lands/nearby/calibration/contribute', {
+        method: 'POST',
+        headers: { 'User-Agent': mobileUa },
+        body: JSON.stringify({
+          lat: guestLat,
+          lng: guestLng,
+          geohash: guestGeo7,
+          guestSessionId: 'guest-sid-alpha',
+          structural: makeRoomStructural(),
+          deviceProfile: { isMobile: true }
+        })
+      });
+      if (r.status === 429) {
+        saw429 = true;
+        break;
+      }
+    }
+    assert.equal(saw429, true, 'Expected 429 rate limit on repeated anonymous guest calibration posts');
+
+    // 5. Admin Portal Reset Room Baseline clears spatial calibration, contributions & drift cleanly
+    const adminAuth = await apiJson('/api/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({
+        devProfile: { email: 'calv2-admin@spray.land', name: 'Cal V2 Admin' }
+      })
+    });
+    const adminToken = adminAuth.body.token;
+
+    // Non-admin rejected
+    const unauthReset = await apiJson(
+      `/api/admin/v2/calibration/locations/${encodeURIComponent(guestGeoKey)}/reset`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+    assert.equal(unauthReset.status, 401);
+
+    // Admin reset succeeds
+    const resetRes = await apiJson(
+      `/api/admin/v2/calibration/locations/${encodeURIComponent(guestGeoKey)}/reset`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ reason: 'Room furniture rearranged' })
+      }
+    );
+    assert.equal(resetRes.status, 200, JSON.stringify(resetRes.body));
+    assert.equal(resetRes.body.reset, true);
+    assert.equal(resetRes.body.locationKey, guestGeoKey);
+    assert.ok(resetRes.body.clearedContributions >= 1);
+    assert.ok(resetRes.body.clearedDriftReports >= 1);
+
+    // Detail now returns 404 until next mobile user visits and rebuilds fresh baseline
+    const afterResetDetail = await apiJson(
+      `/api/admin/v2/calibration/locations/${encodeURIComponent(guestGeoKey)}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    assert.equal(afterResetDetail.status, 404);
   });
 });

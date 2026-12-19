@@ -6448,6 +6448,49 @@ export default function MobileStudio({
             </div>
           )}
 
+        {ar.driftRelockAlert?.shouldPrompt &&
+          !showWebXrInterferencePrompt &&
+          pol.calibrationReady &&
+          pol.calibrationState === 'calibrated' &&
+          !pol.mappingRestartPrompt &&
+          !brush.painting &&
+          !isInteractingWithLand &&
+          !hasFullscreenOverlay &&
+          !catalogSearchOpen &&
+          !drafts.agentOpen &&
+          brush.mode !== 'publish' && (
+            <div
+              className="ar-floating-drift-relock hud-interactive"
+              data-testid="ar-floating-drift-relock-pill"
+              data-drift-reason={ar.driftRelockAlert.reason || 'yaw_drift'}
+              role="status"
+            >
+              <span className="ar-drift-relock-dot" aria-hidden="true" />
+              <span className="ar-drift-relock-copy">
+                {ar.driftRelockAlert.label || 'Tracking drifted slightly'}
+              </span>
+              <button
+                type="button"
+                className="ar-drift-relock-btn"
+                data-testid="ar-floating-drift-relock-btn"
+                onClick={() => {
+                  ar.handleRefreshOrbRescan?.();
+                }}
+              >
+                🔄 Re-lock Room
+              </button>
+              <button
+                type="button"
+                className="ar-interference-webxr-dismiss"
+                data-testid="ar-floating-drift-relock-dismiss"
+                aria-label="Dismiss room re-lock suggestion"
+                onClick={() => ar.dismissDriftRelockAlert?.()}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
         {!hasFullscreenOverlay && ar.selectedLandLoadState?.status === 'loading' && (
           <LandViewLoadingStage
             variant="overlay"

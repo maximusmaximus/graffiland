@@ -65,7 +65,9 @@ import {
 import {
   collectCalibrationDeviceProfile,
   createCalibrationDriftTracker,
-  encodeGeohashClient
+  encodeGeohashClient,
+  evaluateDriftRelockPrompt,
+  getOrCreateGuestCalibrationSessionId
 } from '../utils/calibrationDeviceProfile.js';
 
 const AR_FLOOR_OFFSETS_STORAGE_KEY = 'sprayland_ar_floor_offsets_v1';
@@ -196,6 +198,12 @@ export function useARPreview({
   const driftTrackerRef = useRef(createCalibrationDriftTracker());
   const driftLastSentAtRef = useRef(new Map());
   const preMintStructExtractAtRef = useRef(0);
+  const driftRelockDismissedAtRef = useRef(0);
+  const [driftRelockAlert, setDriftRelockAlert] = useState({
+    shouldPrompt: false,
+    reason: '',
+    label: ''
+  });
   const [sharedFloorOffsetsByParcel, setSharedFloorOffsetsByParcel] = useState({});
   const shareCalibrationDiagnosticsRef = useRef(Boolean(shareCalibrationDiagnostics));
   shareCalibrationDiagnosticsRef.current = Boolean(shareCalibrationDiagnostics);
@@ -209,8 +217,34 @@ export function useARPreview({
   webxrDeclinedRef.current = Boolean(webxrPromptDismissed);
 
   useEffect(() => {
-    driftTrackerRef.current?.recordStateTransition?.(calibrationState, Date.now());
-  }, [calibrationState]);
+    const nowMs = Date.now();
+    driftTrackerRef.current?.recordStateTransition?.(calibrationState, nowMs);
+    if (!calibrationReady) {
+      setDriftRelockAlert((prev) =>
+        prev.shouldPrompt ? { shouldPrompt: false, reason: '', label: '' } : prev
+      );
+      return;
+    }
+    const snap = driftTrackerRef.current?.getLiveSnapshot?.(nowMs);
+    const evalPrompt = evaluateDriftRelockPrompt(snap, {
+      calibrationReady: Boolean(calibrationReady),
+      webxrActive: Boolean(webxrActiveRef?.current),
+      dismissedAtMs: driftRelockDismissedAtRef.current,
+      nowMs
+    });
+    setDriftRelockAlert((prev) =>
+      prev.shouldPrompt === evalPrompt.shouldPrompt &&
+      prev.reason === evalPrompt.reason &&
+      prev.label === evalPrompt.label
+        ? prev
+        : evalPrompt
+    );
+  }, [calibrationState, calibrationReady, webxrActiveRef]);
+
+  const dismissDriftRelockAlert = useCallback(() => {
+    driftRelockDismissedAtRef.current = Date.now();
+    setDriftRelockAlert({ shouldPrompt: false, reason: '', label: '' });
+  }, []);
   const [arModelLoadedTick, setArModelLoadedTick] = useState(0);
   const [visibleOtherItemsCount, setVisibleOtherItemsCount] = useState(0);
   const [manualFloorOffsetsByParcel, setManualFloorOffsetsByParcel] = useState(() =>
@@ -1512,12 +1546,13 @@ export function useARPreview({
 
   // Live off-thread ORB visual landmark relocalization, recursive calibration & post-lock drift loop
   // (runs inside orbWorker.js across ALL camera-open modes — draw, transform, preview,
-  // and land visits — whenever near any land OR when a signed-in user calibrates a pre-mint room).
+  // and land visits — whenever near any land OR when a signed-in or rate-limited guest mobile
+  // user calibrates a pre-mint room).
   useEffect(() => {
     const isCameraOpenMode =
       mode === 'draw' || mode === 'transform' || mode === 'preview' || isArViewOnly;
     const canPreMintCalibrate = Boolean(
-      isCameraOpenMode && user?.id && (calibrationReady || orbKeyframesRef?.current?.size > 0)
+      isCameraOpenMode && (calibrationReady || orbKeyframesRef?.current?.size > 0)
     );
     const shouldRelocalize = Boolean(
       (mode === 'preview' ||
@@ -1558,7 +1593,8 @@ export function useARPreview({
       rollDeg,
       minElapsedSec = 30
     }) => {
-      if (!user?.id || typeof api.reportCalibrationDrift !== 'function') return;
+      const isPreMintDrift = !parcelIdForApi || parcelIdForApi === 'nearby';
+      if ((!user?.id && !isPreMintDrift) || typeof api.reportCalibrationDrift !== 'function') return;
       const nowMs = Date.now();
       const lastSentAt = Number(driftLastSentAtRef.current.get(cacheKey) || 0);
       if (minElapsedSec >= 30 && lastSentAt > 0 && nowMs - lastSentAt < 90_000) return;
@@ -1566,6 +1602,7 @@ export function useARPreview({
       if (!report || report.locationKey !== cacheKey) return;
       driftLastSentAtRef.current.set(cacheKey, nowMs);
       const deviceProfile = buildLiveDeviceProfile(sensorQual, pitchDeg, rollDeg);
+      const guestSessionId = !user?.id ? getOrCreateGuestCalibrationSessionId() : '';
       driftTrackerRef.current?.reset?.(cacheKey, nowMs);
       api
         .reportCalibrationDrift(parcelIdForApi || 'nearby', {
@@ -1573,6 +1610,7 @@ export function useARPreview({
           lat: loc.lat,
           lng: loc.lng,
           geohash: geohash7,
+          ...(guestSessionId ? { guestSessionId } : {}),
           cameraFovDeg: deviceProfile.cameraFovDeg,
           deviceProfile
         })
@@ -1601,7 +1639,8 @@ export function useARPreview({
       const isPreMintMode = !activeParcelId;
       if (
         isPreMintMode &&
-        (!user?.id || (!calibrationReadyRef.current && !(orbKeyframesRef.current?.size > 0)))
+        !calibrationReadyRef.current &&
+        !(orbKeyframesRef.current?.size > 0)
       ) {
         return;
       }
@@ -1844,11 +1883,12 @@ export function useARPreview({
               })
             : null;
 
-        // Recursive collaborative calibration contribution (runs once per parcel OR per
-        // pre-mint GEO:<geohash7> room per session so concurrent/returning visitors improve
-        // multi-angle ORB anchors, recurring room corners, floor angles & diagnostic samples).
+        // Recursive collaborative calibration contribution (runs once per parcel for signed-in
+        // users OR once per pre-mint GEO:<geohash7> room for signed-in & rate-limited guest
+        // mobile sessions; guests never upload diagnostic camera images).
+        const canContributeHere = Boolean(user?.id || isPreMintMode);
         if (
-          user?.id &&
+          canContributeHere &&
           !recursiveContribSentRef.current.has(targetCacheKey) &&
           typeof api.contributeParcelCalibration === 'function'
         ) {
@@ -1861,7 +1901,8 @@ export function useARPreview({
           if (hasRichSessionKfs || hasStrongMatch || hasRoomStruct) {
             recursiveContribSentRef.current.add(targetCacheKey);
             const wantsSample = Boolean(
-              shareCalibrationDiagnosticsRef.current &&
+              user?.id &&
+                shareCalibrationDiagnosticsRef.current &&
                 (entry.needsDiagnosticSample ||
                   sensorQual.magneticInterference ||
                   (match && match.reprojectionErrorPx > 7.5))
@@ -1877,13 +1918,15 @@ export function useARPreview({
               calibrationStartedAtRef.current > 0
                 ? Math.min(90000, Math.max(0, Date.now() - calibrationStartedAtRef.current))
                 : null;
+            const guestSessionId = !user?.id ? getOrCreateGuestCalibrationSessionId() : '';
 
             api
               .contributeParcelCalibration(isPreMintMode ? 'nearby' : activeParcelId, {
                 lat: loc.lat,
                 lng: loc.lng,
                 ...(geo7 ? { geohash: geo7 } : {}),
-                keyframes: sessionKfs,
+                ...(guestSessionId ? { guestSessionId } : {}),
+                keyframes: user?.id ? sessionKfs : [],
                 structural: liveStruct,
                 sessionMetrics: {
                   trackingSource,
@@ -1977,8 +2020,11 @@ export function useARPreview({
           }
         }
 
-        // Post-lock tracking drift & relocalization telemetry (active once calibrated or matched)
-        if (user?.id && (calibrationReadyRef.current || (match && match.inlierCount >= 4))) {
+        // Post-lock tracking drift & relocalization telemetry (active once calibrated or matched;
+        // always monitors live drift for the 1-tap Re-lock Room pill, and sends reports to backend
+        // for signed-in sessions or rate-limited pre-mint guest rooms).
+        if (calibrationReadyRef.current || (match && match.inlierCount >= 4)) {
+          const tickNowMs = Date.now();
           lastTickContext = {
             parcelIdForApi: isPreMintMode ? 'nearby' : activeParcelId,
             cacheKey: targetCacheKey,
@@ -1990,7 +2036,7 @@ export function useARPreview({
           };
           driftTracker?.recordSample?.({
             locationKey: targetCacheKey,
-            nowMs: Date.now(),
+            nowMs: tickNowMs,
             orbYawCorrectionRad: orbHeadingCorrectionRadRef.current,
             rawOrbResidualDeg: residualYawDegForDrift,
             reprojErrPx:
@@ -2002,10 +2048,26 @@ export function useARPreview({
             cameraRollDeg: liveRollDeg,
             trackingSource
           });
-          flushDriftReportIfReady({
-            ...lastTickContext,
-            minElapsedSec: 30
+          const liveDriftSnap = driftTracker?.getLiveSnapshot?.(tickNowMs);
+          const nextPrompt = evaluateDriftRelockPrompt(liveDriftSnap, {
+            calibrationReady: Boolean(calibrationReadyRef.current),
+            webxrActive: Boolean(webxrActiveRef?.current),
+            dismissedAtMs: driftRelockDismissedAtRef.current,
+            nowMs: tickNowMs
           });
+          setDriftRelockAlert((prev) =>
+            prev.shouldPrompt === nextPrompt.shouldPrompt &&
+            prev.reason === nextPrompt.reason &&
+            prev.label === nextPrompt.label
+              ? prev
+              : nextPrompt
+          );
+          if (user?.id || isPreMintMode) {
+            flushDriftReportIfReady({
+              ...lastTickContext,
+              minElapsedSec: 30
+            });
+          }
         }
 
         if (!match || cancelled) {
@@ -2062,7 +2124,11 @@ export function useARPreview({
       cancelled = true;
       clearInterval(timer);
       // Flush any unsent post-lock drift window (>= 15s) when leaving the session
-      if (lastTickContext && user?.id && driftTracker?.getLocationKey?.() === lastTickContext.cacheKey) {
+      if (
+        lastTickContext &&
+        (user?.id || lastTickContext.parcelIdForApi === 'nearby') &&
+        driftTracker?.getLocationKey?.() === lastTickContext.cacheKey
+      ) {
         flushDriftReportIfReady({
           ...lastTickContext,
           minElapsedSec: 15
@@ -2110,6 +2176,8 @@ export function useARPreview({
     }
     orbKeyframesRef.current.clear();
     orbHeadingCorrectionRadRef.current = 0;
+    driftTrackerRef.current?.reset?.(driftTrackerRef.current?.getLocationKey?.() || '', Date.now());
+    setDriftRelockAlert({ shouldPrompt: false, reason: '', label: '' });
     if (orientationFusionRef?.current) {
       orientationFusionRef.current.setOrbYawCorrectionRad(0);
     }
@@ -2330,6 +2398,8 @@ export function useARPreview({
     nearbyLandsSorted: landGroups.nearbyLands,
     displayedMapLands: landGroups.displayedLands,
     landsAutoFallback: landGroups.autoFallbackToAll,
+    driftRelockAlert,
+    dismissDriftRelockAlert,
     handleRefreshOrbRescan
   };
 }
