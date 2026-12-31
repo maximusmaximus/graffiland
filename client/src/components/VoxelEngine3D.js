@@ -293,10 +293,22 @@ export function disposeObject3D(root) {
   };
 
   root.traverse((obj) => {
+    if (
+      typeof obj.userData?._releaseSharedGpuAsset === 'function' &&
+      !obj.userData._sharedGpuReleased
+    ) {
+      obj.userData._sharedGpuReleased = true;
+      try {
+        obj.userData._releaseSharedGpuAsset();
+      } catch {
+        // ignore release hook errors
+      }
+    }
     const geo = obj.geometry;
     if (
       geo &&
       geo !== sharedUnitBoxGeo &&
+      !geo.userData?.__sharedGeometry &&
       !disposedGeos.has(geo) &&
       typeof geo.dispose === 'function'
     ) {

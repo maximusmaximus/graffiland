@@ -13,6 +13,7 @@ import {
 import { formatShortLength } from '../utils/measurementUnits.js';
 import { api, resolveApiUrl } from '../utils/api.js';
 import { MODEL_RENDER_CONTINUITY } from '../utils/modelRenderContinuity.js';
+import { flushTelemetry, trackTelemetryEvent } from '../utils/clientTelemetry.js';
 import { resolveWebGlRendererBudget } from '../utils/mobileGpuBudget.js';
 import {
   enforceCrispTexturesAndShading,
@@ -321,6 +322,10 @@ export default function SculptureViewer3D({
       hasWebglRendererRef.current = false;
       setWebglError(err?.message || 'Error creating WebGL context.');
       setWebglNoticeDismissed(false);
+      trackTelemetryEvent('webgl_context_event', {
+        phase: 'create_failed',
+        surface: 'sculpture_viewer'
+      });
       return undefined;
     }
     hasWebglRendererRef.current = true;
@@ -332,11 +337,20 @@ export default function SculptureViewer3D({
       hasWebglRendererRef.current = false;
       setWebglError('WebGL context lost while viewing 3D model.');
       setWebglNoticeDismissed(false);
+      trackTelemetryEvent('webgl_context_event', {
+        phase: 'lost',
+        surface: 'sculpture_viewer'
+      });
+      flushTelemetry({ useBeacon: true });
     };
     const onWebglContextRestored = () => {
       hasWebglRendererRef.current = true;
       setWebglError('');
       setWebglNoticeDismissed(false);
+      trackTelemetryEvent('webgl_context_event', {
+        phase: 'restored',
+        surface: 'sculpture_viewer'
+      });
     };
     renderer.domElement.addEventListener('webglcontextlost', onWebglContextLost, false);
     renderer.domElement.addEventListener('webglcontextrestored', onWebglContextRestored, false);

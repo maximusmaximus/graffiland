@@ -151,7 +151,7 @@ import {
   extractApprovalLandOutcome,
   mergeApprovedSculptureIntoList
 } from '../utils/approvalNavigation.js';
-import { trackTelemetryEvent } from '../utils/clientTelemetry.js';
+import { encodeCoarseGeohash6, trackTelemetryEvent } from '../utils/clientTelemetry.js';
 import { isPhoneUserAgent } from '../utils/device.js';
 import {
   dismissDriftWarningNotification,
@@ -192,6 +192,13 @@ import {
   scheduleRetryNotification
 } from '../utils/retryReminder.js';
 import { loadCustomModelObject } from '../utils/customModelLoader.js';
+import {
+  detectUnexpectedMobileReloadRecovery,
+  getBrowserNavigationType,
+  readMobileActiveSessionMarker,
+  restorePlacedCatalogItemFromDraft,
+  writeMobileActiveSessionMarker
+} from '../utils/mobileDraftRecovery.js';
 import {
   capturePublishReturnView,
   isCalibrationBlockingDoneButton
@@ -358,7 +365,10 @@ export default function MobileStudio({
   const [catalogSearchOpen, setCatalogSearchOpen] = useState(false);
   const [catalogPlaceBusy, setCatalogPlaceBusy] = useState(false);
   const [catalogPlaceError, setCatalogPlaceError] = useState('');
-  const [placedCatalogItem, setPlacedCatalogItem] = useState(null);
+  const [placedCatalogItem, setPlacedCatalogItem] = useState(() =>
+    restorePlacedCatalogItemFromDraft(initialDraft)
+  );
+  const [arSceneReadyTick, setArSceneReadyTick] = useState(0);
   const [cameraFirstToolsSeen, setCameraFirstToolsSeen] = useState(() =>
     loadBoolPreference(CAMERA_FIRST_TOOLS_SEEN_KEY, false)
   );
@@ -374,7 +384,7 @@ export default function MobileStudio({
   const calibrationPausedRef = useRef(false);
   const placedCatalogItemRef = useRef(null);
   placedCatalogItemRef.current = placedCatalogItem;
-  const placedCatalogPivotRef = useRef(null);
+  const placedCatalogPivotRef = useRef(placedCatalogItem?.pos ? { ...placedCatalogItem.pos } : null);
   const placedCatalogMeshRef = useRef(null);
   const hintTimerRef = useRef(null);
   const sprayBrushGuideSeenRef = useRef(loadBoolPreference(SPRAY_BRUSH_GUIDE_SEEN_KEY, false));
@@ -1023,6 +1033,7 @@ export default function MobileStudio({
         if (loadedObj && draftGroupRef.current) {
           const holder = new THREE.Group();
           holder.name = `catalog-placed-${item.id}`;
+          holder.userData.catalogItemId = item.id;
           holder.add(loadedObj);
           draftGroupRef.current.add(holder);
           placedCatalogMeshRef.current = holder;
@@ -1135,6 +1146,105 @@ export default function MobileStudio({
       dismissCameraFirstTools();
     }
   }, [brush.voxels.length, cameraFirstToolsSeen, dismissCameraFirstTools, placedCatalogItem]);
+
+  // Auto-rehydrate the 3D mesh for a restored placedCatalogItem after an unexpected mobile tab
+  // reload or WebGL context recovery remount so the user's placed 3D object & transform reappear seamlessly.
+  useEffect(() => {
+    if (!placedCatalogItem || !draftGroupRef.current) return undefined;
+    const existing = placedCatalogMeshRef.current;
+    if (
+      existing &&
+      existing.parent === draftGroupRef.current &&
+      existing.userData?.catalogItemId === placedCatalogItem.id
+    ) {
+      syncPlacedCatalogMesh(placedCatalogItem);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const abortCtrl = new AbortController();
+    (async () => {
+      try {
+        const res = await loadCustomModelObject(
+          {
+            id: placedCatalogItem.id,
+            modelGlbUrl: placedCatalogItem.modelUrl,
+            customModel: {
+              format: placedCatalogItem.modelFormat || 'glb',
+              downloadUrl: placedCatalogItem.modelUrl,
+              modelUrl: placedCatalogItem.modelUrl,
+              scale: 1
+            }
+          },
+          resolveApiUrl,
+          { applyCustomScale: false, signal: abortCtrl.signal }
+        );
+        if (cancelled || !res?.object3d || !draftGroupRef.current) {
+          if (res?.object3d) disposeObject3D(res.object3d);
+          return;
+        }
+        const prev = placedCatalogMeshRef.current;
+        if (prev) {
+          if (prev.parent) prev.parent.remove(prev);
+          disposeObject3D(prev);
+        }
+        const holder = new THREE.Group();
+        holder.name = `catalog-placed-${placedCatalogItem.id}`;
+        holder.userData.catalogItemId = placedCatalogItem.id;
+        holder.add(res.object3d);
+        draftGroupRef.current.add(holder);
+        placedCatalogMeshRef.current = holder;
+        syncPlacedCatalogMesh(placedCatalogItemRef.current || placedCatalogItem);
+      } catch {
+        // Non-fatal: metadata & publish flow remain intact even if offline during initial restore
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      try {
+        abortCtrl.abort();
+      } catch {
+        // ignore abort error
+      }
+    };
+  }, [arSceneReadyTick, placedCatalogItem, syncPlacedCatalogMesh]);
+
+  // Detect unexpected mobile tab reload recovery (e.g. iOS Safari WebKit Jetsam OOM reload)
+  // once on mount, notify the user calmly, and emit Admin stability telemetry.
+  const reloadRecoveryCheckedRef = useRef(false);
+  useEffect(() => {
+    if (reloadRecoveryCheckedRef.current) return;
+    reloadRecoveryCheckedRef.current = true;
+    const prevMarker = readMobileActiveSessionMarker();
+    const recovery = detectUnexpectedMobileReloadRecovery({
+      initialDraft,
+      sessionMarker: prevMarker,
+      navigationType: getBrowserNavigationType()
+    });
+    if (recovery.recovered) {
+      showTemporaryHint(recovery.message, 5200);
+      const draftLoc = initialDraft?.drawLocation || pol.locationRef?.current || null;
+      const gh6 = draftLoc ? encodeCoarseGeohash6(draftLoc.lat, draftLoc.lng) : '';
+      trackTelemetryEvent('mobile_reload_recovered', {
+        restored_kind: recovery.restoredKind,
+        voxel_count: recovery.voxelCount,
+        had_placed_model: recovery.hadPlacedModel,
+        had_transform: recovery.hadTransform,
+        had_publish_open: recovery.hadPublishOpen,
+        nav_type: recovery.navType,
+        ...(gh6 ? { geohash_6: gh6 } : {})
+      });
+    }
+  }, [initialDraft, pol.locationRef, showTemporaryHint]);
+
+  useEffect(() => {
+    writeMobileActiveSessionMarker({
+      mode: brush.mode,
+      hasVoxels: brush.voxels.length > 0,
+      hasPlacedModel: Boolean(placedCatalogItem)
+    });
+  }, [brush.mode, brush.voxels.length, placedCatalogItem]);
 
   const handleSelectFirstCameraTool = useCallback(
     (toolId) => {
@@ -1798,7 +1908,9 @@ export default function MobileStudio({
     setSensorBanner: pol.setSensorBanner,
     showTemporaryHint,
     drawActivity: brush.drawActivity,
-    markDrawActivity: brush.markDrawActivity
+    markDrawActivity: brush.markDrawActivity,
+    placedCatalogItem,
+    artTransform: brush.artTransform
   });
   const openAgentPromptModal = useCallback(() => {
     markModalOpenedFromPointerUp();
@@ -5783,6 +5895,7 @@ export default function MobileStudio({
         onVideoMounted={pol.reattachVideoStream}
         onCameraRefreshNeeded={pol.refreshCamera}
         onArLandGuidance={ar.setArLandGuidance}
+        onSceneReady={() => setArSceneReadyTick((n) => n + 1)}
         fadeOtherItemsRef={fadeOtherItemsRef}
         isolatePublishArt={isolatePublishArt}
         isolatePublishArtRef={isolatePublishArtRef}

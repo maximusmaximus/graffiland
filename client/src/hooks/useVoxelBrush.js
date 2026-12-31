@@ -14,6 +14,7 @@ import {
   formatShortLength,
   resolveUnitSystem
 } from '../utils/measurementUnits.js';
+import { restoreArtTransformFromDraft } from '../utils/mobileDraftRecovery.js';
 import {
   buildLockedPlaneFrame,
   buildPencilPlaneAnchorFromFace,
@@ -278,14 +279,19 @@ export function useVoxelBrush({
   const [toolHolding, setToolHolding] = useState(false);
   const [surfaceAnchor, setSurfaceAnchor] = useState(() => initialDraft.surfaceAnchor || null);
   const [awaitingPlaneSwitch, setAwaitingPlaneSwitch] = useState(false);
-  const [artTransform, setArtTransformState] = useState({
-    scale: 1,
-    rotXDeg: 0,
-    rotYDeg: 0,
-    rotZDeg: 0,
-    offsetX: 0,
-    offsetY: 0,
-    offsetZ: 0
+  const [artTransform, setArtTransformState] = useState(() => {
+    const restored = restoreArtTransformFromDraft(initialDraft);
+    return (
+      restored || {
+        scale: 1,
+        rotXDeg: 0,
+        rotYDeg: 0,
+        rotZDeg: 0,
+        offsetX: 0,
+        offsetY: 0,
+        offsetZ: 0
+      }
+    );
   });
   const [transformPivot, setTransformPivot] = useState({ x: 0, y: 0, z: 0 });
   const [transformCollision, setTransformCollision] = useState(null);

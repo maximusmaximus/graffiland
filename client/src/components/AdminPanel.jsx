@@ -262,6 +262,95 @@ export default function AdminPanel({
             </div>
           )}
 
+          {metrics.clientTelemetry.stability && (
+            <div
+              data-testid="admin-stability-telemetry-section"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                padding: 10,
+                borderRadius: 10,
+                background: 'rgba(16, 185, 129, 0.07)',
+                border: '1px solid rgba(52, 211, 153, 0.24)',
+                fontSize: 11.5
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <strong style={{ color: '#a7f3d0' }}>
+                  <XeroIcon emoji="🛡️" size={13} /> Mobile WebGL &amp; Reload Stability
+                </strong>
+                <span className="badge teal mono">
+                  {metrics.clientTelemetry.stability.webglLostEvents || 0} WebGL lost ·{' '}
+                  {metrics.clientTelemetry.stability.reloadRecoveries || 0} reloads recovered
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <span className="badge">
+                  Restored: {metrics.clientTelemetry.stability.webglRestoredEvents ?? 0}
+                </span>
+                <span className="badge">
+                  Sessions: {metrics.clientTelemetry.stability.webglAffectedSessions ?? 0}
+                </span>
+                <span className="badge">
+                  Voxels Saved: {metrics.clientTelemetry.stability.reloadRecoveredVoxels ?? 0}
+                </span>
+                <span className="badge teal">
+                  3D Models Saved: {metrics.clientTelemetry.stability.reloadRecoveredCatalogModels ?? 0}
+                </span>
+                <span className="badge">
+                  During Publish: {metrics.clientTelemetry.stability.reloadDuringPublish ?? 0}
+                </span>
+              </div>
+              {metrics.clientTelemetry.stability.byOsFamily?.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {metrics.clientTelemetry.stability.byOsFamily.slice(0, 4).map((row) => (
+                    <span key={`os-${row.osFamily}`} className="badge mono">
+                      {row.osFamily}: {row.webglLost} lost / {row.reloadRecoveries} rec
+                    </span>
+                  ))}
+                </div>
+              )}
+              {metrics.clientTelemetry.stability.hotspots?.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
+                  <span style={{ color: 'var(--muted)' }}>Hotspots (~100m):</span>
+                  {metrics.clientTelemetry.stability.hotspots.slice(0, 5).map((spot) => {
+                    const decoded = decodeCoarseGeohash6(spot.geohash6);
+                    if (decoded && typeof onJumpToLocation === 'function') {
+                      return (
+                        <button
+                          key={spot.geohash6}
+                          type="button"
+                          className="badge mono admin-drift-hotspot-btn"
+                          data-testid={`admin-stability-hotspot-${spot.geohash6}`}
+                          onClick={() =>
+                            onJumpToLocation(
+                              decoded.lat,
+                              decoded.lng,
+                              `Stability Hotspot #${spot.geohash6}`,
+                              {
+                                geohash6: spot.geohash6,
+                                zoom: 16.5,
+                                bounds: decoded.bounds
+                              }
+                            )
+                          }
+                        >
+                          <XeroIcon emoji="📍" size={11} /> #{spot.geohash6} ({spot.events})
+                        </button>
+                      );
+                    }
+                    return (
+                      <span key={spot.geohash6} className="badge mono">
+                        #{spot.geohash6} ({spot.events})
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {metrics.clientTelemetry.drift && (
             <div
               data-testid="admin-drift-telemetry-section"

@@ -1060,6 +1060,82 @@ export default function AdminPortalApp() {
                       )}
                     </div>
                   )}
+                  {overview.clientTelemetry.stability && (
+                    <div
+                      data-testid="admin-portal-stability-telemetry-section"
+                      style={{
+                        marginTop: 10,
+                        padding: 10,
+                        borderRadius: 10,
+                        background: 'rgba(16, 185, 129, 0.08)',
+                        border: '1px solid rgba(52, 211, 153, 0.28)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        fontSize: 12
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <strong style={{ color: '#a7f3d0' }}>🛡️ Mobile WebGL &amp; Reload Stability</strong>
+                        <span className="adm-pill mono" style={{ background: 'rgba(52, 211, 153, 0.16)', color: '#a7f3d0' }}>
+                          {fmtNum(overview.clientTelemetry.stability.webglLostEvents)} WebGL lost ·{' '}
+                          {fmtNum(overview.clientTelemetry.stability.reloadRecoveries)} reloads recovered
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <span className="adm-pill mono">
+                          Restored: {fmtNum(overview.clientTelemetry.stability.webglRestoredEvents)}
+                        </span>
+                        <span className="adm-pill mono">
+                          Affected Sessions: {fmtNum(overview.clientTelemetry.stability.webglAffectedSessions)}
+                        </span>
+                        <span className="adm-pill mono">
+                          Voxels Saved: {fmtNum(overview.clientTelemetry.stability.reloadRecoveredVoxels)}
+                        </span>
+                        <span className="adm-pill teal mono">
+                          3D Models Saved: {fmtNum(overview.clientTelemetry.stability.reloadRecoveredCatalogModels)}
+                        </span>
+                        <span className="adm-pill mono">
+                          During Publish: {fmtNum(overview.clientTelemetry.stability.reloadDuringPublish)}
+                        </span>
+                        {overview.clientTelemetry.stability.byOsFamily?.slice(0, 4).map((row) => (
+                          <span key={`os-${row.osFamily}`} className="adm-pill mono">
+                            {row.osFamily}: {fmtNum(row.webglLost)} lost / {fmtNum(row.reloadRecoveries)} rec
+                          </span>
+                        ))}
+                      </div>
+                      {overview.clientTelemetry.stability.hotspots?.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                          <span style={{ color: 'var(--muted)' }}>Stability Hotspots (~100m):</span>
+                          {overview.clientTelemetry.stability.hotspots.slice(0, 6).map((spot) => {
+                            const decoded = decodeCoarseGeohash6(spot.geohash6);
+                            if (!decoded) {
+                              return (
+                                <span key={spot.geohash6} className="adm-pill mono">
+                                  #{spot.geohash6} ({spot.events})
+                                </span>
+                              );
+                            }
+                            const mapUrl = `https://spray.land/?lat=${encodeURIComponent(decoded.lat)}&lng=${encodeURIComponent(decoded.lng)}&zoom=16.5&hotspot=${encodeURIComponent(spot.geohash6)}`;
+                            return (
+                              <a
+                                key={spot.geohash6}
+                                href={mapUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="adm-pill teal mono"
+                                data-testid={`admin-portal-stability-hotspot-${spot.geohash6}`}
+                                title={`Open stability hotspot #${spot.geohash6} on 2D/3D Map (${decoded.lat.toFixed(4)}, ${decoded.lng.toFixed(4)})`}
+                                style={{ textDecoration: 'none', cursor: 'pointer' }}
+                              >
+                                📍 #{spot.geohash6} ({spot.events}) ↗
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </section>
               )}
 
