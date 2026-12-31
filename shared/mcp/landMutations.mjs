@@ -208,51 +208,51 @@ export async function listLandsWithCurations(db) {
   // Eliminates correlated per-parcel LEFT JOIN ... OR subqueries and bulk voxels_json/pol_json
   // reads so /api/lands stays sub-second and avoids D1 7429 overload bursts.
   const coreBatchQueries = [
-    `SELECT
-      parcel_id,
-      geohash,
-      COUNT(*) AS visible_count,
-      MAX(created_at) AS latest_at,
-      MIN(created_at) AS first_at
-     FROM sculptures
-     WHERE hidden = 0
-     GROUP BY parcel_id, geohash`,
     'SELECT * FROM land_parcels ORDER BY updated_at DESC',
-    `SELECT COALESCE(bs.parcel_id, b.sculpture_id) AS resolved_parcel_id,
-            COUNT(*) AS cnt
+    // Single combined flat UNION ALL aggregate replacing 10 correlated per-parcel LEFT JOIN ... OR subqueries + quests + view stats
+    `SELECT 'board' AS kind, COALESCE(bs.parcel_id, b.sculpture_id) AS parcel_id, CAST(COUNT(*) AS TEXT) AS val
      FROM sculpture_chat_boards b
      LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-     GROUP BY COALESCE(bs.parcel_id, b.sculpture_id)`,
-    `SELECT COALESCE(ms.parcel_id, m.sculpture_id) AS resolved_parcel_id,
-            COUNT(*) AS cnt
+     GROUP BY COALESCE(bs.parcel_id, b.sculpture_id)
+     UNION ALL
+     SELECT 'msg' AS kind, COALESCE(ms.parcel_id, m.sculpture_id) AS parcel_id, CAST(COUNT(*) AS TEXT) AS val
      FROM sculpture_chat_messages m
      LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
-     GROUP BY COALESCE(ms.parcel_id, m.sculpture_id)`,
-    `SELECT COALESCE(ps.parcel_id, pb.sculpture_id) AS resolved_parcel_id,
-            COALESCE(SUM(pb.pin_count), 0) AS cnt
+     GROUP BY COALESCE(ms.parcel_id, m.sculpture_id)
+     UNION ALL
+     SELECT 'pin' AS kind, COALESCE(ps.parcel_id, pb.sculpture_id) AS parcel_id, CAST(COALESCE(SUM(pb.pin_count), 0) AS TEXT) AS val
      FROM sculpture_pin_batches pb
      LEFT JOIN sculptures ps ON ps.id = pb.sculpture_id
      WHERE ps.id IS NULL OR ps.hidden = 0
-     GROUP BY COALESCE(ps.parcel_id, pb.sculpture_id)`,
-    `SELECT parcel_id, GROUP_CONCAT(contributor_sub) AS subs_csv
+     GROUP BY COALESCE(ps.parcel_id, pb.sculpture_id)
+     UNION ALL
+     SELECT 'contrib' AS kind, parcel_id, GROUP_CONCAT(contributor_sub) AS val
      FROM land_contributors
-     GROUP BY parcel_id`,
-    `SELECT parcel_id, GROUP_CONCAT(user_sub) AS subs_csv
+     GROUP BY parcel_id
+     UNION ALL
+     SELECT 'whitelist' AS kind, parcel_id, GROUP_CONCAT(user_sub) AS val
      FROM land_chat_whitelist
-     GROUP BY parcel_id`,
+     GROUP BY parcel_id
+     UNION ALL
+     SELECT 'quest' AS kind, parcel_id, CAST(COUNT(*) AS TEXT) AS val
+     FROM land_quests
+     WHERE status = 'open'
+     GROUP BY parcel_id
+     UNION ALL
+     SELECT 'views' AS kind, parcel_id, CAST(COALESCE(page_views, 0) AS TEXT) || ':' || CAST(COALESCE(in_person_views, 0) AS TEXT) AS val
+     FROM land_view_stats`,
     'SELECT * FROM land_steward_state',
-    `SELECT parcel_id, COUNT(*) AS cnt FROM land_quests WHERE status = 'open' GROUP BY parcel_id`,
     'SELECT * FROM parcel_curations',
     'SELECT * FROM land_volumes',
     'SELECT * FROM land_settings',
-    `SELECT id, username, avatar_image, user_number, email,
-            wallet_address, custom_payout_address,
-            COALESCE(show_agent_names, 0) AS show_agent_names
-     FROM users`,
+    `SELECT u.id, u.username, u.avatar_image, u.user_number, u.email,
+            u.wallet_address, u.custom_payout_address,
+            COALESCE(u.show_agent_names, 0) AS show_agent_names,
+            COALESCE(aa.name, '') AS registered_agent_name
+     FROM users u
+     LEFT JOIN agent_accounts aa ON aa.agent_id = u.id`,
     `SELECT owner_sub, agent_address, owner_address, agent_name, status, last_active_at
-     FROM mcp_pairings
-     ORDER BY CASE WHEN status = 'connected' THEN 0 ELSE 1 END, last_active_at DESC`,
-    'SELECT agent_id, name FROM agent_accounts',
+     FROM mcp_pairings`,
     `SELECT d.*,
             aa.agent_id AS original_steward_agent_id,
             l.id AS listing_id,
@@ -293,133 +293,117 @@ export async function listLandsWithCurations(db) {
     batched = await db.batchAll(coreBatchQueries).catch(() => null);
   }
 
-  let scRows;
   let lpRows;
-  let chatBoardRows;
-  let chatMsgRows;
-  let pinBatchRows;
-  let contributorRows;
-  let whitelistRows;
+  let parcelMetaUnionRows;
   let stewardRows;
-  let questCounts;
   let curations;
   let volumeRows;
   let settingRows;
   let rawUserRows;
   let mcpPairingRows;
-  let agentAccountRows;
   let landDeedJoinRows;
   let allVisibleScRows;
-  let viewCountsMap;
 
   if (Array.isArray(batched) && batched.length === coreBatchQueries.length) {
     [
-      scRows,
       lpRows,
-      chatBoardRows,
-      chatMsgRows,
-      pinBatchRows,
-      contributorRows,
-      whitelistRows,
+      parcelMetaUnionRows,
       stewardRows,
-      questCounts,
       curations,
       volumeRows,
       settingRows,
       rawUserRows,
       mcpPairingRows,
-      agentAccountRows,
       landDeedJoinRows,
       allVisibleScRows
     ] = batched;
-    viewCountsMap = await getLandViewCountsMap(db).catch(() => new Map());
   } else {
+    const isSchemaError = (err) => /no such (?:column|table)/i.test(String(err?.message || err || ''));
     [
-      scRows,
       lpRows,
-      chatBoardRows,
-      chatMsgRows,
-      pinBatchRows,
-      contributorRows,
-      whitelistRows,
+      parcelMetaUnionRows,
       stewardRows,
-      questCounts,
       curations,
       volumeRows,
       settingRows,
       rawUserRows,
       mcpPairingRows,
-      agentAccountRows,
       landDeedJoinRows,
-      viewCountsMap,
       allVisibleScRows
     ] = await Promise.all([
       db.all(coreBatchQueries[0]),
-      db.all(coreBatchQueries[1]),
-      db.all(coreBatchQueries[2]).catch(() => []),
-      db.all(coreBatchQueries[3]).catch(() => []),
+      db.all(coreBatchQueries[1]).catch(() => []),
+      db.all(coreBatchQueries[2]),
+      db.all(coreBatchQueries[3]),
       db.all(coreBatchQueries[4]).catch(() => []),
       db.all(coreBatchQueries[5]).catch(() => []),
-      db.all(coreBatchQueries[6]).catch(() => []),
-      db.all(coreBatchQueries[7]),
-      db.all(coreBatchQueries[8]),
-      db.all(coreBatchQueries[9]),
-      db.all(coreBatchQueries[10]).catch(() => []),
-      db.all(coreBatchQueries[11]).catch(() => []),
-      db.all(coreBatchQueries[12]).catch(() =>
-        db
+      db.all(coreBatchQueries[6]).catch((err) => {
+        if (!isSchemaError(err)) return [];
+        return db
           .all(
             `SELECT id, username, avatar_image, user_number, email, wallet_address, custom_payout_address
              FROM users`
           )
-          .catch(() => [])
-      ),
-      db.all(coreBatchQueries[13]).catch(() => []),
-      db.all(coreBatchQueries[14]).catch(() => []),
-      db.all(coreBatchQueries[15]).catch(() => []),
-      getLandViewCountsMap(db).catch(() => new Map()),
-      db.all(coreBatchQueries[16]).catch(() =>
-        db
-          .all(
-            `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng,
-                    CASE WHEN (a.mesh_stats_json IS NULL OR a.mesh_stats_json = '') AND m.model_format IS NULL THEN s.voxels_json ELSE NULL END AS voxels_json,
-                    s.recipient_address, s.creator_name, s.creator_sub, s.title, s.place_name, s.created_at,
-                    a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
-                    a.current_rev AS current_rev,
-                    a.mesh_stats_json AS mesh_stats_json,
-                    m.model_format AS custom_model_format,
-                    m.scale AS custom_model_scale
-             FROM sculptures s
-             LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
-             LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-             WHERE s.hidden = 0
-             ORDER BY s.created_at ASC`
-          )
-          .catch(() => [])
-      )
+          .catch(() => []);
+      }),
+      db.all(coreBatchQueries[7]).catch(() => []),
+      db.all(coreBatchQueries[8]).catch(() => []),
+      db.all(coreBatchQueries[9]).catch((err) => {
+        if (!isSchemaError(err)) throw err;
+        return db.all(
+          `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng,
+                  CASE WHEN (a.mesh_stats_json IS NULL OR a.mesh_stats_json = '') AND m.model_format IS NULL THEN s.voxels_json ELSE NULL END AS voxels_json,
+                  s.recipient_address, s.creator_name, s.creator_sub, s.title, s.place_name, s.created_at,
+                  a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
+                  a.current_rev AS current_rev,
+                  a.mesh_stats_json AS mesh_stats_json,
+                  m.model_format AS custom_model_format,
+                  m.scale AS custom_model_scale
+           FROM sculptures s
+           LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
+           LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+           WHERE s.hidden = 0
+           ORDER BY s.created_at ASC`
+        );
+      })
     ]);
   }
 
-  const chatBoardMap = new Map(
-    (chatBoardRows || []).map((r) => [String(r.resolved_parcel_id || ''), Number(r.cnt || 0)])
-  );
-  const chatMsgMap = new Map(
-    (chatMsgRows || []).map((r) => [String(r.resolved_parcel_id || ''), Number(r.cnt || 0)])
-  );
-  const pinBatchMap = new Map(
-    (pinBatchRows || []).map((r) => [String(r.resolved_parcel_id || ''), Number(r.cnt || 0)])
-  );
-  const contributorCsvMap = new Map(
-    (contributorRows || []).map((r) => [String(r.parcel_id || ''), String(r.subs_csv || '')])
-  );
-  const whitelistCsvMap = new Map(
-    (whitelistRows || []).map((r) => [String(r.parcel_id || ''), String(r.subs_csv || '')])
-  );
+  const chatBoardMap = new Map();
+  const chatMsgMap = new Map();
+  const pinBatchMap = new Map();
+  const contributorCsvMap = new Map();
+  const whitelistCsvMap = new Map();
+  const questCounts = [];
+  const viewCountsMap = new Map();
+  for (const row of parcelMetaUnionRows || []) {
+    const pid = String(row?.parcel_id || '');
+    if (!pid) continue;
+    if (row.kind === 'board') chatBoardMap.set(pid, Number(row.val || 0));
+    else if (row.kind === 'msg') chatMsgMap.set(pid, Number(row.val || 0));
+    else if (row.kind === 'pin') pinBatchMap.set(pid, Number(row.val || 0));
+    else if (row.kind === 'contrib') contributorCsvMap.set(pid, String(row.val || ''));
+    else if (row.kind === 'whitelist') whitelistCsvMap.set(pid, String(row.val || ''));
+    else if (row.kind === 'quest') questCounts.push({ parcel_id: pid, cnt: Number(row.val || 0) });
+    else if (row.kind === 'views') {
+      const [pvStr, ipvStr] = String(row.val || '0:0').split(':');
+      viewCountsMap.set(pid.toUpperCase(), {
+        pageViews: Math.max(0, Number(pvStr || 0)),
+        inPersonViews: Math.max(0, Number(ipvStr || 0))
+      });
+    }
+  }
 
-  // Pre-index MCP pairings & agent accounts in O(P + A) instead of 3 correlated subqueries per user
+  // Pre-index MCP pairings in O(P) instead of correlated subqueries per user
+  const sortedPairings = [...(mcpPairingRows || [])].sort((a, b) => {
+    const aConn = a.status === 'connected' ? 0 : 1;
+    const bConn = b.status === 'connected' ? 0 : 1;
+    if (aConn !== bConn) return aConn - bConn;
+    return String(b.last_active_at || '').localeCompare(String(a.last_active_at || ''));
+  });
   const pairingOwnerByWallet = new Map();
   const pairingNameByWallet = new Map();
-  for (const mp of mcpPairingRows || []) {
+  for (const mp of sortedPairings) {
     const ownerSub = String(mp.owner_sub || '').trim();
     const agentName = String(mp.agent_name || '').trim();
     const aAddr = String(mp.agent_address || '').trim().toLowerCase();
@@ -433,12 +417,6 @@ export async function listLandsWithCurations(db) {
       if (oAddr && !pairingNameByWallet.has(oAddr)) pairingNameByWallet.set(oAddr, agentName);
     }
   }
-  const registeredAgentNameMap = new Map();
-  for (const aa of agentAccountRows || []) {
-    if (aa?.agent_id && !registeredAgentNameMap.has(aa.agent_id)) {
-      registeredAgentNameMap.set(aa.agent_id, String(aa.name || '').trim());
-    }
-  }
   const userRows = (rawUserRows || []).map((u) => {
     const uid = String(u.id || '');
     const walletLower = uid.startsWith('agent:') ? uid.slice(6).toLowerCase() : '';
@@ -446,21 +424,38 @@ export async function listLandsWithCurations(db) {
       ...u,
       paired_owner_sub: walletLower ? pairingOwnerByWallet.get(walletLower) || '' : '',
       paired_agent_name: walletLower ? pairingNameByWallet.get(walletLower) || '' : '',
-      registered_agent_name: registeredAgentNameMap.get(uid) || ''
+      registered_agent_name: String(u.registered_agent_name || '').trim()
     };
   });
   const scByParcelMap = new Map();
+  const scMap = new Map();
   for (const row of allVisibleScRows || []) {
-    if (!row?.parcel_id) continue;
-    let bucket = scByParcelMap.get(row.parcel_id);
+    const pid = row?.parcel_id;
+    if (!pid) continue;
+    let bucket = scByParcelMap.get(pid);
     if (!bucket) {
       bucket = [];
-      scByParcelMap.set(row.parcel_id, bucket);
+      scByParcelMap.set(pid, bucket);
     }
     bucket.push(row);
+    const rowCreated = String(row.created_at || '');
+    const agg = scMap.get(pid);
+    if (!agg) {
+      scMap.set(pid, {
+        parcel_id: pid,
+        geohash: row.geohash || '',
+        visible_count: 1,
+        first_at: rowCreated,
+        latest_at: rowCreated
+      });
+    } else {
+      agg.visible_count += 1;
+      if (!agg.geohash && row.geohash) agg.geohash = row.geohash;
+      if (rowCreated && (!agg.first_at || rowCreated < agg.first_at)) agg.first_at = rowCreated;
+      if (rowCreated && (!agg.latest_at || rowCreated > agg.latest_at)) agg.latest_at = rowCreated;
+    }
   }
 
-  const scMap = new Map((scRows || []).map((r) => [r.parcel_id, r]));
   const lpMap = new Map((lpRows || []).map((r) => [r.parcel_id, r]));
   const stewardMap = new Map((stewardRows || []).map((r) => [r.parcel_id, r]));
   const questMap = new Map((questCounts || []).map((r) => [r.parcel_id, Number(r.cnt || 0)]));
@@ -888,8 +883,8 @@ export async function listLandsWithCurations(db) {
             .filter(Boolean)
         )
       ],
-      pageViews: viewCountsMap.get(parcelId)?.pageViews || 0,
-      inPersonViews: viewCountsMap.get(parcelId)?.inPersonViews || 0,
+      pageViews: viewCountsMap.get(String(parcelId).toUpperCase())?.pageViews || 0,
+      inPersonViews: viewCountsMap.get(String(parcelId).toUpperCase())?.inPersonViews || 0,
       chatInitialized: Boolean(chatBoardMap.get(parcelId)),
       chatMessageCount: Math.max(0, Number(chatMsgMap.get(parcelId) || 0)),
       chatPinCount: Math.max(0, Number(pinBatchMap.get(parcelId) || 0)),

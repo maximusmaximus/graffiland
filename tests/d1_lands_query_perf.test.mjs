@@ -127,6 +127,11 @@ describe('D1 /api/lands Query Performance & Single-Batch RPC Optimization', () =
          VALUES (?, ?, ?, ?, ?, ?)`,
         ['lc-1', parcelId, 'u-contrib', 'u-simp', now, now]
       );
+      await db.run(
+        `INSERT INTO land_view_stats (parcel_id, page_views, in_person_views, last_page_view_at, last_in_person_view_at, updated_at)
+         VALUES (?, 12, 3, ?, ?, ?)`,
+        [parcelId, now, now, now]
+      );
 
       // Wrap SQLite db with a batchAll spy mimicking Cloudflare D1's single-RPC db.batch()
       let batchCalls = 0;
@@ -155,7 +160,7 @@ describe('D1 /api/lands Query Performance & Single-Batch RPC Optimization', () =
 
       const parcelsBatched = await listLandsWithCurations(d1LikeDb);
       assert.equal(batchCalls, 1, 'Core land reads must collapse into 1 single D1 batchAll RPC');
-      assert.ok(capturedBatchSqls.length >= 16);
+      assert.equal(capturedBatchSqls.length, 10, 'Expected 10 flat statements inside single D1 batchAll');
       for (const sql of capturedBatchSqls) {
         assert.doesNotMatch(
           sql,
@@ -179,6 +184,8 @@ describe('D1 /api/lands Query Performance & Single-Batch RPC Optimization', () =
       assert.equal(p.displayName, 'Eyeball Pumpkin 3');
       assert.equal(p.chatInitialized, true);
       assert.equal(p.chatMessageCount, 2, 'Must combine parcel-level and sculpture-level chat messages identically');
+      assert.equal(p.pageViews, 12);
+      assert.equal(p.inPersonViews, 3);
       assert.deepEqual(p.contributorSubs, ['u-contrib']);
       assert.equal(p.volume.anchorAltitudeMslM, 64.5);
       assert.deepEqual(p, parcelsFallback[0], 'D1 batchAll output must match fallback SQLite output identically');
