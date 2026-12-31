@@ -31,6 +31,8 @@ export default function SceneCoverageWidget({
   onRetryLocation = null,
   sensorStatus = null,
   voxelCount = 0,
+  hasUnsavedArt = false,
+  onFinishAndPublish = null,
   showWebXrPreCalPrompt = false,
   webxrSupported = false,
   webxrActive = false,
@@ -407,6 +409,16 @@ export default function SceneCoverageWidget({
             </div>
           )}
           <div className="calibration-action-row">
+            {(voxelCount > 0 || hasUnsavedArt) && typeof onFinishAndPublish === 'function' && (
+              <button
+                type="button"
+                className="btn btn-primary calibration-inline-cta"
+                data-testid="calibration-finish-publish-btn"
+                onClick={() => onFinishAndPublish()}
+              >
+                <XeroIcon emoji="✅" size={13} /> Finish &amp; Publish Art
+              </button>
+            )}
             {!effectiveCameraReady && onRetryCameraAccess && (
               <button
                 type="button"

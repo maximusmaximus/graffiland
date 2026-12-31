@@ -13,6 +13,7 @@ import {
 import { formatShortLength } from '../utils/measurementUnits.js';
 import { api, resolveApiUrl } from '../utils/api.js';
 import { MODEL_RENDER_CONTINUITY } from '../utils/modelRenderContinuity.js';
+import { resolveWebGlRendererBudget } from '../utils/mobileGpuBudget.js';
 import {
   enforceCrispTexturesAndShading,
   loadCustomModelObject
@@ -312,9 +313,10 @@ export default function SculptureViewer3D({
     const host = hostRef.current;
     if (!host) return undefined;
 
+    const gpuBudget = resolveWebGlRendererBudget({ role: 'sculpture-viewer' });
     let renderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer = new THREE.WebGLRenderer({ antialias: gpuBudget.antialias });
     } catch (err) {
       hasWebglRendererRef.current = false;
       setWebglError(err?.message || 'Error creating WebGL context.');
@@ -356,7 +358,7 @@ export default function SculptureViewer3D({
     const camera = new THREE.PerspectiveCamera(initFov, initWidth / initHeight, 0.02, 800);
     camera.position.set(2.4, 1.8, 2.4);
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 4));
+    renderer.setPixelRatio(gpuBudget.pixelRatio);
     renderer.setSize(initWidth, initHeight, false);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -367,7 +369,10 @@ export default function SculptureViewer3D({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = MODEL_RENDER_CONTINUITY.toneMapping;
     renderer.toneMappingExposure = MODEL_RENDER_CONTINUITY.toneMappingExposure;
-    maxAnisotropyRef.current = renderer.capabilities?.getMaxAnisotropy?.() || 8;
+    maxAnisotropyRef.current = Math.min(
+      renderer.capabilities?.getMaxAnisotropy?.() || gpuBudget.maxAnisotropy,
+      gpuBudget.maxAnisotropy
+    );
     host.appendChild(renderer.domElement);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -437,7 +442,7 @@ export default function SculptureViewer3D({
     );
     keyLight.position.set(...MODEL_RENDER_CONTINUITY.keyPosition);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.mapSize.set(gpuBudget.shadowMapSize, gpuBudget.shadowMapSize);
     keyLight.shadow.camera.near = 0.5;
     keyLight.shadow.camera.far = 220;
     keyLight.shadow.camera.left = -8;
@@ -1615,6 +1620,13 @@ export default function SculptureViewer3D({
       shadowGround.material.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', onWebglContextLost, false);
       renderer.domElement.removeEventListener('webglcontextrestored', onWebglContextRestored, false);
+      if (gpuBudget.forceContextLossOnUnmount) {
+        try {
+          renderer.forceContextLoss?.();
+        } catch {
+          // ignore if context already released
+        }
+      }
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);

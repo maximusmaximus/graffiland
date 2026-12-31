@@ -8,6 +8,7 @@ import {
 } from '../../utils/clipboard.js';
 import { openShareHub } from '../../utils/shareHistory.js';
 import { hasWebGLSupport } from '../../utils/loadMapLibre.js';
+import { shouldAvoidSecondWebGlInPublishModal } from '../../utils/mobileGpuBudget.js';
 import { isWebAuthnSupported } from '../../utils/passkeyClient.js';
 import { useSafeBackdropClose } from '../../utils/modalBackdropGuard.js';
 import { exitDomFullscreenSafely } from '../../utils/cameraRecovery.js';
@@ -428,7 +429,17 @@ export default function PublishSculptureModal({
   const has3dModelData = Boolean(
     previewSourceVoxels.length > 0 || placedCatalogItem || publishedCustomModel?.format
   );
-  const useInteractive3dPreview = Boolean(webglReady && has3dModelData);
+  // On mobile / iOS Safari, ARViewportCanvas already holds the live camera WebGL context underneath.
+  // Mounting a second high-DPR Three.js renderer inside Publish triggers WebKit Jetsam OOM reloads
+  // ("This website was reloaded because a problem occurred"). Use the crisp isolated snapshot and
+  // zero-WebGL interactive isometric SVG turntable instead.
+  const avoidSecondWebGl = shouldAvoidSecondWebGlInPublishModal({
+    isMobile: Boolean(isMobile),
+    hasIsolatedSnapshot: Boolean(isolatedPreviewUrl),
+    hasVoxels: previewSourceVoxels.length > 0,
+    hasPlacedCatalogItem: Boolean(placedCatalogItem || publishedCustomModel?.format)
+  });
+  const useInteractive3dPreview = Boolean(webglReady && has3dModelData && !avoidSecondWebGl);
   const previewSculptureObj = useMemo(() => {
     if (!useInteractive3dPreview) return null;
     if (mintReceipt?.sculpture) {

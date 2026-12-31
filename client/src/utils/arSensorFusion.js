@@ -330,6 +330,14 @@ export class ArOrientationFusion {
     );
   }
 
+  /**
+   * Returns true when hardware relative orientation / gyro integration is actively holding
+   * smooth 3D heading independent of transient compass / nearby-metal magnetic distortion.
+   */
+  hasGyroHeadingHold(nowMs = Date.now()) {
+    return Boolean(this.initialized && this._hasActiveGyroStream(nowMs));
+  }
+
   _composeRelWithTrueNorthYaw(relQuat, outQuat = this.quat) {
     this.relYawToTrueNorthRad = wrapRadPi(this.relYawToTrueNorthRad);
     _tmpQ2.setFromAxisAngle(UP_AXIS, this.relYawToTrueNorthRad);
