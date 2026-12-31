@@ -569,6 +569,14 @@ export function useDrafts({
     stopBrushPainting
   ]);
 
+  const flushLocalDraftNow = useCallback(() => {
+    if (draftSnapshotRef.current) {
+      saveLocalDraft(draftSnapshotRef.current);
+      return true;
+    }
+    return false;
+  }, []);
+
   const discardActiveCanvasDraft = useCallback(() => {
     draftSnapshotRef.current = null;
     clearLocalDraft();
@@ -604,6 +612,7 @@ export function useDrafts({
     handleLoadDraft,
     handleDeleteCloudDraft,
     handleStartNewDraft,
+    flushLocalDraftNow,
     discardActiveCanvasDraft,
     markDraftPublished,
     agentOpen,

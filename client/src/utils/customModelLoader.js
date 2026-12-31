@@ -13,6 +13,7 @@ import { extractSculptureScale } from '../../../shared/sculpturePlacement.mjs';
 import { disposeObject3D } from '../components/VoxelEngine3D.js';
 import { getStoredToken } from './api.js';
 import { normalizeMaterialContinuity } from './modelRenderContinuity.js';
+import { resolveMobileArCustomModelBudget } from './mobileGpuBudget.js';
 
 // 1x1 opaque white PNG used when legacy GLB/GLTF models reference un-embedded relative
 // external image files (e.g. `Textures/colormap.png`) against a single-asset model endpoint
@@ -194,16 +195,33 @@ function getSharedKtx2Loader() {
     }
     if (!ktx2SupportDetected) {
       const probeCanvas = document.createElement('canvas');
+      probeCanvas.width = 1;
+      probeCanvas.height = 1;
       const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
       if (gl) {
-        const fakeRenderer = {
-          capabilities: { isWebGL2: typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext },
-          extensions: {
-            has: (ext) => Boolean(gl.getExtension(ext))
+        try {
+          const fakeRenderer = {
+            capabilities: {
+              isWebGL2:
+                typeof WebGL2RenderingContext !== 'undefined' &&
+                gl instanceof WebGL2RenderingContext
+            },
+            extensions: {
+              has: (ext) => Boolean(gl.getExtension(ext))
+            }
+          };
+          sharedKtx2Loader.detectSupport(fakeRenderer);
+          ktx2SupportDetected = true;
+        } finally {
+          // Immediately free the temporary probe context so iOS Safari never loses a precious WebGL slot
+          try {
+            gl.getExtension('WEBGL_lose_context')?.loseContext?.();
+          } catch {
+            // ignore context release errors
           }
-        };
-        sharedKtx2Loader.detectSupport(fakeRenderer);
-        ktx2SupportDetected = true;
+          probeCanvas.width = 0;
+          probeCanvas.height = 0;
+        }
       }
     }
     return ktx2SupportDetected ? sharedKtx2Loader : null;
@@ -255,9 +273,11 @@ function normalizeLoadedObject(
     wrapper.rotation.y = Number(customModel.rotationY);
   }
 
+  const { maxShadowCastVertices } = resolveMobileArCustomModelBudget();
   wrapper.traverse((obj) => {
     if (obj.isMesh) {
-      obj.castShadow = true;
+      const vertCount = Number(obj.geometry?.attributes?.position?.count || 0);
+      obj.castShadow = !Number.isFinite(maxShadowCastVertices) || vertCount <= maxShadowCastVertices;
       obj.receiveShadow = true;
     }
   });
@@ -459,6 +479,7 @@ function decodeBase64ToArrayBuffer(rawBase64) {
 // cancels stale downloads and evicts distant ArrayBuffers from browser memory.
 export const MODEL_BUFFER_CACHE_MAX_ENTRIES = 24;
 export const MODEL_BUFFER_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+export const MODEL_FETCH_TIMEOUT_MS = 18000;
 const modelBufferCache = new Map();
 /** @type {Map<string, { promise: Promise<{ arrayBuffer: ArrayBuffer, resolvedUrl: string }>, controller: AbortController, activeWaiters: number }>} */
 const modelBufferInFlight = new Map();
@@ -511,16 +532,25 @@ function readCachedModelBuffer(cacheKey, meta = null) {
   };
 }
 
+function getEffectiveBufferCacheLimits() {
+  const budget = resolveMobileArCustomModelBudget();
+  return {
+    maxEntries: Math.min(MODEL_BUFFER_CACHE_MAX_ENTRIES, budget.maxBufferCacheEntries),
+    maxBytes: Math.min(MODEL_BUFFER_CACHE_MAX_BYTES, budget.maxBufferCacheBytes)
+  };
+}
+
 function writeCachedModelBuffer(cacheKey, arrayBuffer, resolvedUrl, meta = null) {
   if (!cacheKey || !arrayBuffer || arrayBuffer.byteLength <= 0) return;
-  if (arrayBuffer.byteLength > MODEL_BUFFER_CACHE_MAX_BYTES / 2) return;
+  const { maxEntries, maxBytes } = getEffectiveBufferCacheLimits();
+  if (arrayBuffer.byteLength > maxBytes / 2) return;
   if (modelBufferCache.has(cacheKey)) {
     modelBufferCacheBytes -= modelBufferCache.get(cacheKey).arrayBuffer.byteLength;
     modelBufferCache.delete(cacheKey);
   }
   while (
-    modelBufferCache.size >= MODEL_BUFFER_CACHE_MAX_ENTRIES ||
-    modelBufferCacheBytes + arrayBuffer.byteLength > MODEL_BUFFER_CACHE_MAX_BYTES
+    modelBufferCache.size >= maxEntries ||
+    modelBufferCacheBytes + arrayBuffer.byteLength > maxBytes
   ) {
     const oldestKey = modelBufferCache.keys().next().value;
     if (!oldestKey) break;
@@ -668,7 +698,11 @@ function awaitWithRefCountedAbort(entry, signal) {
   });
 }
 
-async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn, { signal = null } = {}) {
+async function fetchModelArrayBufferWithFallback(
+  sculpture,
+  resolveUrlFn,
+  { signal = null, timeoutMs = MODEL_FETCH_TIMEOUT_MS } = {}
+) {
   if (signal?.aborted) {
     throw createAbortError();
   }
@@ -725,21 +759,38 @@ async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn, { sign
   }
 
   const controller = new AbortController();
+  const effectiveTimeoutMs =
+    Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+      ? Number(timeoutMs)
+      : MODEL_FETCH_TIMEOUT_MS;
   const runFetch = (async () => {
     let lastErr = null;
     for (const candidate of candidates) {
       if (controller.signal.aborted) {
         throw createAbortError();
       }
+      const attemptController = new AbortController();
+      let timedOut = false;
+      const forwardAbort = () => attemptController.abort();
+      controller.signal.addEventListener('abort', forwardAbort, { once: true });
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort();
+      }, effectiveTimeoutMs);
       try {
         const headers = {};
         if (candidate.auth) {
-          const token = getStoredToken();
+          let token = '';
+          try {
+            token = getStoredToken();
+          } catch {
+            token = '';
+          }
           if (token) headers.Authorization = `Bearer ${token}`;
         }
         const res = await fetch(candidate.url, {
           mode: 'cors',
-          signal: controller.signal,
+          signal: attemptController.signal,
           ...(Object.keys(headers).length > 0 ? { headers } : {})
         });
         if (!res.ok) {
@@ -759,10 +810,20 @@ async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn, { sign
         }
         return { arrayBuffer: buf, resolvedUrl: candidate.url };
       } catch (err) {
-        if (controller.signal.aborted || isModelAbortError(err)) {
+        if (controller.signal.aborted) {
+          throw createAbortError();
+        }
+        if (timedOut) {
+          lastErr = new Error(`Model fetch timed out (${effectiveTimeoutMs}ms) for ${candidate.url}`);
+          continue;
+        }
+        if (isModelAbortError(err)) {
           throw createAbortError();
         }
         lastErr = err;
+      } finally {
+        clearTimeout(timeoutId);
+        controller.signal.removeEventListener('abort', forwardAbort);
       }
     }
 
@@ -791,7 +852,7 @@ async function fetchModelArrayBufferWithFallback(sculpture, resolveUrlFn, { sign
 export async function prefetchCustomModelBuffer(
   sculpture,
   resolveUrlFn = (u) => u,
-  { signal = null } = {}
+  { signal = null, timeoutMs = MODEL_FETCH_TIMEOUT_MS } = {}
 ) {
   const cm = sculpture?.customModel;
   if (!cm?.format || cm.inlineBase64 || cm.inlineText) return false;
@@ -799,7 +860,7 @@ export async function prefetchCustomModelBuffer(
   const effectiveResolveUrl = typeof resolveUrlFn === 'function' ? resolveUrlFn : (u) => u;
   if (hasCachedCustomModelBuffer(sculpture, effectiveResolveUrl)) return true;
   try {
-    await fetchModelArrayBufferWithFallback(sculpture, effectiveResolveUrl, { signal });
+    await fetchModelArrayBufferWithFallback(sculpture, effectiveResolveUrl, { signal, timeoutMs });
     return true;
   } catch {
     return false;
@@ -822,7 +883,8 @@ export async function loadCustomModelObject(
     maxAnisotropy = 8,
     applyCustomScale = true,
     meshStats = undefined,
-    signal = null
+    signal = null,
+    timeoutMs = MODEL_FETCH_TIMEOUT_MS
   } = effectiveOptions;
 
   if (signal?.aborted) {
@@ -833,7 +895,7 @@ export async function loadCustomModelObject(
   const { arrayBuffer, resolvedUrl } = await fetchModelArrayBufferWithFallback(
     sculpture,
     effectiveResolveUrl,
-    { signal }
+    { signal, timeoutMs }
   );
   if (signal?.aborted) {
     throw createAbortError();

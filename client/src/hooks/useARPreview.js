@@ -35,6 +35,12 @@ import {
   evictFarCustomModelBuffers,
   loadCustomModelObject
 } from '../utils/customModelLoader.js';
+import {
+  resolveMobileArCustomModelBudget,
+  resolveSelectedLandLoadStatus,
+  selectActiveCustomModelIds,
+  SELECTED_LAND_LOAD_MAX_MS
+} from '../utils/mobileGpuBudget.js';
 
 export const AR_MAX_CONCURRENT_MODEL_LOADS = 3;
 import { createDepthFadedThreePrismWireframe } from '../utils/prismDepthFade.js';
@@ -336,6 +342,7 @@ export function useARPreview({
     totalCount: 0
   });
   const selectedLandApiDoneRef = useRef({ parcelId: '', done: true });
+  const [selectedLandApiDoneTick, setSelectedLandApiDoneTick] = useState(0);
 
   const [mapOpen, setMapOpen] = useState(false);
   const [mapInitialDimensionMode, setMapInitialDimensionMode] = useState('3d');
@@ -615,24 +622,29 @@ export function useARPreview({
         }
 
         selectedLandApiDoneRef.current = { parcelId: arSelectedLandId, done: true };
-        const hasPendingCustom3d = validFull.some(
-          (sc) => sc.modelType === 'custom-3d' && sc.customModel?.format
-        );
+        const nextStatus = resolveSelectedLandLoadStatus({
+          arSelectedLandId,
+          apiDone: true,
+          sculptures: validFull,
+          loadedEntriesMap: arSculptureEntriesRef.current
+        });
         setSelectedLandLoadState((prev) => {
           if (prev.parcelId !== arSelectedLandId) return prev;
           return {
             parcelId: arSelectedLandId,
-            status: hasPendingCustom3d && prev.status === 'loading' ? 'loading' : 'ready',
+            status: nextStatus === 'loading' && prev.status === 'loading' ? 'loading' : 'ready',
             loadedCount: readyCount,
             totalCount: total
           };
         });
+        setSelectedLandApiDoneTick((n) => n + 1);
       } catch {
         if (!cancelled) {
           selectedLandApiDoneRef.current = { parcelId: arSelectedLandId, done: true };
           setSelectedLandLoadState((prev) =>
             prev.parcelId === arSelectedLandId ? { ...prev, status: 'ready' } : prev
           );
+          setSelectedLandApiDoneTick((n) => n + 1);
         }
       }
     })();
@@ -641,6 +653,23 @@ export function useARPreview({
       cancelled = true;
     };
   }, [arSelectedLandId]);
+
+  // Safety cap so a slow 5G GLB download or stalled request can NEVER trap the centered
+  // "Loading land art..." overlay on screen indefinitely; slow models keep streaming in the background.
+  useEffect(() => {
+    if (selectedLandLoadState?.status !== 'loading' || !selectedLandLoadState?.parcelId) {
+      return undefined;
+    }
+    const targetParcelId = selectedLandLoadState.parcelId;
+    const timer = setTimeout(() => {
+      setSelectedLandLoadState((prev) =>
+        prev.parcelId === targetParcelId && prev.status === 'loading'
+          ? { ...prev, status: 'ready' }
+          : prev
+      );
+    }, SELECTED_LAND_LOAD_MAX_MS);
+    return () => clearTimeout(timer);
+  }, [selectedLandLoadState?.parcelId, selectedLandLoadState?.status]);
 
   // Clean up cached AR sculpture meshes & land prisms strictly on hook unmount
   useEffect(() => {
@@ -718,10 +747,28 @@ export function useARPreview({
 
     // When entering or inside Publish, strictly hide all other art, models, and land items
     // so the user ONLY sees the art they just made or the 3D model they just placed.
-    // Keep cached children mounted (invisible) so publish-time overlap checks stay accurate
-    // and returning to Draw does not re-download GLB models.
+    // On constrained mobile GPUs / iOS Safari, proactively release heavy nearby custom-3D
+    // GLB GPU meshes during Publish to stay well below WebKit's Jetsam memory ceiling
+    // (JS state for publish-time overlap checks stays intact, and cached ArrayBuffers reload fast).
+    const mobileModelBudget = resolveMobileArCustomModelBudget({ vehicleArMode });
     if (mode === 'publish' || isolatePublishArt) {
       group.visible = false;
+      if (mobileModelBudget.disposeCustomModelsOnPublish) {
+        for (const [cachedId, cachedEntry] of entries.entries()) {
+          if (!cachedEntry?.isCustom3d) continue;
+          cachedEntry.cancelled = true;
+          arModelLoadQueueRef.current?.cancel?.(cachedId);
+          try {
+            cachedEntry.abortController?.abort();
+          } catch {
+            // ignore abort error
+          }
+          cachedEntry.abortController = null;
+          if (cachedEntry.sub?.parent) cachedEntry.sub.parent.remove(cachedEntry.sub);
+          if (cachedEntry.sub) disposeObject3D(cachedEntry.sub);
+          entries.delete(cachedId);
+        }
+      }
       setVisibleOtherItemsCount((prev) => (prev === 0 ? prev : 0));
       if (arTargetedIdRef.current) {
         arTargetedIdRef.current = '';
@@ -838,6 +885,38 @@ export function useARPreview({
       ? Number(atmosphericTintRef.current)
       : DEFAULT_ATMOSPHERIC_HAZE_HEX;
 
+    // Pre-rank in-range custom-3D GLB sculptures so constrained mobile GPUs (e.g. iOS Safari in
+    // dense plazas with multiple 80k-tri monuments) mount only the highest-priority models at once
+    // (always including every model on the selected land, then inside-land, then nearest by distance).
+    const custom3dCandidates = [];
+    for (const sc of sculpturesPool) {
+      if (!sc?.id) continue;
+      const scId = String(sc.id);
+      if (cleanEditingId && scId === cleanEditingId) continue;
+      if (!(sc.modelType === 'custom-3d' && sc.customModel?.format)) continue;
+      const parentLand = sc?.parcelId ? landByParcelId.get(sc.parcelId) || null : null;
+      const offset = latLngOffsetMeters(anchorLoc.lat, anchorLoc.lng, sc.lat, sc.lng);
+      const ax = Number(sc.anchorOffset?.dx || 0);
+      const az = Number(sc.anchorOffset?.dz || 0);
+      const parentRotDeg = Number(parentLand?.volume?.rotationDeg || 0);
+      const worldOff = parcelLocalMetersToWorldMeters(ax, az, parentRotDeg);
+      const dist = Math.hypot(offset.east + worldOff.east, -offset.north + worldOff.south);
+      const inRange = !vehicleArMode
+        ? isWithinArCameraVisibilityRange(dist)
+        : isWithinArCameraVisibilityRange(dist, VEHICLE_AR_LOOKAHEAD_METERS);
+      if (!inRange) continue;
+      custom3dCandidates.push({
+        id: scId,
+        isOnSelectedLand: Boolean(arSelectedLandId && sc?.parcelId === arSelectedLandId),
+        isOnInsideLand: Boolean(parentLand?.isInside),
+        distanceMeters: dist
+      });
+    }
+    const allowedCustomModelIds = selectActiveCustomModelIds(
+      custom3dCandidates,
+      mobileModelBudget.maxActiveCustomModels
+    );
+
     for (const sc of sculpturesPool) {
       if (!sc?.id) continue;
       const scId = String(sc.id);
@@ -860,6 +939,11 @@ export function useARPreview({
           continue;
         }
       } else if (!isWithinArCameraVisibilityRange(dist, VEHICLE_AR_LOOKAHEAD_METERS)) {
+        continue;
+      }
+
+      const isCustom3dCheck = Boolean(sc.modelType === 'custom-3d' && sc.customModel?.format);
+      if (isCustom3dCheck && !allowedCustomModelIds.has(scId)) {
         continue;
       }
 
@@ -1070,8 +1154,13 @@ export function useARPreview({
               }
               return loadCustomModelObject(sc, resolveApiUrl, { signal: abortCtrl.signal })
                 .then((loaded) => {
-                  if (capturedEntry.cancelled || abortCtrl.signal.aborted || !loaded) {
+                  if (capturedEntry.cancelled || abortCtrl.signal.aborted) {
                     if (loaded?.object3d) disposeObject3D(loaded.object3d);
+                    return;
+                  }
+                  if (!loaded) {
+                    capturedEntry.loaded = true;
+                    setArModelLoadedTick((n) => n + 1);
                     return;
                   }
               const latestParcel = capturedEntry.sub.userData?.parcel || parentLand;
@@ -1533,6 +1622,7 @@ export function useARPreview({
     selectedLandSnapshot,
     nearbyGroupRef,
     arModelLoadedTick,
+    selectedLandApiDoneTick,
     editingSculptureId,
     fadeOtherItems,
     isolatePublishArt,

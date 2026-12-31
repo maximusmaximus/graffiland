@@ -73,6 +73,7 @@ import {
   stepCameraStillnessTracker
 } from '../../utils/cameraStillnessDetector.js';
 import { captureCleanArCameraSnapshot } from '../../utils/cameraSnapshotCapture.js';
+import { resolveWebGlRendererBudget } from '../../utils/mobileGpuBudget.js';
 import XeroIcon from '../XeroIcon.jsx';
 import ToolCenterReticle from './ToolCenterReticle.jsx';
 
@@ -396,12 +397,13 @@ function ARViewportCanvasInner({
     xrRig.add(xrRenderCamera);
     scene.add(xrRig);
 
+    const arGpuBudget = resolveWebGlRendererBudget({ role: 'ar-viewport' });
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
-      antialias: true,
-      preserveDrawingBuffer: true
+      antialias: arGpuBudget.antialias,
+      preserveDrawingBuffer: arGpuBudget.preserveDrawingBuffer
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MODEL_RENDER_CONTINUITY.maxDprMobile));
+    renderer.setPixelRatio(Math.min(arGpuBudget.pixelRatio, MODEL_RENDER_CONTINUITY.maxDprMobile));
     renderer.setSize(host.clientWidth, host.clientHeight);
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = MODEL_RENDER_CONTINUITY.colorSpace;
@@ -473,8 +475,8 @@ function ARViewportCanvasInner({
     );
     dirLight.position.set(...MODEL_RENDER_CONTINUITY.keyPosition);
     dirLight.castShadow = !initArViewOnly;
-    dirLight.shadow.mapSize.width = 1024;
-    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.mapSize.width = arGpuBudget.shadowMapSize;
+    dirLight.shadow.mapSize.height = arGpuBudget.shadowMapSize;
     dirLight.shadow.camera.near = 0.5;
     dirLight.shadow.camera.far = 48;
     const shadowBound = 18;

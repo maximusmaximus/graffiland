@@ -693,6 +693,8 @@ export function stepCalibrationHealthMonitor(
     lastOrientationEventTs = 0,
     webxrActive = false,
     magneticInterference = false,
+    gyroHeadingHoldActive = false,
+    hasUnsavedDraft = false,
     anchorLocation = null,
     currentLocation = null,
     currentLocationTs = 0,
@@ -769,7 +771,25 @@ export function stepCalibrationHealthMonitor(
   }
 
   // 4) Sustained magnetic interference (ignore brief spikes < 4.5s)
+  // When CoreMotion / relative gyro heading hold is actively keeping 3D orientation steady
+  // (e.g. iOS "Holding steady · Compass interference" near metal/cars downtown) OR when the user
+  // already has in-progress art on canvas, keep tracking calibrated with the non-blocking compass
+  // pill instead of nuking calibration to 'lost' and hiding Draw/Done tools every 4.5 seconds!
   if (!webxrActive && magneticInterference) {
+    if (gyroHeadingHoldActive || hasUnsavedDraft) {
+      st.magInterferenceSinceMs = 0;
+      if (st.relocalizingReason === 'magnetic_interference') {
+        st.relocalizingSinceMs = 0;
+        st.relocalizingReason = '';
+        st.relocalizingMeta = null;
+      }
+      return {
+        status: 'calibrated',
+        silentRelocked: false,
+        gyroHoldProtected: true,
+        loss: null
+      };
+    }
     if (!st.magInterferenceSinceMs) st.magInterferenceSinceMs = nowMs;
     if (nowMs - st.magInterferenceSinceMs >= CALIBRATION_MAG_INTERFERENCE_MS) {
       if (hasSessionOrbKeyframes && !st.relocalizingSinceMs) {
@@ -816,9 +836,10 @@ export function stepCalibrationHealthMonitor(
     }
 
     if (st.relocatedStreak >= CALIBRATION_RELOCATE_CONFIRMED_FIXES) {
-      // While actively walking toward a land with the camera open (and no locked unsaved draft),
-      // seamlessly re-anchor & refresh calibration behind the scenes instead of interrupting with a blocking modal.
-      if (backgroundWalkCalibration) {
+      // While actively walking toward a land with the camera open OR carrying in-progress art
+      // (so the user can walk back to their land or tap "Place Outside Instead" & finish/publish),
+      // seamlessly re-anchor behind the scenes instead of blocking Done/Publish with a Calibration Reset card.
+      if (backgroundWalkCalibration || hasUnsavedDraft) {
         st.relocatedStreak = 0;
         st.relocalizingSinceMs = 0;
         st.relocalizingReason = '';

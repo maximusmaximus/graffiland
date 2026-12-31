@@ -3079,18 +3079,23 @@ export default function MobileStudio({
         brush.notifyToolUnavailable('publish', describeLocationNeededAction());
         return;
       }
-      if (!pol.cameraReadyRef.current) {
+      if (!pol.cameraReadyRef.current && !hasAnyArt) {
         brush.notifyToolUnavailable('publish', describeCameraNeededAction());
         return;
       }
       const cov = pol.polRef.current.getSceneCoverage();
-      if (!cov.optimal) {
+      // Once the user already created art on canvas (having passed initial calibration to draw/place),
+      // never let a transient calibration refresh block them from opening Publish & saving their art.
+      if (!cov.optimal && !hasAnyArt) {
         brush.notifyToolUnavailable(
           'publish',
           `Scan space to 100% (${cov.scannedCount}/${cov.targetCount}). Pan phone around.`
         );
         return;
       }
+      // Flush local draft synchronously right before entering Publish so an unexpected mobile browser
+      // tab reload can never lose the user's strokes, title, or description.
+      drafts.flushLocalDraftNow?.();
       if (brush.modeRef.current !== 'publish') {
         const prevView = capturePublishReturnView({
           mode: brush.modeRef.current,
@@ -3130,6 +3135,7 @@ export default function MobileStudio({
       publishEdgeState.strictLand,
       brush,
       captureSculptureSnapshot,
+      drafts,
       initialLandDeparture.departed,
       initialLandDeparture.landName,
       pol,
@@ -6244,6 +6250,11 @@ export default function MobileStudio({
             onCancelPendingChat={clearPendingChatAfterCalibration}
             sensorStatus={pol.sensorStatus}
             voxelCount={brush.voxels.length}
+            hasUnsavedArt={Boolean(brush.voxels.length > 0 || placedCatalogItem)}
+            onFinishAndPublish={() => {
+              brush.stopBrushPainting();
+              openPublishSheet();
+            }}
             showWebXrPreCalPrompt={showWebXrPreCalPrompt}
             webxrSupported={pol.webxrSupported}
             webxrActive={pol.webxrActive}
@@ -6383,6 +6394,13 @@ export default function MobileStudio({
 
         {!hasFullscreenOverlay &&
           !isInteractingWithLand &&
+          !(
+            !isArViewOnly &&
+            !isTransformMode &&
+            (Boolean(pol.mappingRestartPrompt || pol.calibrationLoss || pol.calibrationState === 'lost') ||
+              (!pol.calibrationReady && !pol.calibrationDismissedReason) ||
+              showWebXrPreCalPrompt)
+          ) &&
           returnToLandTarget &&
           effectiveReturnGuidance && (
             <ARLandGuidanceOverlay

@@ -1127,6 +1127,10 @@ export function useProofOfLocation({
             lastOrientationEventTs: lastOrientationEventTsRef.current,
             webxrActive: xrLive,
             magneticInterference: Boolean(orientationFusionRef.current?.magneticInterference),
+            gyroHeadingHoldActive: Boolean(
+              orientationFusionRef.current?.hasGyroHeadingHold?.(nowMs)
+            ),
+            hasUnsavedDraft,
             anchorLocation: calibratedAnchorLocRef.current,
             currentLocation: locationRef.current,
             currentLocationTs: lastLocationTsRef.current,
