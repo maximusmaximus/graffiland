@@ -6,6 +6,11 @@ import {
   clearLocalDraft,
   saveLocalDraft
 } from '../utils/clipboard.js';
+import {
+  restorePlacedCatalogItemFromDraft,
+  sanitizeArtTransformForStorage,
+  sanitizePlacedCatalogItemForStorage
+} from '../utils/mobileDraftRecovery.js';
 
 export const CLOUD_DRAFT_AUTOSAVE_DEBOUNCE_MS = 20000;
 export const AGENT_SESSION_POLL_INTERVAL_MS = 25000;
@@ -43,18 +48,27 @@ export function useDrafts({
   setSensorBanner,
   showTemporaryHint,
   drawActivity = null,
-  markDrawActivity = null
+  markDrawActivity = null,
+  placedCatalogItem = null,
+  artTransform = null
 }) {
   const [activeDraftId, setActiveDraftId] = useState(initialDraft.activeDraftId || '');
   const [draftsOpen, setDraftsOpen] = useState(false);
   const [cloudDrafts, setCloudDrafts] = useState([]);
   const [draftsBusy, setDraftsBusy] = useState(false);
   const [draftError, setDraftError] = useState('');
-  const [draftStatusText, setDraftStatusText] = useState(() =>
-    Array.isArray(initialDraft.voxels) && initialDraft.voxels.length > 0
+  const [draftStatusText, setDraftStatusText] = useState(() => {
+    const restoredCatalog = restorePlacedCatalogItemFromDraft(initialDraft);
+    if (restoredCatalog && Array.isArray(initialDraft.voxels) && initialDraft.voxels.length > 0) {
+      return `Restored "${restoredCatalog.title}" + ${initialDraft.voxels.length} blocks`;
+    }
+    if (restoredCatalog) {
+      return `Restored "${restoredCatalog.title}"`;
+    }
+    return Array.isArray(initialDraft.voxels) && initialDraft.voxels.length > 0
       ? `Restored ${initialDraft.voxels.length} blocks`
-      : ''
-  );
+      : '';
+  });
 
   const [agentOpen, setAgentOpen] = useState(false);
   const [agentBusy, setAgentBusy] = useState(false);
@@ -122,8 +136,11 @@ export function useDrafts({
   );
 
   useEffect(() => {
+    const storedCatalogItem = sanitizePlacedCatalogItemForStorage(placedCatalogItem);
+    const storedTransform = sanitizeArtTransformForStorage(artTransform);
     const hasContent =
       voxels.length > 0 ||
+      Boolean(storedCatalogItem) ||
       Boolean(title.trim()) ||
       Boolean(description.trim()) ||
       Boolean(surfaceAnchor);
@@ -145,6 +162,8 @@ export function useDrafts({
       reachMeters,
       surfaceAnchor,
       voxels,
+      placedCatalogItem: storedCatalogItem,
+      artTransform: storedTransform,
       lastDrawAt: drawActivity?.lastDrawAt ?? null,
       drawLocation: drawActivity?.drawLocation ?? null,
       updatedAt: new Date().toISOString()
@@ -154,19 +173,25 @@ export function useDrafts({
     const timer = setTimeout(() => {
       saveLocalDraft(snap);
       if (!user?.id) {
-        setDraftStatusText(`Auto-saved on device (${voxels.length} blocks)`);
+        if (storedCatalogItem && voxels.length === 0) {
+          setDraftStatusText(`Auto-saved "${storedCatalogItem.title}" on device`);
+        } else {
+          setDraftStatusText(`Auto-saved on device (${voxels.length} blocks)`);
+        }
       }
     }, 350);
 
     return () => clearTimeout(timer);
   }, [
     activeDraftId,
+    artTransform,
     cluePrompt,
     color,
     description,
     drawActivity?.drawLocation,
     drawActivity?.lastDrawAt,
     material,
+    placedCatalogItem,
     reachMeters,
     surfaceAnchor,
     title,

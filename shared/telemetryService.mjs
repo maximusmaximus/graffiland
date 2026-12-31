@@ -27,7 +27,9 @@ export const ALLOWED_TELEMETRY_EVENTS = new Set([
   'tracking_drift_event',
   'relocalization_outcome',
   'perf_health_heartbeat',
-  'land_mint_funnel'
+  'land_mint_funnel',
+  'webgl_context_event',
+  'mobile_reload_recovered'
 ]);
 
 const FORBIDDEN_PROP_KEYS = new Set([
@@ -343,6 +345,25 @@ export function summarizeTelemetryRows(rows = []) {
   let fpsCount = 0;
   const lockDurationsMs = [];
 
+  // Mobile WebGL context loss & unexpected reload recovery stability diagnostics
+  let webglLostEvents = 0;
+  let webglRestoredEvents = 0;
+  let webglCreateFailures = 0;
+  /** @type {Set<string>} */
+  const webglAffectedSessions = new Set();
+  let reloadRecoveries = 0;
+  let reloadRecoveredVoxels = 0;
+  let reloadRecoveredCatalogModels = 0;
+  let reloadDuringPublish = 0;
+  /** @type {Set<string>} */
+  const reloadRecoveredSessions = new Set();
+  /** @type {Map<string, { osFamily: string, webglLost: number, reloadRecoveries: number }>} */
+  const stabilityByOsMap = new Map();
+  /** @type {Map<string, { surface: string, webglLost: number, webglRestored: number, createFailures: number }>} */
+  const stabilityBySurfaceMap = new Map();
+  /** @type {Map<string, { events: number, webglLost: number, reloadRecoveries: number }>} */
+  const stabilityHotspotMap = new Map();
+
   for (const row of rows || []) {
     const sid = String(row.session_id || '');
     if (!sid) continue;
@@ -462,6 +483,73 @@ export function summarizeTelemetryRows(rows = []) {
         fpsSum += fps;
         fpsCount += 1;
       }
+    } else if (evName === 'webgl_context_event') {
+      const phase = String(props.phase || '').trim().toLowerCase();
+      const surface = cleanToken(props.surface || 'unknown', 40).toLowerCase() || 'unknown';
+      const osKey = String(row.os_family || sess.osFamily || 'unknown').toLowerCase() || 'unknown';
+      let surfEntry = stabilityBySurfaceMap.get(surface);
+      if (!surfEntry) {
+        surfEntry = { surface, webglLost: 0, webglRestored: 0, createFailures: 0 };
+        stabilityBySurfaceMap.set(surface, surfEntry);
+      }
+      if (phase === 'lost') {
+        webglLostEvents += 1;
+        surfEntry.webglLost += 1;
+        webglAffectedSessions.add(sid);
+        let osEntry = stabilityByOsMap.get(osKey);
+        if (!osEntry) {
+          osEntry = { osFamily: osKey, webglLost: 0, reloadRecoveries: 0 };
+          stabilityByOsMap.set(osKey, osEntry);
+        }
+        osEntry.webglLost += 1;
+        const gh6 = sanitizeGeohash6(row.geohash_6 || props.geohash_6 || props.geohash);
+        if (gh6) {
+          let spot = stabilityHotspotMap.get(gh6);
+          if (!spot) {
+            spot = { events: 0, webglLost: 0, reloadRecoveries: 0 };
+            stabilityHotspotMap.set(gh6, spot);
+          }
+          spot.events += 1;
+          spot.webglLost += 1;
+        }
+      } else if (phase === 'restored' || phase === 'recovered') {
+        webglRestoredEvents += 1;
+        surfEntry.webglRestored += 1;
+      } else if (phase === 'create_failed') {
+        webglCreateFailures += 1;
+        surfEntry.createFailures += 1;
+        webglAffectedSessions.add(sid);
+      }
+    } else if (evName === 'mobile_reload_recovered') {
+      reloadRecoveries += 1;
+      reloadRecoveredSessions.add(sid);
+      const kind = String(props.restored_kind || '').trim().toLowerCase();
+      if (kind === 'voxels' || kind === 'both' || Number(props.voxel_count || 0) > 0) {
+        reloadRecoveredVoxels += 1;
+      }
+      if (kind === 'catalog_model' || kind === 'both' || props.had_placed_model === true) {
+        reloadRecoveredCatalogModels += 1;
+      }
+      if (props.had_publish_open === true) {
+        reloadDuringPublish += 1;
+      }
+      const osKey = String(row.os_family || sess.osFamily || 'unknown').toLowerCase() || 'unknown';
+      let osEntry = stabilityByOsMap.get(osKey);
+      if (!osEntry) {
+        osEntry = { osFamily: osKey, webglLost: 0, reloadRecoveries: 0 };
+        stabilityByOsMap.set(osKey, osEntry);
+      }
+      osEntry.reloadRecoveries += 1;
+      const gh6 = sanitizeGeohash6(row.geohash_6 || props.geohash_6 || props.geohash);
+      if (gh6) {
+        let spot = stabilityHotspotMap.get(gh6);
+        if (!spot) {
+          spot = { events: 0, webglLost: 0, reloadRecoveries: 0 };
+          stabilityHotspotMap.set(gh6, spot);
+        }
+        spot.events += 1;
+        spot.reloadRecoveries += 1;
+      }
     }
   }
 
@@ -545,6 +633,22 @@ export function summarizeTelemetryRows(rows = []) {
     .sort((a, b) => b.events - a.events)
     .slice(0, 6);
 
+  const stabilityByOs = Array.from(stabilityByOsMap.values()).sort(
+    (a, b) => b.webglLost + b.reloadRecoveries - (a.webglLost + a.reloadRecoveries)
+  );
+  const stabilityBySurface = Array.from(stabilityBySurfaceMap.values()).sort(
+    (a, b) => b.webglLost + b.createFailures - (a.webglLost + a.createFailures)
+  );
+  const stabilityHotspots = Array.from(stabilityHotspotMap.entries())
+    .map(([geohash6, info]) => ({
+      geohash6,
+      events: info.events,
+      webglLost: info.webglLost,
+      reloadRecoveries: info.reloadRecoveries
+    }))
+    .sort((a, b) => b.events - a.events)
+    .slice(0, 6);
+
   return {
     totalEvents: (rows || []).length,
     totalSessions,
@@ -576,6 +680,20 @@ export function summarizeTelemetryRows(rows = []) {
         driftRawAccCount > 0 ? Math.round((driftRawAccSum / driftRawAccCount) * 10) / 10 : null,
       byReason: driftByReason,
       hotspots: driftHotspots
+    },
+    stability: {
+      webglLostEvents,
+      webglRestoredEvents,
+      webglCreateFailures,
+      webglAffectedSessions: webglAffectedSessions.size,
+      reloadRecoveries,
+      reloadRecoveredVoxels,
+      reloadRecoveredCatalogModels,
+      reloadDuringPublish,
+      reloadRecoveredSessions: reloadRecoveredSessions.size,
+      byOsFamily: stabilityByOs,
+      bySurface: stabilityBySurface,
+      hotspots: stabilityHotspots
     },
     relocalization: {
       attempts: relocAttempts,

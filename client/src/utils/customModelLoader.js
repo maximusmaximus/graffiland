@@ -13,7 +13,7 @@ import { extractSculptureScale } from '../../../shared/sculpturePlacement.mjs';
 import { disposeObject3D } from '../components/VoxelEngine3D.js';
 import { getStoredToken } from './api.js';
 import { normalizeMaterialContinuity } from './modelRenderContinuity.js';
-import { resolveMobileArCustomModelBudget } from './mobileGpuBudget.js';
+import { isConstrainedMobileGpu, resolveMobileArCustomModelBudget } from './mobileGpuBudget.js';
 
 // 1x1 opaque white PNG used when legacy GLB/GLTF models reference un-embedded relative
 // external image files (e.g. `Textures/colormap.png`) against a single-asset model endpoint
@@ -238,15 +238,229 @@ export function enforceCrispTexturesAndShading(root, maxAnisotropy = 8) {
   return normalizeMaterialContinuity(root, { maxAnisotropy });
 }
 
+const SHARED_TEXTURE_KEYS = [
+  'alphaMap',
+  'aoMap',
+  'bumpMap',
+  'clearcoatMap',
+  'clearcoatNormalMap',
+  'clearcoatRoughnessMap',
+  'displacementMap',
+  'emissiveMap',
+  'gradientMap',
+  'iridescenceMap',
+  'iridescenceThicknessMap',
+  'lightMap',
+  'map',
+  'metalnessMap',
+  'normalMap',
+  'roughnessMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'specularColorMap',
+  'specularIntensityMap',
+  'specularMap',
+  'thicknessMap',
+  'transmissionMap',
+  'anisotropyMap'
+];
+
+// Bounded ref-counted GPU asset template cache so duplicate high-poly GLB/OBJ/STL/PLY models
+// (e.g. multiple 80k-triangle SEBUH monuments across adjacent parcels in downtown Chico) share
+// the exact same GPU BufferGeometries & PBR Textures while keeping independent per-instance
+// transforms, scales, proximity opacity, and atmospheric haze tint.
+export const SHARED_GPU_ASSET_MAX_DESKTOP = 12;
+export const SHARED_GPU_ASSET_MAX_MOBILE = 8;
+/** @type {Map<string, { assetKey: string, templateRoot: THREE.Object3D, initialBox: THREE.Box3, refCount: number, lastAccessAt: number, byteLength: number, vertexCount: number, clonesServed: number }>} */
+const sharedGpuAssetCache = new Map();
+
+/**
+ * Computes a fast deterministic 64-bit dual-FNV-1a content fingerprint over raw 3D model bytes
+ * so duplicate assets served from different `/api/sculptures/<id>/model` URLs automatically share
+ * a single parsed GPU geometry & texture allocation.
+ */
+export function computeArrayBufferContentKey(bytesOrBuf, format = 'glb') {
+  const buf = toArrayBuffer(bytesOrBuf);
+  const byteLength = buf.byteLength;
+  const view = new Uint8Array(buf);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  const u32Count = Math.floor(byteLength / 4);
+  if (u32Count > 0) {
+    const words = new Uint32Array(buf, 0, u32Count);
+    for (let i = 0; i < u32Count; i += 1) {
+      const w = words[i];
+      h1 ^= w;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= (w >>> 16) | ((w & 0xffff) << 16);
+      h2 = Math.imul(h2, 0x01000193);
+    }
+  }
+  for (let i = u32Count * 4; i < byteLength; i += 1) {
+    h1 ^= view[i];
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= view[i] ^ 0xa5;
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  const cleanFmt = String(format || 'glb').trim().toLowerCase() || 'glb';
+  return `${cleanFmt}:${byteLength}:${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+}
+
+function hasSkinnedMeshNode(root) {
+  let found = false;
+  root?.traverse?.((obj) => {
+    if (obj?.isSkinnedMesh) found = true;
+  });
+  return found;
+}
+
+function markSharedGpuResources(root, assetKey, sharedFlag) {
+  let vertexCount = 0;
+  const seenGeos = new Set();
+  root?.traverse?.((obj) => {
+    const geo = obj.geometry;
+    if (geo && !seenGeos.has(geo)) {
+      seenGeos.add(geo);
+      geo.userData = geo.userData || {};
+      if (sharedFlag) {
+        geo.userData.__sharedGeometry = true;
+        geo.userData._sharedGpuAssetKey = assetKey;
+      } else {
+        delete geo.userData.__sharedGeometry;
+        delete geo.userData._sharedGpuAssetKey;
+      }
+      vertexCount += Number(geo.attributes?.position?.count || 0);
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+    for (const m of mats) {
+      if (!m) continue;
+      for (const k of SHARED_TEXTURE_KEYS) {
+        const tex = m[k];
+        if (tex && tex.isTexture) {
+          tex.userData = tex.userData || {};
+          if (sharedFlag) {
+            tex.userData.__sharedTexture = true;
+            tex.userData._sharedGpuAssetKey = assetKey;
+          } else {
+            delete tex.userData.__sharedTexture;
+            delete tex.userData._sharedGpuAssetKey;
+          }
+        }
+      }
+    }
+  });
+  return vertexCount;
+}
+
+function cloneMaterialPreservingSharedTextures(mat) {
+  if (!mat || typeof mat.clone !== 'function') return mat;
+  return mat.clone();
+}
+
+function cloneSharedTemplateHierarchy(templateRoot) {
+  const cloned = templateRoot.clone(true);
+  cloned.traverse((obj) => {
+    if (!obj.material) return;
+    if (Array.isArray(obj.material)) {
+      obj.material = obj.material.map(cloneMaterialPreservingSharedTextures);
+    } else {
+      obj.material = cloneMaterialPreservingSharedTextures(obj.material);
+    }
+  });
+  return cloned;
+}
+
+function destroySharedGpuCacheEntry(entry) {
+  if (!entry?.templateRoot) return;
+  markSharedGpuResources(entry.templateRoot, entry.assetKey, false);
+  disposeObject3D(entry.templateRoot);
+}
+
+function getSharedGpuAssetCacheLimit() {
+  return isConstrainedMobileGpu() ? SHARED_GPU_ASSET_MAX_MOBILE : SHARED_GPU_ASSET_MAX_DESKTOP;
+}
+
+function pruneIdleSharedGpuAssets(maxKeep = getSharedGpuAssetCacheLimit()) {
+  let evicted = 0;
+  for (const [key, entry] of Array.from(sharedGpuAssetCache.entries())) {
+    if (sharedGpuAssetCache.size <= maxKeep) break;
+    if (entry.refCount <= 0) {
+      sharedGpuAssetCache.delete(key);
+      destroySharedGpuCacheEntry(entry);
+      evicted += 1;
+    }
+  }
+  return evicted;
+}
+
+function releaseSharedGpuAssetRef(assetKey) {
+  const entry = sharedGpuAssetCache.get(assetKey);
+  if (!entry) return;
+  entry.refCount = Math.max(0, entry.refCount - 1);
+  entry.lastAccessAt = Date.now();
+  if (entry.refCount === 0 && sharedGpuAssetCache.size > getSharedGpuAssetCacheLimit()) {
+    pruneIdleSharedGpuAssets();
+  }
+}
+
+export function evictIdleSharedModelAssets({ keepKeys = null } = {}) {
+  const keepSet =
+    keepKeys instanceof Set ? keepKeys : Array.isArray(keepKeys) ? new Set(keepKeys) : null;
+  let evicted = 0;
+  for (const [key, entry] of Array.from(sharedGpuAssetCache.entries())) {
+    if (keepSet && keepSet.has(key)) continue;
+    if (entry.refCount <= 0) {
+      sharedGpuAssetCache.delete(key);
+      destroySharedGpuCacheEntry(entry);
+      evicted += 1;
+    }
+  }
+  return evicted;
+}
+
+export function clearSharedModelAssetCache() {
+  for (const entry of sharedGpuAssetCache.values()) {
+    destroySharedGpuCacheEntry(entry);
+  }
+  sharedGpuAssetCache.clear();
+}
+
+export function getSharedModelAssetCacheStats() {
+  let activeRefs = 0;
+  let totalClonesServed = 0;
+  let totalVertices = 0;
+  for (const entry of sharedGpuAssetCache.values()) {
+    activeRefs += entry.refCount;
+    totalClonesServed += entry.clonesServed;
+    totalVertices += entry.vertexCount;
+  }
+  return {
+    entries: sharedGpuAssetCache.size,
+    activeRefs,
+    totalClonesServed,
+    totalVertices,
+    maxEntries: getSharedGpuAssetCacheLimit()
+  };
+}
+
 function normalizeLoadedObject(
   root,
   customModel = {},
-  { maxAnisotropy = 8, applyCustomScale = true, meshStats = null } = {}
+  {
+    maxAnisotropy = 8,
+    applyCustomScale = true,
+    meshStats = null,
+    precomputedInitialBox = null,
+    skipMaterialContinuity = false
+  } = {}
 ) {
   const wrapper = new THREE.Group();
   wrapper.add(root);
 
-  const initialBox = new THREE.Box3().setFromObject(wrapper);
+  const initialBox =
+    precomputedInitialBox && !precomputedInitialBox.isEmpty()
+      ? precomputedInitialBox.clone()
+      : new THREE.Box3().setFromObject(wrapper);
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
   if (!initialBox.isEmpty()) {
@@ -282,7 +496,9 @@ function normalizeLoadedObject(
     }
   });
 
-  enforceCrispTexturesAndShading(wrapper, maxAnisotropy);
+  if (!skipMaterialContinuity) {
+    enforceCrispTexturesAndShading(wrapper, maxAnisotropy);
+  }
 
   const bounds = new THREE.Box3().setFromObject(wrapper);
   const finalSize = new THREE.Vector3();
@@ -331,13 +547,46 @@ export async function parseCustomModelBytes(
   bytesOrBuf,
   formatRaw,
   customModel = {},
-  { maxAnisotropy = 8, applyCustomScale = true, basePath = '', meshStats = null } = {}
+  {
+    maxAnisotropy = 8,
+    applyCustomScale = true,
+    basePath = '',
+    meshStats = null,
+    shareGpuGeometry = true
+  } = {}
 ) {
   const format = String(formatRaw || customModel?.format || '').trim().toLowerCase();
   const arrayBuffer = toArrayBuffer(bytesOrBuf);
   const byteView = new Uint8Array(arrayBuffer);
   if (byteView.length === 0) {
     throw new Error(`Empty .${format || '3d'} model payload.`);
+  }
+
+  // Fast shared GPU geometry + texture hit path: duplicate high-poly models (e.g. multiple
+  // 80k-triangle monuments across nearby lands) clone only the lightweight scene hierarchy +
+  // material shells and reuse the exact same BufferGeometries and PBR Textures in GPU VRAM.
+  const assetKey = shareGpuGeometry ? computeArrayBufferContentKey(arrayBuffer, format) : '';
+  if (assetKey) {
+    const cachedTemplate = sharedGpuAssetCache.get(assetKey);
+    if (cachedTemplate) {
+      cachedTemplate.refCount += 1;
+      cachedTemplate.clonesServed += 1;
+      cachedTemplate.lastAccessAt = Date.now();
+      // Refresh LRU order
+      sharedGpuAssetCache.delete(assetKey);
+      sharedGpuAssetCache.set(assetKey, cachedTemplate);
+      const clonedRoot = cloneSharedTemplateHierarchy(cachedTemplate.templateRoot);
+      const normalized = normalizeLoadedObject(clonedRoot, customModel, {
+        maxAnisotropy,
+        applyCustomScale,
+        meshStats,
+        precomputedInitialBox: cachedTemplate.initialBox,
+        skipMaterialContinuity: true
+      });
+      normalized.object3d.userData._sharedGpuAssetKey = assetKey;
+      normalized.object3d.userData._releaseSharedGpuAsset = () => releaseSharedGpuAssetRef(assetKey);
+      return normalized;
+    }
   }
 
   let root;
@@ -447,6 +696,35 @@ export async function parseCustomModelBytes(
     }
   } else {
     throw new Error(`Unsupported 3D model format: ${format}`);
+  }
+
+  if (assetKey && !hasSkinnedMeshNode(root)) {
+    enforceCrispTexturesAndShading(root, maxAnisotropy);
+    const initialBox = new THREE.Box3().setFromObject(root);
+    const vertexCount = markSharedGpuResources(root, assetKey, true);
+    const cacheEntry = {
+      assetKey,
+      templateRoot: root,
+      initialBox,
+      refCount: 1,
+      lastAccessAt: Date.now(),
+      byteLength: arrayBuffer.byteLength,
+      vertexCount,
+      clonesServed: 1
+    };
+    sharedGpuAssetCache.set(assetKey, cacheEntry);
+    pruneIdleSharedGpuAssets();
+    const clonedRoot = cloneSharedTemplateHierarchy(root);
+    const normalized = normalizeLoadedObject(clonedRoot, customModel, {
+      maxAnisotropy,
+      applyCustomScale,
+      meshStats,
+      precomputedInitialBox: initialBox,
+      skipMaterialContinuity: true
+    });
+    normalized.object3d.userData._sharedGpuAssetKey = assetKey;
+    normalized.object3d.userData._releaseSharedGpuAsset = () => releaseSharedGpuAssetRef(assetKey);
+    return normalized;
   }
 
   return normalizeLoadedObject(root, customModel, { maxAnisotropy, applyCustomScale, meshStats });
@@ -629,6 +907,9 @@ export function evictFarCustomModelBuffers({
       evictedCount += 1;
       evictedBytes += sz;
     }
+  }
+  if (evictedCount > 0) {
+    evictIdleSharedModelAssets();
   }
   return {
     evictedCount,

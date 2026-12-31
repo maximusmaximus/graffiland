@@ -33,6 +33,7 @@ import {
 import {
   createPriorityModelLoadQueue,
   evictFarCustomModelBuffers,
+  evictIdleSharedModelAssets,
   loadCustomModelObject
 } from '../utils/customModelLoader.js';
 import {
@@ -768,6 +769,7 @@ export function useARPreview({
           if (cachedEntry.sub) disposeObject3D(cachedEntry.sub);
           entries.delete(cachedId);
         }
+        evictIdleSharedModelAssets();
       }
       setVisibleOtherItemsCount((prev) => (prev === 0 ? prev : 0));
       if (arTargetedIdRef.current) {

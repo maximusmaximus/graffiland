@@ -73,6 +73,11 @@ import {
   stepCameraStillnessTracker
 } from '../../utils/cameraStillnessDetector.js';
 import { captureCleanArCameraSnapshot } from '../../utils/cameraSnapshotCapture.js';
+import {
+  encodeCoarseGeohash6,
+  flushTelemetry,
+  trackTelemetryEvent
+} from '../../utils/clientTelemetry.js';
 import { resolveWebGlRendererBudget } from '../../utils/mobileGpuBudget.js';
 import XeroIcon from '../XeroIcon.jsx';
 import ToolCenterReticle from './ToolCenterReticle.jsx';
@@ -183,6 +188,7 @@ function ARViewportCanvasInner({
   onVideoMounted = null,
   onCameraRefreshNeeded = null,
   onArLandGuidance = null,
+  onSceneReady = null,
   fadeOtherItemsRef = null,
   isolatePublishArt = false,
   isolatePublishArtRef = null,
@@ -277,6 +283,8 @@ function ARViewportCanvasInner({
   const effectiveRenderPaused = Boolean(renderPaused || cameraHidden);
   const renderPausedRef = useRef(effectiveRenderPaused);
   renderPausedRef.current = effectiveRenderPaused;
+  const onSceneReadyRef = useRef(onSceneReady);
+  onSceneReadyRef.current = onSceneReady;
   const [hasBeenUnpaused, setHasBeenUnpaused] = useState(() => !effectiveRenderPaused);
   useEffect(() => {
     if (!effectiveRenderPaused && !hasBeenUnpaused) {
@@ -431,6 +439,17 @@ function ARViewportCanvasInner({
       ev.preventDefault();
       contextLostRef.current = true;
       setContextLost(true);
+      const loc = locationRef?.current || null;
+      const gh6 = loc ? encodeCoarseGeohash6(loc.lat, loc.lng) : '';
+      trackTelemetryEvent('webgl_context_event', {
+        phase: 'lost',
+        surface: 'ar_viewport',
+        render_paused: Boolean(renderPausedRef.current),
+        ...(gh6 ? { geohash_6: gh6 } : {})
+      });
+      if (!renderPausedRef.current) {
+        flushTelemetry({ useBeacon: true });
+      }
       clearTimeout(contextRecoverTimerRef.current);
       if (renderPausedRef.current) {
         // Silently defer recovery until user returns from map/modal to AR view
@@ -448,6 +467,10 @@ function ARViewportCanvasInner({
       contextLostRef.current = false;
       needsRemountOnResumeRef.current = false;
       setContextLost(false);
+      trackTelemetryEvent('webgl_context_event', {
+        phase: 'restored',
+        surface: 'ar_viewport'
+      });
       resumeLoopRef.current?.();
       onCameraRefreshNeededRef.current?.({ reason: 'webgl_restored', force: true });
     };
@@ -633,6 +656,7 @@ function ARViewportCanvasInner({
     if (voxelsRef.current?.length) {
       rebuildDraftMesh(voxelsRef.current);
     }
+    onSceneReadyRef.current?.();
 
     const syncLiveLensFov = () => {
       if (!host) return;
