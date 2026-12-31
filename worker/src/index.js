@@ -581,6 +581,19 @@ function createResilientD1Adapter(
       });
       return res.results || [];
     },
+    batchAll: async (queries = []) => {
+      if (!Array.isArray(queries) || queries.length === 0) return [];
+      const stmts = queries.map((q) => {
+        const sql = typeof q === 'string' ? q : q.sql;
+        const params = typeof q === 'string' ? [] : q.params || [];
+        return db.prepare(sql).bind(...params);
+      });
+      const results = await runD1WithBackoff(() => db.batch(stmts), {
+        maxRetries: readRetries,
+        baseDelayMs: readBaseDelayMs
+      });
+      return (results || []).map((r) => r?.results || []);
+    },
     run: (sql, params = []) =>
       runD1WithBackoff(() => db.prepare(sql).bind(...params).run(), {
         maxRetries: writeRetries,

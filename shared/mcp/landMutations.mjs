@@ -135,15 +135,24 @@ function resolveVolumeAnchorAltitude(vr, scRows = []) {
     return String(a?.created_at || '').localeCompare(String(b?.created_at || ''));
   });
   for (const row of ordered) {
-    let pol = null;
-    if (row?.pol_json) {
+    let elev = null;
+    if (row?.pol_elevation_json) {
       try {
-        pol = typeof row.pol_json === 'string' ? JSON.parse(row.pol_json) : row.pol_json;
+        elev =
+          typeof row.pol_elevation_json === 'string'
+            ? JSON.parse(row.pol_elevation_json)
+            : row.pol_elevation_json;
       } catch {
-        pol = null;
+        elev = null;
+      }
+    } else if (row?.pol_json) {
+      try {
+        const pol = typeof row.pol_json === 'string' ? JSON.parse(row.pol_json) : row.pol_json;
+        elev = pol?.elevation || null;
+      } catch {
+        elev = null;
       }
     }
-    const elev = pol?.elevation || null;
     if (!elev) continue;
     const msl = finiteAltitudeOrNull(elev.anchorAltitudeMslMeters);
     const mslSrc = String(elev.altitudeMslSource || '').trim();
@@ -193,168 +202,253 @@ function resolveVolumeAnchorAltitude(vr, scRows = []) {
 
 export async function listLandsWithCurations(db) {
   await reapAndArchiveExpiredLands(db).catch(() => {});
-  const scRows = await db
-    .all(
-      `SELECT
-        s.parcel_id,
-        s.geohash,
-        COUNT(*) AS visible_count,
-        MAX(s.created_at) AS latest_at,
-        MIN(s.created_at) AS first_at,
-        (SELECT COUNT(*) FROM sculpture_chat_boards b
-          LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-          WHERE b.sculpture_id = s.parcel_id OR bs.parcel_id = s.parcel_id) AS chat_initialized,
-        (SELECT COUNT(*) FROM sculpture_chat_messages m
-          LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
-          WHERE m.sculpture_id = s.parcel_id OR ms.parcel_id = s.parcel_id) AS chat_message_count,
-        COALESCE((SELECT SUM(pb.pin_count) FROM sculpture_pin_batches pb
-          LEFT JOIN sculptures ps ON ps.id = pb.sculpture_id
-          WHERE pb.sculpture_id = s.parcel_id OR (ps.parcel_id = s.parcel_id AND ps.hidden = 0)), 0) AS chat_pin_count,
-        (SELECT GROUP_CONCAT(lc.contributor_sub) FROM land_contributors lc WHERE lc.parcel_id = s.parcel_id) AS contributor_subs_csv,
-        (SELECT GROUP_CONCAT(w.user_sub) FROM land_chat_whitelist w WHERE w.parcel_id = s.parcel_id) AS chat_whitelist_subs_csv
-       FROM sculptures s
-       WHERE s.hidden = 0
-       GROUP BY s.parcel_id, s.geohash`
-    )
-    .catch(() =>
-      db.all(
-        `SELECT
-          parcel_id,
-          geohash,
-          COUNT(*) AS visible_count,
-          MAX(created_at) AS latest_at,
-          MIN(created_at) AS first_at
-         FROM sculptures
-         WHERE hidden = 0
-         GROUP BY parcel_id, geohash`
+
+  // Execute flat, single-pass aggregate queries in a single D1 batch RPC when supported
+  // (falling back to concurrent per-query reads with schema guards on legacy/test DBs).
+  // Eliminates correlated per-parcel LEFT JOIN ... OR subqueries and bulk voxels_json/pol_json
+  // reads so /api/lands stays sub-second and avoids D1 7429 overload bursts.
+  const coreBatchQueries = [
+    `SELECT
+      parcel_id,
+      geohash,
+      COUNT(*) AS visible_count,
+      MAX(created_at) AS latest_at,
+      MIN(created_at) AS first_at
+     FROM sculptures
+     WHERE hidden = 0
+     GROUP BY parcel_id, geohash`,
+    'SELECT * FROM land_parcels ORDER BY updated_at DESC',
+    `SELECT COALESCE(bs.parcel_id, b.sculpture_id) AS resolved_parcel_id,
+            COUNT(*) AS cnt
+     FROM sculpture_chat_boards b
+     LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
+     GROUP BY COALESCE(bs.parcel_id, b.sculpture_id)`,
+    `SELECT COALESCE(ms.parcel_id, m.sculpture_id) AS resolved_parcel_id,
+            COUNT(*) AS cnt
+     FROM sculpture_chat_messages m
+     LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
+     GROUP BY COALESCE(ms.parcel_id, m.sculpture_id)`,
+    `SELECT COALESCE(ps.parcel_id, pb.sculpture_id) AS resolved_parcel_id,
+            COALESCE(SUM(pb.pin_count), 0) AS cnt
+     FROM sculpture_pin_batches pb
+     LEFT JOIN sculptures ps ON ps.id = pb.sculpture_id
+     WHERE ps.id IS NULL OR ps.hidden = 0
+     GROUP BY COALESCE(ps.parcel_id, pb.sculpture_id)`,
+    `SELECT parcel_id, GROUP_CONCAT(contributor_sub) AS subs_csv
+     FROM land_contributors
+     GROUP BY parcel_id`,
+    `SELECT parcel_id, GROUP_CONCAT(user_sub) AS subs_csv
+     FROM land_chat_whitelist
+     GROUP BY parcel_id`,
+    'SELECT * FROM land_steward_state',
+    `SELECT parcel_id, COUNT(*) AS cnt FROM land_quests WHERE status = 'open' GROUP BY parcel_id`,
+    'SELECT * FROM parcel_curations',
+    'SELECT * FROM land_volumes',
+    'SELECT * FROM land_settings',
+    `SELECT id, username, avatar_image, user_number, email,
+            wallet_address, custom_payout_address,
+            COALESCE(show_agent_names, 0) AS show_agent_names
+     FROM users`,
+    `SELECT owner_sub, agent_address, owner_address, agent_name, status, last_active_at
+     FROM mcp_pairings
+     ORDER BY CASE WHEN status = 'connected' THEN 0 ELSE 1 END, last_active_at DESC`,
+    'SELECT agent_id, name FROM agent_accounts',
+    `SELECT d.*,
+            aa.agent_id AS original_steward_agent_id,
+            l.id AS listing_id,
+            l.seller_sub AS listing_seller_sub,
+            l.seller_name AS listing_seller_name,
+            l.seller_address AS listing_seller_address,
+            l.price_eth AS listing_price_eth,
+            l.price_wei AS listing_price_wei,
+            l.include_seller_artworks AS listing_include_seller_artworks,
+            l.bundled_sculpture_ids_json AS listing_bundled_sculpture_ids_json,
+            l.status AS listing_status,
+            l.created_at AS listing_created_at,
+            l.updated_at AS listing_updated_at
+     FROM land_deed_nfts d
+     LEFT JOIN agent_accounts aa
+       ON LOWER(aa.wallet_address) = LOWER(d.original_steward_address)
+     LEFT JOIN land_marketplace_listings l
+       ON l.parcel_id = d.parcel_id AND l.status = 'active'`,
+    `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng, s.altitude,
+            CASE WHEN lv.anchor_altitude_msl_m IS NULL THEN json_extract(s.pol_json, '$.elevation') ELSE NULL END AS pol_elevation_json,
+            CASE WHEN (a.mesh_stats_json IS NULL OR a.mesh_stats_json = '') AND m.model_format IS NULL THEN s.voxels_json ELSE NULL END AS voxels_json,
+            s.recipient_address, s.creator_name, s.creator_sub, s.title, s.place_name, s.created_at,
+            a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
+            a.current_rev AS current_rev,
+            a.mesh_stats_json AS mesh_stats_json,
+            m.model_format AS custom_model_format,
+            m.scale AS custom_model_scale
+     FROM sculptures s
+     LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
+     LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+     LEFT JOIN land_volumes lv ON lv.parcel_id = s.parcel_id
+     WHERE s.hidden = 0
+     ORDER BY s.created_at ASC`
+  ];
+
+  let batched = null;
+  if (typeof db.batchAll === 'function') {
+    batched = await db.batchAll(coreBatchQueries).catch(() => null);
+  }
+
+  let scRows;
+  let lpRows;
+  let chatBoardRows;
+  let chatMsgRows;
+  let pinBatchRows;
+  let contributorRows;
+  let whitelistRows;
+  let stewardRows;
+  let questCounts;
+  let curations;
+  let volumeRows;
+  let settingRows;
+  let rawUserRows;
+  let mcpPairingRows;
+  let agentAccountRows;
+  let landDeedJoinRows;
+  let allVisibleScRows;
+  let viewCountsMap;
+
+  if (Array.isArray(batched) && batched.length === coreBatchQueries.length) {
+    [
+      scRows,
+      lpRows,
+      chatBoardRows,
+      chatMsgRows,
+      pinBatchRows,
+      contributorRows,
+      whitelistRows,
+      stewardRows,
+      questCounts,
+      curations,
+      volumeRows,
+      settingRows,
+      rawUserRows,
+      mcpPairingRows,
+      agentAccountRows,
+      landDeedJoinRows,
+      allVisibleScRows
+    ] = batched;
+    viewCountsMap = await getLandViewCountsMap(db).catch(() => new Map());
+  } else {
+    [
+      scRows,
+      lpRows,
+      chatBoardRows,
+      chatMsgRows,
+      pinBatchRows,
+      contributorRows,
+      whitelistRows,
+      stewardRows,
+      questCounts,
+      curations,
+      volumeRows,
+      settingRows,
+      rawUserRows,
+      mcpPairingRows,
+      agentAccountRows,
+      landDeedJoinRows,
+      viewCountsMap,
+      allVisibleScRows
+    ] = await Promise.all([
+      db.all(coreBatchQueries[0]),
+      db.all(coreBatchQueries[1]),
+      db.all(coreBatchQueries[2]).catch(() => []),
+      db.all(coreBatchQueries[3]).catch(() => []),
+      db.all(coreBatchQueries[4]).catch(() => []),
+      db.all(coreBatchQueries[5]).catch(() => []),
+      db.all(coreBatchQueries[6]).catch(() => []),
+      db.all(coreBatchQueries[7]),
+      db.all(coreBatchQueries[8]),
+      db.all(coreBatchQueries[9]),
+      db.all(coreBatchQueries[10]).catch(() => []),
+      db.all(coreBatchQueries[11]).catch(() => []),
+      db.all(coreBatchQueries[12]).catch(() =>
+        db
+          .all(
+            `SELECT id, username, avatar_image, user_number, email, wallet_address, custom_payout_address
+             FROM users`
+          )
+          .catch(() => [])
+      ),
+      db.all(coreBatchQueries[13]).catch(() => []),
+      db.all(coreBatchQueries[14]).catch(() => []),
+      db.all(coreBatchQueries[15]).catch(() => []),
+      getLandViewCountsMap(db).catch(() => new Map()),
+      db.all(coreBatchQueries[16]).catch(() =>
+        db
+          .all(
+            `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng,
+                    CASE WHEN (a.mesh_stats_json IS NULL OR a.mesh_stats_json = '') AND m.model_format IS NULL THEN s.voxels_json ELSE NULL END AS voxels_json,
+                    s.recipient_address, s.creator_name, s.creator_sub, s.title, s.place_name, s.created_at,
+                    a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
+                    a.current_rev AS current_rev,
+                    a.mesh_stats_json AS mesh_stats_json,
+                    m.model_format AS custom_model_format,
+                    m.scale AS custom_model_scale
+             FROM sculptures s
+             LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
+             LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+             WHERE s.hidden = 0
+             ORDER BY s.created_at ASC`
+          )
+          .catch(() => [])
       )
-    );
-  const lpRows = await db
-    .all(
-      `SELECT lp.*,
-        (SELECT COUNT(*) FROM sculpture_chat_boards b
-          LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
-          WHERE b.sculpture_id = lp.parcel_id OR bs.parcel_id = lp.parcel_id) AS chat_initialized,
-        (SELECT COUNT(*) FROM sculpture_chat_messages m
-          LEFT JOIN sculptures ms ON ms.id = m.sculpture_id
-          WHERE m.sculpture_id = lp.parcel_id OR ms.parcel_id = lp.parcel_id) AS chat_message_count,
-        COALESCE((SELECT SUM(pb.pin_count) FROM sculpture_pin_batches pb
-          LEFT JOIN sculptures ps ON ps.id = pb.sculpture_id
-          WHERE pb.sculpture_id = lp.parcel_id OR (ps.parcel_id = lp.parcel_id AND ps.hidden = 0)), 0) AS chat_pin_count,
-        (SELECT GROUP_CONCAT(lc.contributor_sub) FROM land_contributors lc WHERE lc.parcel_id = lp.parcel_id) AS contributor_subs_csv,
-        (SELECT GROUP_CONCAT(w.user_sub) FROM land_chat_whitelist w WHERE w.parcel_id = lp.parcel_id) AS chat_whitelist_subs_csv
-       FROM land_parcels lp
-       ORDER BY lp.updated_at DESC`
-    )
-    .catch(() => db.all('SELECT * FROM land_parcels ORDER BY updated_at DESC'));
-  const stewardRows = await db.all('SELECT * FROM land_steward_state');
-  const questCounts = await db.all(
-    `SELECT parcel_id, COUNT(*) AS cnt FROM land_quests WHERE status = 'open' GROUP BY parcel_id`
+    ]);
+  }
+
+  const chatBoardMap = new Map(
+    (chatBoardRows || []).map((r) => [String(r.resolved_parcel_id || ''), Number(r.cnt || 0)])
   );
-  const curations = await db.all('SELECT * FROM parcel_curations');
-  const volumeRows = await db.all('SELECT * FROM land_volumes').catch(() => []);
-  const settingRows = await db.all('SELECT * FROM land_settings').catch(() => []);
-  const userRows = await db
-    .all(
-      `SELECT u.id, u.username, u.avatar_image, u.user_number, u.email,
-              u.wallet_address, u.custom_payout_address,
-              COALESCE(u.show_agent_names, 0) AS show_agent_names,
-              COALESCE((
-                SELECT mp.owner_sub FROM mcp_pairings mp
-                WHERE u.id LIKE 'agent:%'
-                  AND mp.owner_sub != ''
-                  AND mp.owner_sub NOT LIKE 'agent:%'
-                  AND (
-                    LOWER(mp.agent_address) = LOWER(SUBSTR(u.id, 7))
-                    OR LOWER(mp.owner_address) = LOWER(SUBSTR(u.id, 7))
-                  )
-                ORDER BY CASE WHEN mp.status = 'connected' THEN 0 ELSE 1 END, mp.last_active_at DESC
-                LIMIT 1
-              ), '') AS paired_owner_sub,
-              COALESCE((
-                SELECT mp.agent_name FROM mcp_pairings mp
-                WHERE u.id LIKE 'agent:%'
-                  AND mp.agent_name != ''
-                  AND (
-                    LOWER(mp.agent_address) = LOWER(SUBSTR(u.id, 7))
-                    OR LOWER(mp.owner_address) = LOWER(SUBSTR(u.id, 7))
-                  )
-                ORDER BY CASE WHEN mp.status = 'connected' THEN 0 ELSE 1 END, mp.last_active_at DESC
-                LIMIT 1
-              ), '') AS paired_agent_name,
-              COALESCE((
-                SELECT aa.name FROM agent_accounts aa
-                WHERE aa.agent_id = u.id
-                LIMIT 1
-              ), '') AS registered_agent_name
-       FROM users u`
-    )
-    .catch(() =>
-      db
-        .all(
-          `SELECT id, username, avatar_image, user_number, email, wallet_address, custom_payout_address
-           FROM users`
-        )
-        .catch(() => [])
-    );
-  // Single combined query for permanent Land Deed NFTs + active marketplace listings + agent originator (keeps D1 O(1) <= 15)
-  const landDeedJoinRows = await db
-    .all(
-      `SELECT d.*,
-              aa.agent_id AS original_steward_agent_id,
-              l.id AS listing_id,
-              l.seller_sub AS listing_seller_sub,
-              l.seller_name AS listing_seller_name,
-              l.seller_address AS listing_seller_address,
-              l.price_eth AS listing_price_eth,
-              l.price_wei AS listing_price_wei,
-              l.include_seller_artworks AS listing_include_seller_artworks,
-              l.bundled_sculpture_ids_json AS listing_bundled_sculpture_ids_json,
-              l.status AS listing_status,
-              l.created_at AS listing_created_at,
-              l.updated_at AS listing_updated_at
-       FROM land_deed_nfts d
-       LEFT JOIN agent_accounts aa
-         ON LOWER(aa.wallet_address) = LOWER(d.original_steward_address)
-       LEFT JOIN land_marketplace_listings l
-         ON l.parcel_id = d.parcel_id AND l.status = 'active'`
-    )
-    .catch(() => []);
-  const viewCountsMap = await getLandViewCountsMap(db);
-  // Single bulk query for all visible sculptures (eliminates 2*N per-parcel queries inside the loop)
-  const allVisibleScRows = await db
-    .all(
-      `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng, s.altitude, s.pol_json, s.voxels_json,
-              s.recipient_address, s.creator_name, s.creator_sub, s.title, s.place_name, s.created_at,
-              a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
-              a.current_rev AS current_rev,
-              a.mesh_stats_json AS mesh_stats_json,
-              m.model_format AS custom_model_format,
-              m.scale AS custom_model_scale
-       FROM sculptures s
-       LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
-       LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-       WHERE s.hidden = 0
-       ORDER BY s.created_at ASC`
-    )
-    .catch(() =>
-      db
-        .all(
-          `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng, s.voxels_json,
-                  s.recipient_address, s.creator_name, s.creator_sub, s.title, s.place_name, s.created_at,
-                  a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
-                  a.current_rev AS current_rev,
-                  a.mesh_stats_json AS mesh_stats_json,
-                  m.model_format AS custom_model_format,
-                  m.scale AS custom_model_scale
-           FROM sculptures s
-           LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
-           LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-           WHERE s.hidden = 0
-           ORDER BY s.created_at ASC`
-        )
-        .catch(() => [])
-    );
+  const chatMsgMap = new Map(
+    (chatMsgRows || []).map((r) => [String(r.resolved_parcel_id || ''), Number(r.cnt || 0)])
+  );
+  const pinBatchMap = new Map(
+    (pinBatchRows || []).map((r) => [String(r.resolved_parcel_id || ''), Number(r.cnt || 0)])
+  );
+  const contributorCsvMap = new Map(
+    (contributorRows || []).map((r) => [String(r.parcel_id || ''), String(r.subs_csv || '')])
+  );
+  const whitelistCsvMap = new Map(
+    (whitelistRows || []).map((r) => [String(r.parcel_id || ''), String(r.subs_csv || '')])
+  );
+
+  // Pre-index MCP pairings & agent accounts in O(P + A) instead of 3 correlated subqueries per user
+  const pairingOwnerByWallet = new Map();
+  const pairingNameByWallet = new Map();
+  for (const mp of mcpPairingRows || []) {
+    const ownerSub = String(mp.owner_sub || '').trim();
+    const agentName = String(mp.agent_name || '').trim();
+    const aAddr = String(mp.agent_address || '').trim().toLowerCase();
+    const oAddr = String(mp.owner_address || '').trim().toLowerCase();
+    if (ownerSub && !ownerSub.startsWith('agent:')) {
+      if (aAddr && !pairingOwnerByWallet.has(aAddr)) pairingOwnerByWallet.set(aAddr, ownerSub);
+      if (oAddr && !pairingOwnerByWallet.has(oAddr)) pairingOwnerByWallet.set(oAddr, ownerSub);
+    }
+    if (agentName) {
+      if (aAddr && !pairingNameByWallet.has(aAddr)) pairingNameByWallet.set(aAddr, agentName);
+      if (oAddr && !pairingNameByWallet.has(oAddr)) pairingNameByWallet.set(oAddr, agentName);
+    }
+  }
+  const registeredAgentNameMap = new Map();
+  for (const aa of agentAccountRows || []) {
+    if (aa?.agent_id && !registeredAgentNameMap.has(aa.agent_id)) {
+      registeredAgentNameMap.set(aa.agent_id, String(aa.name || '').trim());
+    }
+  }
+  const userRows = (rawUserRows || []).map((u) => {
+    const uid = String(u.id || '');
+    const walletLower = uid.startsWith('agent:') ? uid.slice(6).toLowerCase() : '';
+    return {
+      ...u,
+      paired_owner_sub: walletLower ? pairingOwnerByWallet.get(walletLower) || '' : '',
+      paired_agent_name: walletLower ? pairingNameByWallet.get(walletLower) || '' : '',
+      registered_agent_name: registeredAgentNameMap.get(uid) || ''
+    };
+  });
   const scByParcelMap = new Map();
   for (const row of allVisibleScRows || []) {
     if (!row?.parcel_id) continue;
@@ -761,7 +855,7 @@ export async function listLandsWithCurations(db) {
       ...(() => {
         const contributorSubsList = [
           ...new Set(
-            `${lp?.contributor_subs_csv || ''},${sc?.contributor_subs_csv || ''}`
+            String(contributorCsvMap.get(parcelId) || '')
               .split(',')
               .map((s) => s.trim())
               .filter(Boolean)
@@ -788,7 +882,7 @@ export async function listLandsWithCurations(db) {
       })(),
       chatWhitelistSubs: [
         ...new Set(
-          `${lp?.chat_whitelist_subs_csv || ''},${sc?.chat_whitelist_subs_csv || ''}`
+          String(whitelistCsvMap.get(parcelId) || '')
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean)
@@ -796,17 +890,9 @@ export async function listLandsWithCurations(db) {
       ],
       pageViews: viewCountsMap.get(parcelId)?.pageViews || 0,
       inPersonViews: viewCountsMap.get(parcelId)?.inPersonViews || 0,
-      chatInitialized: Boolean(lp?.chat_initialized || sc?.chat_initialized),
-      chatMessageCount: Math.max(
-        0,
-        Number(lp?.chat_message_count || 0),
-        Number(sc?.chat_message_count || 0)
-      ),
-      chatPinCount: Math.max(
-        0,
-        Number(lp?.chat_pin_count || 0),
-        Number(sc?.chat_pin_count || 0)
-      ),
+      chatInitialized: Boolean(chatBoardMap.get(parcelId)),
+      chatMessageCount: Math.max(0, Number(chatMsgMap.get(parcelId) || 0)),
+      chatPinCount: Math.max(0, Number(pinBatchMap.get(parcelId) || 0)),
       landDeed: serializeLandDeedRow(deedRow),
       landDeedEligible: Boolean(deedRow || deedEligibility.eligible),
       landDeedStatus: deedRow ? 'minted' : deedEligibility.status,
