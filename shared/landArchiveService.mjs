@@ -669,21 +669,103 @@ export async function archiveAndDestroyParcel(
  * 2. Any active land with 0 verified in-person human interactions for 28 consecutive days
  *    -> archived, destroyed, coordinates reopened (free slot forfeited if it never had human users).
  */
+const _reapThrottleState = new WeakMap();
+
+export function resetReapThrottleForTest(db = null) {
+  if (db) {
+    _reapThrottleState.delete(db);
+    if (db._rawDb) _reapThrottleState.delete(db._rawDb);
+  }
+}
+
+/**
+ * Throttled wrapper around `reapAndArchiveExpiredLands` for high-traffic read paths
+ * (`/api/lands`, `/api/lands/mine`). Coalesces concurrent calls and skips redundant
+ * sweeps when the same DB scope was already checked within `minIntervalMs`.
+ */
+export async function reapAndArchiveExpiredLandsIfDue(
+  db,
+  { minIntervalMs = 60_000, nowIso = null, scopeKey = null } = {}
+) {
+  if (!db) {
+    return {
+      skipped: true,
+      throttled: false,
+      releasedCount: 0,
+      archivedCount: 0,
+      agent72hCount: 0,
+      inactivity28dCount: 0,
+      archivedItems: []
+    };
+  }
+  const key = scopeKey || db._rawDb || db;
+  const nowMs = Date.now();
+  const safeInterval = Math.max(0, Number(minIntervalMs) || 0);
+  const entry = _reapThrottleState.get(key) || { lastRunMs: 0, inFlight: null };
+
+  if (entry.inFlight) {
+    return entry.inFlight;
+  }
+  if (safeInterval > 0 && entry.lastRunMs > 0 && nowMs - entry.lastRunMs < safeInterval) {
+    return {
+      skipped: true,
+      throttled: true,
+      releasedCount: 0,
+      archivedCount: 0,
+      agent72hCount: 0,
+      inactivity28dCount: 0,
+      archivedItems: []
+    };
+  }
+
+  const runPromise = reapAndArchiveExpiredLands(db, nowIso || new Date(nowMs).toISOString())
+    .then((res) => {
+      entry.lastRunMs = Date.now();
+      entry.inFlight = null;
+      _reapThrottleState.set(key, entry);
+      return { skipped: false, throttled: false, ...res };
+    })
+    .catch((err) => {
+      entry.inFlight = null;
+      _reapThrottleState.set(key, entry);
+      throw err;
+    });
+  entry.inFlight = runPromise;
+  _reapThrottleState.set(key, entry);
+  return runPromise;
+}
+
 export async function reapAndArchiveExpiredLands(db, nowIso = new Date().toISOString()) {
   const archivedItems = [];
   let agent72hCount = 0;
   let inactivity28dCount = 0;
 
-  // 1) Check 72-hour dormant agent lands
-  const expiredDormant = await db
+  // Single combined sweep of land_steward_state for both 72h dormant agent leases and 28d inactivity timers
+  const expiredCandidates = await db
     .all(
       `SELECT * FROM land_steward_state
-       WHERE status = 'dormant' AND lease_expires_at != '' AND lease_expires_at <= ?`,
-      [nowIso]
+       WHERE (status = 'dormant' AND lease_expires_at != '' AND lease_expires_at <= ?)
+          OR (status = 'awakened' AND inactivity_expires_at != '' AND inactivity_expires_at <= ?)`,
+      [nowIso, nowIso]
     )
     .catch(() => []);
 
-  for (const row of expiredDormant || []) {
+  const expiredDormant = [];
+  const expiredInactive = [];
+  for (const row of expiredCandidates || []) {
+    if (row?.status === 'dormant' && row.lease_expires_at && row.lease_expires_at <= nowIso) {
+      expiredDormant.push(row);
+    } else if (
+      row?.status === 'awakened' &&
+      row.inactivity_expires_at &&
+      row.inactivity_expires_at <= nowIso
+    ) {
+      expiredInactive.push(row);
+    }
+  }
+
+  // 1) Process 72-hour dormant agent lands
+  for (const row of expiredDormant) {
     // Verify whether a genuine in-person human interacted with this land.
     // Agent-placed 3D models and stages NEVER count as human interaction.
     let hasHumanInteraction =
@@ -755,17 +837,9 @@ export async function reapAndArchiveExpiredLands(db, nowIso = new Date().toISOSt
     }
   }
 
-  // 2) Check 28-day expiry across pre-claimed lands that still carry an active countdown timer
+  // 2) Process 28-day expiry across pre-claimed lands that still carry an active countdown timer
   //    (lands minted or upgraded with manual human Mobile AR art have inactivity_expires_at = '' and NEVER expire)
-  const expiredInactive = await db
-    .all(
-      `SELECT * FROM land_steward_state
-       WHERE status = 'awakened' AND inactivity_expires_at != '' AND inactivity_expires_at <= ?`,
-      [nowIso]
-    )
-    .catch(() => []);
-
-  for (const row of expiredInactive || []) {
+  for (const row of expiredInactive) {
     // Safety guard: never recycle a land that already has manual human-drawn AR voxel art!
     const manualHumanArt = await db
       .get(

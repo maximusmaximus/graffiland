@@ -51,7 +51,8 @@ import {
   checkInToLandInPerson,
   getArchivedLandDetail,
   listArchivedLands,
-  reapAndArchiveExpiredLands
+  reapAndArchiveExpiredLands,
+  reapAndArchiveExpiredLandsIfDue
 } from '../../shared/landArchiveService.mjs';
 import {
   DEFAULT_LANDS_ARCHIVE_REPO,
@@ -568,6 +569,7 @@ function createResilientD1Adapter(
   { readRetries = 3, readBaseDelayMs = 160, writeRetries = 3, writeBaseDelayMs = 180 } = {}
 ) {
   return {
+    _rawDb: db,
     _pushCtx: pushCtx,
     get: (sql, params = []) =>
       runD1WithBackoff(() => db.prepare(sql).bind(...params).first(), {
@@ -674,7 +676,7 @@ function corsHeaders(request) {
     'Access-Control-Allow-Headers':
       'Content-Type, Accept, Authorization, X-Admin-Step-Up, Cf-Access-Jwt-Assertion, CF-Access-Client-Id, CF-Access-Client-Secret, X-Graffiland-Pairing-Code, X-Abuse-Pow-Token, X-Abuse-Pow-Nonce, X-Idempotency-Key, Idempotency-Key, Signature, Signature-Input, Signature-Agent',
     'Access-Control-Expose-Headers':
-      'Retry-After, Link, Content-Signal, x-markdown-tokens, WWW-Authenticate, Accept-Signature, X-Idempotency-Replayed',
+      'Retry-After, Link, Content-Signal, x-markdown-tokens, WWW-Authenticate, Accept-Signature, X-Idempotency-Replayed, ETag, X-Lands-Cache',
     'Access-Control-Max-Age': '86400'
   };
 }
@@ -1665,8 +1667,284 @@ export class PairCoordinator {
   }
 }
 
-export default {
-  async fetch(request, env, ctx) {
+const LANDS_LIST_CACHE_KEY = 'https://cache.spray.land/__internal__/api/lands/v1';
+const LANDS_LIST_FRESH_MS = 8_000;
+const LANDS_LIST_SWR_MAX_MS = 25_000;
+const LANDS_LIST_EDGE_MAX_AGE_SEC = 25;
+const LANDS_REAP_INTERVAL_MS = 120_000;
+const LANDS_LIST_RESPONSE_CACHE_CONTROL =
+  'public, max-age=0, s-maxage=8, stale-while-revalidate=20, must-revalidate';
+
+const _landsCacheByDb = new WeakMap();
+
+function getLandsCacheState(env) {
+  const key = env?.DB;
+  if (!key || typeof key !== 'object') return null;
+  let state = _landsCacheByDb.get(key);
+  if (!state) {
+    state = {
+      bodyText: '',
+      etag: '',
+      cachedAt: 0,
+      lastInvalidatedAt: 0,
+      inFlight: null
+    };
+    _landsCacheByDb.set(key, state);
+  }
+  return state;
+}
+
+function computeFastWeakEtag(bodyText) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < bodyText.length; i++) {
+    hash ^= bodyText.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `W/"lands-${bodyText.length}-${(hash >>> 0).toString(16)}"`;
+}
+
+export function shouldInvalidateLandsCacheForMutation(method, pathname) {
+  const m = String(method || '').toUpperCase();
+  if (m !== 'POST' && m !== 'PUT' && m !== 'PATCH' && m !== 'DELETE') return false;
+  const p = String(pathname || '');
+  if (!p.startsWith('/api/')) return false;
+  // /api/mcp handles read-only vs mutating JSON-RPC tools explicitly in its handler
+  if (p === '/api/mcp') return false;
+  // High-frequency or non-land-list endpoints must NOT churn the edge cache
+  if (
+    p.startsWith('/api/telemetry') ||
+    p.startsWith('/api/analytics') ||
+    p.startsWith('/api/client-errors') ||
+    p.startsWith('/api/presence') ||
+    p.startsWith('/api/notifications') ||
+    p.startsWith('/api/auth/') ||
+    p.startsWith('/api/calibration') ||
+    p.startsWith('/api/transport/viewport') ||
+    p.startsWith('/api/wallet/') ||
+    p.startsWith('/api/drafts') ||
+    p.startsWith('/api/abuse') ||
+    p.startsWith('/api/waitlist') ||
+    p === '/api/agents/challenge' ||
+    p === '/api/models/validate-url' ||
+    p === '/api/engagement/entity' ||
+    p === '/api/profile/tried-features' ||
+    p === '/api/profile/share-history' ||
+    p === '/api/profile/starred-lands' ||
+    p === '/api/activities/validate' ||
+    /^\/api\/activities\/[^/]+\/play$/.test(p) ||
+    /^\/api\/lands\/[^/]+\/(?:view|star)$/.test(p)
+  ) {
+    return false;
+  }
+  return (
+    p.startsWith('/api/lands') ||
+    p.startsWith('/api/parcels') ||
+    p.startsWith('/api/sculptures') ||
+    p.startsWith('/api/publish') ||
+    p.startsWith('/api/mint') ||
+    p.startsWith('/api/marketplace') ||
+    p.startsWith('/api/proposals') ||
+    p.startsWith('/api/signatures') ||
+    p.startsWith('/api/quests') ||
+    p.startsWith('/api/admin') ||
+    p.startsWith('/api/agent/') ||
+    p === '/api/profile' ||
+    p === '/api/agents/register'
+  );
+}
+
+function invalidateLandsListCache(env, ctx) {
+  const nowMs = Date.now();
+  const state = getLandsCacheState(env);
+  if (state) {
+    state.lastInvalidatedAt = nowMs;
+    state.bodyText = '';
+    state.etag = '';
+    state.cachedAt = 0;
+    state.inFlight = null;
+  }
+  try {
+    const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+    if (!edgeCache) return;
+    const delPromise = edgeCache
+      .delete(new Request(LANDS_LIST_CACHE_KEY, { method: 'GET' }))
+      .catch(() => false);
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(delPromise);
+    }
+  } catch {
+    // ignore edge cache purge errors
+  }
+}
+
+function buildLandsListHttpResponse(bodyText, { cacheStatus, etag, request }) {
+  const baseHeaders = {
+    'Cache-Control': LANDS_LIST_RESPONSE_CACHE_CONTROL,
+    'X-Lands-Cache': cacheStatus,
+    ...corsHeaders(request)
+  };
+  if (etag) baseHeaders.ETag = etag;
+  const ifNoneMatch = String(request?.headers?.get?.('If-None-Match') || '').trim();
+  if (etag && ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === '*')) {
+    return new Response(null, { status: 304, headers: baseHeaders });
+  }
+  return new Response(bodyText, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...baseHeaders
+    }
+  });
+}
+
+async function refreshLandsListCache(env, ctx, d1Adapter) {
+  const state = getLandsCacheState(env);
+  if (state?.inFlight) {
+    return state.inFlight;
+  }
+  const startedAt = Date.now();
+  const refreshPromise = (async () => {
+    const parcels = await listLandsWithCurations(d1Adapter, { skipReap: true });
+    const bodyText = JSON.stringify({ parcels });
+    const etag = computeFastWeakEtag(bodyText);
+    const cachedAt = Date.now();
+    // Only populate cache if no write invalidated the feed while this read was in flight
+    const invalidatedMidFlight = Boolean(state && state.lastInvalidatedAt > startedAt);
+    if (state && !invalidatedMidFlight) {
+      state.bodyText = bodyText;
+      state.etag = etag;
+      state.cachedAt = cachedAt;
+    }
+    if (!invalidatedMidFlight) {
+      try {
+        const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+        if (edgeCache) {
+          const putPromise = edgeCache
+            .put(
+              new Request(LANDS_LIST_CACHE_KEY, { method: 'GET' }),
+              new Response(bodyText, {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json; charset=utf-8',
+                  'Cache-Control': `public, max-age=${LANDS_LIST_EDGE_MAX_AGE_SEC}`,
+                  'X-Lands-Cached-At': String(cachedAt),
+                  ETag: etag
+                }
+              })
+            )
+            .catch(() => {});
+          if (ctx && typeof ctx.waitUntil === 'function') {
+            ctx.waitUntil(putPromise);
+          }
+        }
+      } catch {
+        // ignore edge cache write errors
+      }
+    }
+    // Non-blocking throttled expired-land cleanup (runs at most once per 2 min per isolate;
+    // never adds latency or D1 reads to the GET /api/lands critical path)
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(
+        reapAndArchiveExpiredLandsIfDue(d1Adapter, { minIntervalMs: LANDS_REAP_INTERVAL_MS })
+          .then((res) => {
+            if (res?.archivedCount > 0) {
+              invalidateLandsListCache(env, ctx);
+            }
+          })
+          .catch(() => {})
+      );
+    }
+    return { bodyText, etag, cachedAt };
+  })();
+
+  if (state) {
+    state.inFlight = refreshPromise;
+  }
+  try {
+    return await refreshPromise;
+  } finally {
+    if (state && state.inFlight === refreshPromise) {
+      state.inFlight = null;
+    }
+  }
+}
+
+async function serveCachedLandsList(request, env, ctx, d1Adapter, url) {
+  const bypass =
+    url.searchParams.get('fresh') === '1' ||
+    url.searchParams.get('nocache') === '1' ||
+    /\bno-cache\b|\bno-store\b/i.test(String(request.headers.get('Cache-Control') || ''));
+
+  const state = getLandsCacheState(env);
+  const nowMs = Date.now();
+
+  if (!bypass) {
+    let hitBody = '';
+    let hitEtag = '';
+    let hitCachedAt = 0;
+
+    // 1) Prefer Cloudflare PoP-wide edge cache (shared across isolates in the same colo)
+    try {
+      const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+      if (edgeCache) {
+        const edgeRes = await edgeCache.match(new Request(LANDS_LIST_CACHE_KEY, { method: 'GET' }));
+        if (edgeRes && edgeRes.ok) {
+          const ts = Number(edgeRes.headers.get('X-Lands-Cached-At') || 0);
+          if (ts > 0 && (!state || ts >= state.lastInvalidatedAt)) {
+            hitBody = await edgeRes.text();
+            hitEtag = edgeRes.headers.get('ETag') || computeFastWeakEtag(hitBody);
+            hitCachedAt = ts;
+          }
+        }
+      }
+    } catch {
+      // fall back to isolate state / D1
+    }
+
+    // 2) Fallback to per-DB isolate cache if edge cache was unavailable or missed
+    if (
+      !hitBody &&
+      state?.bodyText &&
+      state.cachedAt > 0 &&
+      state.cachedAt >= state.lastInvalidatedAt
+    ) {
+      hitBody = state.bodyText;
+      hitEtag = state.etag;
+      hitCachedAt = state.cachedAt;
+    }
+
+    if (hitBody && hitCachedAt > 0) {
+      const ageMs = Math.max(0, nowMs - hitCachedAt);
+      if (ageMs <= LANDS_LIST_FRESH_MS) {
+        return buildLandsListHttpResponse(hitBody, {
+          cacheStatus: 'HIT',
+          etag: hitEtag,
+          request
+        });
+      }
+      if (ageMs <= LANDS_LIST_SWR_MAX_MS) {
+        const bgRefresh = refreshLandsListCache(env, ctx, d1Adapter).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(bgRefresh);
+        }
+        return buildLandsListHttpResponse(hitBody, {
+          cacheStatus: 'STALE',
+          etag: hitEtag,
+          request
+        });
+      }
+    }
+  }
+
+  const fresh = await refreshLandsListCache(env, ctx, d1Adapter);
+  return buildLandsListHttpResponse(fresh.bodyText, {
+    cacheStatus: bypass ? 'BYPASS' : 'MISS',
+    etag: fresh.etag,
+    request
+  });
+}
+
+async function handleWorkerFetch(request, env, ctx) {
     try {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
@@ -3722,10 +4000,9 @@ export default {
       return jsonResponse({ sculptures: items }, 200, request);
     }
 
-    // List Virtual Land parcels (with owner curation metadata)
+    // List Virtual Land parcels (with short Cloudflare edge cache + SWR + write invalidation)
     if ((pathname === '/api/parcels' || pathname === '/api/lands') && request.method === 'GET') {
-      const parcels = await listLandsWithCurations(d1Adapter);
-      return jsonResponse({ parcels }, 200, request);
+      return serveCachedLandsList(request, env, ctx, d1Adapter, url);
     }
 
     // Robust MCP Pairing, Land Ownership Edits, Signature Notifications & Agent Signing
@@ -4215,7 +4492,10 @@ export default {
         const historyRaw = String(url.searchParams.get('history') || '').trim().toLowerCase();
         const isHistory = historyRaw === '1' || historyRaw === 'true';
         if (!isHistory) {
-          await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
+          const reapRes = await reapAndArchiveExpiredLands(d1Adapter).catch(() => null);
+          if (reapRes?.archivedCount > 0) {
+            invalidateLandsListCache(env, ctx);
+          }
           await syncUserDaoEligibilityNotifications(d1Adapter, {
             userSub: user.id,
             maxParcels: 20
@@ -5419,6 +5699,7 @@ export default {
           !isReadOnlyMcpToolName(rpcBody?.params?.name)
         ) {
           purgeOgEdgeCacheFromPayloads([rpcBody?.params?.arguments, out?.result]);
+          invalidateLandsListCache(env, ctx);
         }
         if (rpcBody?.method === 'tools/call' && rpcBody?.params?.name) {
           const mcpToolName = String(rpcBody.params.name).trim();
@@ -5744,6 +6025,7 @@ export default {
           );
         }
         if (deletes.length === 0) return;
+        invalidateLandsListCache(env, ctx);
         const purge = Promise.allSettled(deletes);
         if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(purge);
       } catch {
@@ -11054,6 +11336,22 @@ export default {
       }
       throw err;
     }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const res = await handleWorkerFetch(request, env, ctx);
+    try {
+      if (res && res.status >= 200 && res.status < 300) {
+        const reqPath = new URL(request.url).pathname;
+        if (shouldInvalidateLandsCacheForMutation(request.method, reqPath)) {
+          invalidateLandsListCache(env, ctx);
+        }
+      }
+    } catch {
+      // never fail a successful response due to cache invalidation
+    }
+    return res;
   },
 
   async scheduled(_event, env, ctx) {
@@ -11064,7 +11362,10 @@ export default {
       waitUntil: (p) => ctx?.waitUntil?.(p)
     });
     const stagedBlobStore = createWorkerStagedBlobStore(env);
-    await reapAndArchiveExpiredLands(d1Adapter).catch(() => {});
+    const reapRes = await reapAndArchiveExpiredLands(d1Adapter).catch(() => null);
+    if (reapRes?.archivedCount > 0) {
+      invalidateLandsListCache(env, ctx);
+    }
     await rollupAndPruneTelemetry(d1Adapter, { retentionDays: 14 }).catch(() => {});
     const basinEndpoint = String(env.BASIN_PIPELINE_ENDPOINT || '').trim();
     if (basinEndpoint) {
