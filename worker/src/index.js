@@ -519,8 +519,21 @@ import {
   verifyJwt
 } from './crypto.js';
 
-function isTransientD1OverloadError(err) {
+export function isTransientD1OverloadError(err) {
   const msg = String(err?.message || err || '').toLowerCase();
+  // Never waste backoff retries on deterministic SQLite query/schema/constraint errors
+  if (
+    msg.includes('sqlite_error') ||
+    msg.includes('sqlite_constraint') ||
+    msg.includes('no such column') ||
+    msg.includes('no such table') ||
+    msg.includes('syntax error') ||
+    msg.includes('too many terms in compound select') ||
+    msg.includes('has no column named') ||
+    msg.includes('datatype mismatch')
+  ) {
+    return false;
+  }
   return (
     msg.includes('d1 db is overloaded') ||
     msg.includes('too many resources consumed') ||
