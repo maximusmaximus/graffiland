@@ -368,6 +368,32 @@ describe('D1 /api/lands Query Performance & Single-Batch RPC Optimization', () =
         assert.match(sql, /\bWHERE\b/i, `Single-parcel query must be scoped with WHERE: ${sql.slice(0, 120)}`);
       }
 
+      // Regression guard against SQLite planner picking idx_sculptures_hidden (full visible table scan!)
+      const scSingleSql = executedSqls.find((s) => /FROM sculptures s[\s\S]*WHERE s\.parcel_id = \?/i.test(s));
+      assert.ok(scSingleSql, 'Expected single-parcel sculptures query');
+      const scPlanRows = await db.all(`EXPLAIN QUERY PLAN ${scSingleSql}`, [targetPid]);
+      const scPlanText = scPlanRows.map((r) => r.detail).join('\n');
+      assert.match(
+        scPlanText,
+        /idx_sculptures_parcel_hidden/i,
+        `Single-parcel sculptures query must seek composite idx_sculptures_parcel_hidden, got:\n${scPlanText}`
+      );
+      assert.doesNotMatch(
+        scPlanText,
+        /USING INDEX idx_sculptures_hidden\b/i,
+        `Must NEVER fall back to full-table idx_sculptures_hidden scan:\n${scPlanText}`
+      );
+      const deedSingleSql = executedSqls.find((s) => /FROM land_deed_nfts d[\s\S]*WHERE d\.parcel_id = \?/i.test(s));
+      assert.ok(deedSingleSql, 'Expected single-parcel deed join query');
+      const deedPlanText = (await db.all(`EXPLAIN QUERY PLAN ${deedSingleSql}`, [targetPid]))
+        .map((r) => r.detail)
+        .join('\n');
+      assert.doesNotMatch(
+        deedPlanText,
+        /\bSCAN aa\b/i,
+        `Deed join must seek agent_accounts.wallet_lower index instead of scanning aa:\n${deedPlanText}`
+      );
+
       // 100% field-by-field parity with listLandsWithCurations
       const allLands = await listLandsWithCurations(db, { skipReap: true });
       const listed = allLands.find((p) => p.parcelId === targetPid);

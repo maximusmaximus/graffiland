@@ -737,7 +737,7 @@ export async function listLandsWithCurations(
             l.updated_at AS listing_updated_at
      FROM land_deed_nfts d
      LEFT JOIN agent_accounts aa
-       ON LOWER(aa.wallet_address) = LOWER(d.original_steward_address)
+       ON aa.wallet_lower = LOWER(d.original_steward_address)
      LEFT JOIN land_marketplace_listings l
        ON l.parcel_id = d.parcel_id AND l.status = 'active'`,
     `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng, s.altitude,
@@ -4405,7 +4405,7 @@ async function loadSingleParcelBundle(db, parcelId) {
                    l.updated_at AS listing_updated_at
             FROM land_deed_nfts d
             LEFT JOIN agent_accounts aa
-              ON LOWER(aa.wallet_address) = LOWER(d.original_steward_address)
+              ON aa.wallet_lower = LOWER(d.original_steward_address)
             LEFT JOIN land_marketplace_listings l
               ON l.parcel_id = d.parcel_id AND l.status = 'active'
             WHERE d.parcel_id = ?`,
