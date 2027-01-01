@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS sculptures (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sculptures_parcel ON sculptures(parcel_id);
+CREATE INDEX IF NOT EXISTS idx_sculptures_parcel_hidden ON sculptures(parcel_id, hidden, created_at);
 CREATE INDEX IF NOT EXISTS idx_sculptures_hidden ON sculptures(hidden);
 CREATE INDEX IF NOT EXISTS idx_sculptures_lat_lng ON sculptures(lat, lng);
 
@@ -231,6 +232,8 @@ CREATE TABLE IF NOT EXISTS mcp_pairings (
 );
 
 CREATE INDEX IF NOT EXISTS idx_mcp_pairings_owner_status ON mcp_pairings(owner_sub, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mcp_pairings_agent_addr_lower ON mcp_pairings(LOWER(agent_address));
+CREATE INDEX IF NOT EXISTS idx_mcp_pairings_owner_addr_lower ON mcp_pairings(LOWER(owner_address));
 
 CREATE TABLE IF NOT EXISTS land_signature_requests (
   id TEXT PRIMARY KEY,
