@@ -1944,23 +1944,7 @@ async function serveCachedLandsList(request, env, ctx, d1Adapter, url) {
   });
 }
 
-export default {
-  async fetch(request, env, ctx) {
-    const res = await this._handleFetch(request, env, ctx);
-    try {
-      if (res && res.status >= 200 && res.status < 300) {
-        const reqPath = new URL(request.url).pathname;
-        if (shouldInvalidateLandsCacheForMutation(request.method, reqPath)) {
-          invalidateLandsListCache(env, ctx);
-        }
-      }
-    } catch {
-      // never fail a successful response due to cache invalidation
-    }
-    return res;
-  },
-
-  async _handleFetch(request, env, ctx) {
+async function handleWorkerFetch(request, env, ctx) {
     try {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(request) });
@@ -11352,6 +11336,22 @@ export default {
       }
       throw err;
     }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const res = await handleWorkerFetch(request, env, ctx);
+    try {
+      if (res && res.status >= 200 && res.status < 300) {
+        const reqPath = new URL(request.url).pathname;
+        if (shouldInvalidateLandsCacheForMutation(request.method, reqPath)) {
+          invalidateLandsListCache(env, ctx);
+        }
+      }
+    } catch {
+      // never fail a successful response due to cache invalidation
+    }
+    return res;
   },
 
   async scheduled(_event, env, ctx) {
