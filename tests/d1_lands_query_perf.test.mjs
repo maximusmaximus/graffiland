@@ -13,7 +13,10 @@ import {
   reapAndArchiveExpiredLandsIfDue,
   resetReapThrottleForTest
 } from '../shared/landArchiveService.mjs';
-import worker, { shouldInvalidateLandsCacheForMutation } from '../worker/src/index.js';
+import worker, {
+  isTransientD1OverloadError,
+  shouldInvalidateLandsCacheForMutation
+} from '../worker/src/index.js';
 import { signJwt } from '../worker/src/crypto.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -170,8 +173,13 @@ describe('D1 /api/lands Query Performance & Single-Batch RPC Optimization', () =
 
       const parcelsBatched = await listLandsWithCurations(d1LikeDb);
       assert.equal(batchCalls, 1, 'Core land reads must collapse into 1 single D1 batchAll RPC');
-      assert.equal(capturedBatchSqls.length, 10, 'Expected 10 flat statements inside single D1 batchAll');
+      assert.equal(capturedBatchSqls.length, 11, 'Expected 11 flat statements inside single D1 batchAll');
       for (const sql of capturedBatchSqls) {
+        const unionCount = (sql.match(/\bUNION\s+ALL\b/gi) || []).length;
+        assert.ok(
+          unionCount + 1 <= 5,
+          `Cloudflare D1 enforces SQLITE_MAX_COMPOUND_SELECT=5; got ${unionCount + 1} terms in: ${sql.slice(0, 120)}`
+        );
         assert.doesNotMatch(
           sql,
           /WHERE\s+[a-z]+\.sculpture_id\s*=\s*(?:lp|s)\.parcel_id\s+OR/i,
@@ -363,10 +371,33 @@ describe('D1 /api/lands Query Performance & Single-Batch RPC Optimization', () =
       assert.equal(detail.parcel.collaboratorUsername, 'chico_boss');
       assert.equal(detail.parcel.agentName, 'SprayBot');
 
-      // Every executed SQL statement MUST be filtered with WHERE (zero full-table scans!)
+      // Every executed SQL statement MUST be filtered with WHERE and stay <=5 UNION ALL terms (Cloudflare D1 limit)
       for (const sql of executedSqls) {
         assert.match(sql, /\bWHERE\b/i, `Single-parcel query must be scoped with WHERE: ${sql.slice(0, 120)}`);
+        const unionCount = (sql.match(/\bUNION\s+ALL\b/gi) || []).length;
+        assert.ok(
+          unionCount + 1 <= 5,
+          `Cloudflare D1 enforces SQLITE_MAX_COMPOUND_SELECT=5; got ${unionCount + 1} terms in: ${sql.slice(0, 120)}`
+        );
       }
+
+      // Deterministic D1 SQLite errors must NEVER trigger transient backoff retries
+      assert.equal(
+        isTransientD1OverloadError(new Error('D1_ERROR: too many terms in compound SELECT: SQLITE_ERROR')),
+        false
+      );
+      assert.equal(
+        isTransientD1OverloadError(new Error('D1_ERROR: no such column: foo: SQLITE_ERROR')),
+        false
+      );
+      assert.equal(
+        isTransientD1OverloadError(new Error('D1_ERROR: UNIQUE constraint failed: SQLITE_CONSTRAINT')),
+        false
+      );
+      assert.equal(
+        isTransientD1OverloadError(new Error('D1_ERROR: D1 DB is overloaded')),
+        true
+      );
 
       // Regression guard against SQLite planner picking idx_sculptures_hidden (full visible table scan!)
       const scSingleSql = executedSqls.find((s) => /FROM sculptures s[\s\S]*WHERE s\.parcel_id = \?/i.test(s));

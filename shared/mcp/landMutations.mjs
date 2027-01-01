@@ -678,7 +678,7 @@ export async function listLandsWithCurations(
   // reads so /api/lands stays sub-second and avoids D1 7429 overload bursts.
   const coreBatchQueries = [
     'SELECT * FROM land_parcels ORDER BY updated_at DESC',
-    // Single combined flat UNION ALL aggregate replacing 10 correlated per-parcel LEFT JOIN ... OR subqueries + quests + view stats
+    // Split into <=4-term UNION ALL batches to stay strictly within Cloudflare D1's SQLITE_MAX_COMPOUND_SELECT=5 cap
     `SELECT 'board' AS kind, COALESCE(bs.parcel_id, b.sculpture_id) AS parcel_id, CAST(COUNT(*) AS TEXT) AS val
      FROM sculpture_chat_boards b
      LEFT JOIN sculptures bs ON bs.id = b.sculpture_id
@@ -695,17 +695,16 @@ export async function listLandsWithCurations(
      WHERE ps.id IS NULL OR ps.hidden = 0
      GROUP BY COALESCE(ps.parcel_id, pb.sculpture_id)
      UNION ALL
-     SELECT 'contrib' AS kind, parcel_id, GROUP_CONCAT(contributor_sub) AS val
+     SELECT 'quest' AS kind, parcel_id, CAST(COUNT(*) AS TEXT) AS val
+     FROM land_quests
+     WHERE status = 'open'
+     GROUP BY parcel_id`,
+    `SELECT 'contrib' AS kind, parcel_id, GROUP_CONCAT(contributor_sub) AS val
      FROM land_contributors
      GROUP BY parcel_id
      UNION ALL
      SELECT 'whitelist' AS kind, parcel_id, GROUP_CONCAT(user_sub) AS val
      FROM land_chat_whitelist
-     GROUP BY parcel_id
-     UNION ALL
-     SELECT 'quest' AS kind, parcel_id, CAST(COUNT(*) AS TEXT) AS val
-     FROM land_quests
-     WHERE status = 'open'
      GROUP BY parcel_id
      UNION ALL
      SELECT 'views' AS kind, parcel_id, CAST(COALESCE(page_views, 0) AS TEXT) || ':' || CAST(COALESCE(in_person_views, 0) AS TEXT) AS val
@@ -763,7 +762,8 @@ export async function listLandsWithCurations(
   }
 
   let lpRows;
-  let parcelMetaUnionRows;
+  let parcelChatQuestUnionRows;
+  let parcelAccessViewUnionRows;
   let stewardRows;
   let curations;
   let volumeRows;
@@ -776,7 +776,8 @@ export async function listLandsWithCurations(
   if (Array.isArray(batched) && batched.length === coreBatchQueries.length) {
     [
       lpRows,
-      parcelMetaUnionRows,
+      parcelChatQuestUnionRows,
+      parcelAccessViewUnionRows,
       stewardRows,
       curations,
       volumeRows,
@@ -790,7 +791,8 @@ export async function listLandsWithCurations(
     const isSchemaError = (err) => /no such (?:column|table)/i.test(String(err?.message || err || ''));
     [
       lpRows,
-      parcelMetaUnionRows,
+      parcelChatQuestUnionRows,
+      parcelAccessViewUnionRows,
       stewardRows,
       curations,
       volumeRows,
@@ -802,11 +804,12 @@ export async function listLandsWithCurations(
     ] = await Promise.all([
       db.all(coreBatchQueries[0]),
       db.all(coreBatchQueries[1]).catch(() => []),
-      db.all(coreBatchQueries[2]),
+      db.all(coreBatchQueries[2]).catch(() => []),
       db.all(coreBatchQueries[3]),
-      db.all(coreBatchQueries[4]).catch(() => []),
+      db.all(coreBatchQueries[4]),
       db.all(coreBatchQueries[5]).catch(() => []),
-      db.all(coreBatchQueries[6]).catch((err) => {
+      db.all(coreBatchQueries[6]).catch(() => []),
+      db.all(coreBatchQueries[7]).catch((err) => {
         if (!isSchemaError(err)) return [];
         return db
           .all(
@@ -815,9 +818,9 @@ export async function listLandsWithCurations(
           )
           .catch(() => []);
       }),
-      db.all(coreBatchQueries[7]).catch(() => []),
       db.all(coreBatchQueries[8]).catch(() => []),
-      db.all(coreBatchQueries[9]).catch((err) => {
+      db.all(coreBatchQueries[9]).catch(() => []),
+      db.all(coreBatchQueries[10]).catch((err) => {
         if (!isSchemaError(err)) throw err;
         return db.all(
           `SELECT s.id, s.parcel_id, s.geohash, s.lat, s.lng,
@@ -837,6 +840,10 @@ export async function listLandsWithCurations(
       })
     ]);
   }
+  const parcelMetaUnionRows = [
+    ...(parcelChatQuestUnionRows || []),
+    ...(parcelAccessViewUnionRows || [])
+  ];
 
   const chatBoardMap = new Map();
   const chatMsgMap = new Map();
@@ -4349,6 +4356,7 @@ async function loadSingleParcelBundle(db, parcelId) {
     { sql: 'SELECT * FROM parcel_curations WHERE parcel_id = ? LIMIT 1', params: [cleanPid] },
     { sql: 'SELECT * FROM land_volumes WHERE parcel_id = ? LIMIT 1', params: [cleanPid] },
     { sql: 'SELECT * FROM land_settings WHERE parcel_id = ? LIMIT 1', params: [cleanPid] },
+    // Split into <=3-term UNION ALL queries to stay strictly within Cloudflare D1's SQLITE_MAX_COMPOUND_SELECT=5 cap
     {
       sql: `SELECT 'board' AS kind, CAST(COUNT(*) AS TEXT) AS val
             FROM sculpture_chat_boards b
@@ -4364,9 +4372,11 @@ async function loadSingleParcelBundle(db, parcelId) {
             FROM sculpture_pin_batches pb
             LEFT JOIN sculptures ps ON ps.id = pb.sculpture_id
             WHERE (pb.sculpture_id = ? OR pb.sculpture_id IN (SELECT id FROM sculptures WHERE parcel_id = ?))
-              AND (ps.id IS NULL OR ps.hidden = 0)
-            UNION ALL
-            SELECT 'contrib' AS kind, GROUP_CONCAT(contributor_sub) AS val
+              AND (ps.id IS NULL OR ps.hidden = 0)`,
+      params: [cleanPid, cleanPid, cleanPid, cleanPid, cleanPid, cleanPid]
+    },
+    {
+      sql: `SELECT 'contrib' AS kind, GROUP_CONCAT(contributor_sub) AS val
             FROM land_contributors
             WHERE parcel_id = ?
             UNION ALL
@@ -4377,17 +4387,7 @@ async function loadSingleParcelBundle(db, parcelId) {
             SELECT 'views' AS kind, CAST(COALESCE(page_views, 0) AS TEXT) || ':' || CAST(COALESCE(in_person_views, 0) AS TEXT) AS val
             FROM land_view_stats
             WHERE parcel_id = ?`,
-      params: [
-        cleanPid,
-        cleanPid,
-        cleanPid,
-        cleanPid,
-        cleanPid,
-        cleanPid,
-        cleanPid,
-        cleanPid,
-        cleanPid
-      ]
+      params: [cleanPid, cleanPid, cleanPid]
     },
     {
       sql: `SELECT d.*,
@@ -4454,7 +4454,8 @@ async function loadSingleParcelBundle(db, parcelId) {
   let curationRows;
   let volumeRows;
   let settingRows;
-  let metaRows;
+  let metaChatRows;
+  let metaAccessRows;
   let deedJoinRows;
   let scRows;
   let openQuests;
@@ -4466,7 +4467,8 @@ async function loadSingleParcelBundle(db, parcelId) {
       curationRows,
       volumeRows,
       settingRows,
-      metaRows,
+      metaChatRows,
+      metaAccessRows,
       deedJoinRows,
       scRows,
       openQuests
@@ -4478,7 +4480,8 @@ async function loadSingleParcelBundle(db, parcelId) {
       curationRows,
       volumeRows,
       settingRows,
-      metaRows,
+      metaChatRows,
+      metaAccessRows,
       deedJoinRows,
       scRows,
       openQuests
@@ -4490,7 +4493,8 @@ async function loadSingleParcelBundle(db, parcelId) {
       db.all(wave1Queries[4].sql, wave1Queries[4].params).catch(() => []),
       db.all(wave1Queries[5].sql, wave1Queries[5].params).catch(() => []),
       db.all(wave1Queries[6].sql, wave1Queries[6].params).catch(() => []),
-      db.all(wave1Queries[7].sql, wave1Queries[7].params).catch((err) => {
+      db.all(wave1Queries[7].sql, wave1Queries[7].params).catch(() => []),
+      db.all(wave1Queries[8].sql, wave1Queries[8].params).catch((err) => {
         if (!isSchemaError(err)) throw err;
         return db.all(
           `SELECT s.*,
@@ -4510,9 +4514,10 @@ async function loadSingleParcelBundle(db, parcelId) {
           [cleanPid]
         );
       }),
-      db.all(wave1Queries[8].sql, wave1Queries[8].params).catch(() => [])
+      db.all(wave1Queries[9].sql, wave1Queries[9].params).catch(() => [])
     ]);
   }
+  const metaRows = [...(metaChatRows || []), ...(metaAccessRows || [])];
 
   const lp = (lpRows || [])[0] || null;
   const visibleScRows = Array.isArray(scRows) ? scRows : [];
