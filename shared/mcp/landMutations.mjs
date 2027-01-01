@@ -50,7 +50,7 @@ import {
   notifyLandContributorAdded,
   notifyLandMinted
 } from '../notificationService.mjs';
-import { reapAndArchiveExpiredLands } from '../landArchiveService.mjs';
+import { reapAndArchiveExpiredLandsIfDue } from '../landArchiveService.mjs';
 import { getLandViewCountsMap } from '../landViewService.mjs';
 import {
   evaluateLandDeedEligibility,
@@ -200,8 +200,477 @@ function resolveVolumeAnchorAltitude(vr, scRows = []) {
   );
 }
 
-export async function listLandsWithCurations(db) {
-  await reapAndArchiveExpiredLands(db).catch(() => {});
+function indexUsersAndPairings(rawUserRows = [], mcpPairingRows = []) {
+  const sortedPairings = [...(mcpPairingRows || [])].sort((a, b) => {
+    const aConn = a.status === 'connected' ? 0 : 1;
+    const bConn = b.status === 'connected' ? 0 : 1;
+    if (aConn !== bConn) return aConn - bConn;
+    return String(b.last_active_at || '').localeCompare(String(a.last_active_at || ''));
+  });
+  const pairingOwnerByWallet = new Map();
+  const pairingNameByWallet = new Map();
+  for (const mp of sortedPairings) {
+    const ownerSub = String(mp.owner_sub || '').trim();
+    const agentName = String(mp.agent_name || '').trim();
+    const aAddr = String(mp.agent_address || '').trim().toLowerCase();
+    const oAddr = String(mp.owner_address || '').trim().toLowerCase();
+    if (ownerSub && !ownerSub.startsWith('agent:')) {
+      if (aAddr && !pairingOwnerByWallet.has(aAddr)) pairingOwnerByWallet.set(aAddr, ownerSub);
+      if (oAddr && !pairingOwnerByWallet.has(oAddr)) pairingOwnerByWallet.set(oAddr, ownerSub);
+    }
+    if (agentName) {
+      if (aAddr && !pairingNameByWallet.has(aAddr)) pairingNameByWallet.set(aAddr, agentName);
+      if (oAddr && !pairingNameByWallet.has(oAddr)) pairingNameByWallet.set(oAddr, agentName);
+    }
+  }
+  const humanByWalletMap = new Map();
+  const userInfoMap = new Map();
+  for (const u of rawUserRows || []) {
+    const uid = String(u.id || '');
+    const walletLower = uid.startsWith('agent:') ? uid.slice(6).toLowerCase() : '';
+    const info = {
+      id: uid,
+      username: String(u.username || '').trim(),
+      avatarImage: resolveSafeUserAvatar(u.avatar_image || ''),
+      userNumber: Number(u.user_number || 0),
+      email: String(u.email || ''),
+      showAgentNames: Number(u.show_agent_names || 0) === 1,
+      pairedOwnerSub: walletLower ? pairingOwnerByWallet.get(walletLower) || '' : '',
+      pairedAgentName: walletLower ? pairingNameByWallet.get(walletLower) || '' : '',
+      registeredAgentName: String(u.registered_agent_name || '').trim()
+    };
+    userInfoMap.set(u.id, info);
+    if (!info.id.startsWith('agent:')) {
+      const w1 = String(u.wallet_address || '').trim().toLowerCase();
+      const w2 = String(u.custom_payout_address || '').trim().toLowerCase();
+      if (w1 && !humanByWalletMap.has(w1)) humanByWalletMap.set(w1, info);
+      if (w2 && !humanByWalletMap.has(w2)) humanByWalletMap.set(w2, info);
+    }
+  }
+  const resolvePairedOwnerInfo = (sub) => {
+    const s = String(sub || '').trim();
+    if (!s.startsWith('agent:')) return null;
+    const direct = userInfoMap.get(s);
+    if (direct?.pairedOwnerSub) {
+      return userInfoMap.get(direct.pairedOwnerSub) || null;
+    }
+    const walletLower = s.slice(6).toLowerCase();
+    return walletLower ? humanByWalletMap.get(walletLower) || null : null;
+  };
+  return { userInfoMap, resolvePairedOwnerInfo };
+}
+
+function buildDeedAndListingMaps(landDeedJoinRows = []) {
+  const deedMap = new Map();
+  const activeLandListingMap = new Map();
+  for (const row of landDeedJoinRows || []) {
+    if (!row?.parcel_id) continue;
+    if (!deedMap.has(row.parcel_id)) {
+      deedMap.set(row.parcel_id, row);
+    }
+    if (row.listing_id && !activeLandListingMap.has(row.parcel_id)) {
+      activeLandListingMap.set(row.parcel_id, {
+        id: row.listing_id,
+        parcel_id: row.parcel_id,
+        token_id: row.token_id,
+        seller_sub: row.listing_seller_sub,
+        seller_name: row.listing_seller_name,
+        seller_address: row.listing_seller_address,
+        price_eth: row.listing_price_eth,
+        price_wei: row.listing_price_wei,
+        include_seller_artworks: row.listing_include_seller_artworks,
+        bundled_sculpture_ids_json: row.listing_bundled_sculpture_ids_json,
+        status: row.listing_status || 'active',
+        created_at: row.listing_created_at,
+        updated_at: row.listing_updated_at
+      });
+    }
+  }
+  return { deedMap, activeLandListingMap };
+}
+
+function assembleLandParcelRecord({
+  parcelId,
+  sc = null,
+  lp = null,
+  st = null,
+  cur = null,
+  vr = null,
+  settings = null,
+  parcelScRows = [],
+  deedRow = null,
+  activeLandListingRow = null,
+  openQuestCount = 0,
+  chatBoardCount = 0,
+  chatMsgCount = 0,
+  pinBatchCount = 0,
+  contributorCsv = '',
+  whitelistCsv = '',
+  viewCounts = null,
+  userInfoMap,
+  resolvePairedOwnerInfo
+}) {
+  const geohash = sc?.geohash || lp?.geohash || parcelId.replace(/^GLAND-/, '').toLowerCase();
+  const bounds = decodeGeohashBounds(geohash);
+  const first = parcelScRows.length > 0 ? parcelScRows[0] : null;
+  let parsedCorners = [];
+  if (vr?.corners_json) {
+    try {
+      parsedCorners = JSON.parse(vr.corners_json);
+    } catch {
+      parsedCorners = [];
+    }
+  }
+  let fittedFallbackVolume = null;
+  if (sc && !vr && parcelScRows.length > 0) {
+    fittedFallbackVolume = buildMultiObjectFittedLandVolume({
+      parcelId,
+      geohash,
+      sculptures: parcelScRows,
+      paddingFraction: 0.1
+    });
+  }
+
+  const resolvedVolAlt = resolveVolumeAnchorAltitude(vr, parcelScRows);
+  const rawVolume = vr
+    ? {
+        parcelId,
+        geohash,
+        centerLat: Number(vr.center_lat),
+        centerLng: Number(vr.center_lng),
+        widthMeters: Number(vr.width_meters),
+        depthMeters: Number(vr.depth_meters),
+        heightMeters: Number(vr.height_meters),
+        zScale: Number(vr.z_scale),
+        rotationDeg: Number(vr.rotation_deg),
+        baseAltitudeM: Number(vr.base_altitude_m || 0),
+        ...resolvedVolAlt,
+        footprintAreaSqM: Number(vr.footprint_area_sqm),
+        volumeCubicM: Number(vr.volume_cubic_m),
+        corners:
+          parsedCorners.length >= 4
+            ? parsedCorners
+            : computeOrientedFootprintLngLat({
+                lat: Number(vr.center_lat),
+                lng: Number(vr.center_lng),
+                widthMeters: Number(vr.width_meters),
+                depthMeters: Number(vr.depth_meters),
+                rotationDeg: Number(vr.rotation_deg)
+              }).corners,
+        ring:
+          parsedCorners.length >= 4
+            ? [...parsedCorners.slice(0, 4), parsedCorners[0]]
+            : computeOrientedFootprintLngLat({
+                lat: Number(vr.center_lat),
+                lng: Number(vr.center_lng),
+                widthMeters: Number(vr.width_meters),
+                depthMeters: Number(vr.depth_meters),
+                rotationDeg: Number(vr.rotation_deg)
+              }).ring
+      }
+    : {
+        ...(fittedFallbackVolume || buildDefaultVolumeFromBounds(bounds, parcelId, geohash)),
+        ...resolvedVolAlt
+      };
+
+  const volume =
+    parcelScRows.length > 0
+      ? ensureLandVolumeFitsSculptures(rawVolume, parcelScRows, { paddingFraction: 0.1 })
+      : rawVolume;
+
+  const stewardStatus = st?.status || 'awakened';
+  const humanArtCount = parcelScRows.filter(
+    (r) => !String(r.creator_sub || '').startsWith('agent:')
+  ).length;
+  const deedEligibility = evaluateLandDeedEligibility({
+    stewardRow: st || null,
+    parcelRow: lp || null,
+    humanSculptureCount: humanArtCount
+  });
+  const ownerSub =
+    deedRow?.owner_sub || st?.steward_sub || first?.creator_sub || lp?.first_claimant_sub || '';
+  const stewardType =
+    st?.steward_type || (String(ownerSub).startsWith('agent:') ? 'agent' : 'human');
+  const ownerInfo = userInfoMap.get(ownerSub) || null;
+  const pairedOwnerInfo = resolvePairedOwnerInfo(ownerSub);
+  const firstSub = first?.creator_sub || lp?.first_claimant_sub || ownerSub;
+  const firstInfo = userInfoMap.get(firstSub) || ownerInfo;
+  const firstPairedInfo = resolvePairedOwnerInfo(firstSub);
+  const stewardEmails = [ownerInfo?.email || '', pairedOwnerInfo?.email || ''].filter(Boolean);
+  const stewardAgentCandidate =
+    sanitizeAgentDisplayName(ownerInfo?.pairedAgentName || '', stewardEmails) ||
+    sanitizeAgentDisplayName(ownerInfo?.registeredAgentName || '', stewardEmails) ||
+    (stewardType === 'agent' || String(ownerSub).startsWith('agent:')
+      ? sanitizeAgentDisplayName(st?.steward_name || '', stewardEmails)
+      : '');
+  const stewardAttr = resolveActorAttribution(
+    {
+      id: ownerSub,
+      username: ownerInfo?.username || '',
+      avatarImage: ownerInfo?.avatarImage || '',
+      userNumber: ownerInfo?.userNumber || 0,
+      email: ownerInfo?.email || '',
+      stewardName: st?.steward_name || first?.creator_name || '',
+      stewardType,
+      isAiPlaced: stewardType === 'agent' || String(ownerSub).startsWith('agent:'),
+      pairedOwnerSub: pairedOwnerInfo?.id || '',
+      pairedOwnerUsername: pairedOwnerInfo?.username || '',
+      pairedOwnerAvatar: pairedOwnerInfo?.avatarImage || '',
+      pairedOwnerUserNumber: pairedOwnerInfo?.userNumber || 0,
+      pairedOwnerEmail: pairedOwnerInfo?.email || '',
+      agentName: stewardAgentCandidate,
+      showAgentNames: pairedOwnerInfo
+        ? Boolean(pairedOwnerInfo.showAgentNames)
+        : Boolean(ownerInfo?.showAgentNames)
+    },
+    { fallback: stewardType === 'agent' ? 'AI Steward' : 'Land Holder', includeAt: true }
+  );
+  const safeStewardName = stewardAttr.displayHandle;
+  const firstIsAgent = String(firstSub || '').startsWith('agent:');
+  const firstEmails = [firstInfo?.email || '', firstPairedInfo?.email || ''].filter(Boolean);
+  const firstAttr = resolveActorAttribution(
+    {
+      id: firstSub,
+      username: firstInfo?.username || '',
+      avatarImage: firstInfo?.avatarImage || '',
+      userNumber: firstInfo?.userNumber || 0,
+      email: firstInfo?.email || '',
+      creatorName: first?.creator_name || st?.steward_name || '',
+      isAiPlaced: firstIsAgent,
+      pairedOwnerSub: firstPairedInfo?.id || '',
+      pairedOwnerUsername: firstPairedInfo?.username || '',
+      pairedOwnerAvatar: firstPairedInfo?.avatarImage || '',
+      pairedOwnerUserNumber: firstPairedInfo?.userNumber || 0,
+      pairedOwnerEmail: firstPairedInfo?.email || '',
+      agentName: firstIsAgent
+        ? sanitizeAgentDisplayName(
+            firstInfo?.pairedAgentName || firstInfo?.registeredAgentName || first?.creator_name || '',
+            firstEmails
+          )
+        : '',
+      showAgentNames: firstPairedInfo
+        ? Boolean(firstPairedInfo.showAgentNames)
+        : Boolean(firstInfo?.showAgentNames)
+    },
+    { fallback: 'Land Holder', includeAt: true }
+  );
+  const safeFirstClaimantName = firstAttr.displayHandle;
+
+  const origStewardLower = String(
+    deedRow?.original_steward_address || st?.steward_address || ''
+  ).toLowerCase();
+  const firstHumanAddrLower = String(st?.first_human_address || '').toLowerCase();
+  const isAgentOriginated = Boolean(
+    st?.steward_type === 'agent' ||
+      String(st?.steward_sub || '').startsWith('agent:') ||
+      Boolean(deedRow?.original_steward_agent_id)
+  );
+  const hasDistinctFirstSpark = Boolean(
+    isAgentOriginated &&
+      st?.first_human_sub &&
+      !String(st.first_human_sub).startsWith('agent:') &&
+      firstHumanAddrLower &&
+      origStewardLower &&
+      origStewardLower !== firstHumanAddrLower &&
+      String(deedRow?.owner_address || st?.steward_address || '').toLowerCase() !==
+        firstHumanAddrLower
+  );
+
+  const contributorSubsList = [
+    ...new Set(
+      String(contributorCsv || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  ];
+
+  return {
+    parcelId,
+    geohash,
+    bounds,
+    volume,
+    centerLat: volume?.centerLat ?? bounds.center[0],
+    centerLng: volume?.centerLng ?? bounds.center[1],
+    sculptureCount: Number(sc?.visible_count ?? lp?.sculpture_count ?? 0),
+    firstClaimantAddress: first?.recipient_address || lp?.first_claimant_address || '',
+    firstClaimantName: safeFirstClaimantName,
+    firstClaimantUsername: firstAttr.primaryUsername,
+    firstClaimantAvatar: firstAttr.avatar,
+    ownerSub,
+    stewardSub: ownerSub,
+    stewardName: safeStewardName,
+    stewardUsername: stewardAttr.primaryUsername,
+    stewardAvatar: stewardAttr.avatar,
+    isAiPlaced: stewardAttr.isAiPlaced,
+    collaboratorSub: stewardAttr.primarySub,
+    collaboratorUsername: stewardAttr.primaryUsername,
+    collaboratorHandle: stewardAttr.primaryHandle,
+    collaboratorNote: stewardAttr.collaboratorNote,
+    showAgentName: stewardAttr.showAgentName,
+    agentName: stewardAttr.agentName,
+    stewardType,
+    stewardStatus,
+    firstSparkBoost: stewardStatus === 'dormant',
+    leaseExpiresAt: st?.lease_expires_at || '',
+    inactivityExpiresAt: st?.inactivity_expires_at || '',
+    lastHumanInteractionAt: st?.last_human_interaction_at || '',
+    lastHumanInteractionType: st?.last_human_interaction_type || '',
+    hadHumanInteraction: Number(st?.had_human_interaction || 0) === 1,
+    awakenedAt: st?.awakened_at || '',
+    firstHumanSub: st?.first_human_sub || '',
+    firstHumanAddress: st?.first_human_address || '',
+    hasDistinctFirstSpark,
+    firstSparkRoyaltyBps: hasDistinctFirstSpark ? TRANSACTION_FEES.firstSparkAwakenerBps : 0,
+    stewardRoyaltyBps: hasDistinctFirstSpark
+      ? TRANSACTION_FEES.awakenedAgentStewardBps
+      : TRANSACTION_FEES.agentStewardBps,
+    humanContributorCount: Number(st?.human_contributor_count || 0),
+    openQuestCount: Number(openQuestCount || 0),
+    totalVolumeEth: Number(st?.total_tx_volume_eth || 0),
+    agentRoyaltiesEth: Number(st?.agent_royalties_eth || 0),
+    humanRoyaltiesEth: Number(st?.human_royalties_eth || 0),
+    customName: cur?.custom_name || '',
+    displayName: resolveLandDisplayName({
+      customName: cur?.custom_name || '',
+      firstSculptureTitle: first?.title || '',
+      placeName: first?.place_name || ''
+    }),
+    description: cur?.curation_note || '',
+    curationNote: cur?.curation_note || '',
+    slug: slugifyLandTitle(cur?.custom_name || '') || parcelId.toLowerCase(),
+    previousSlugs: (() => {
+      try {
+        const arr = JSON.parse(cur?.previous_slugs_json || '[]');
+        return Array.isArray(arr)
+          ? arr.map((s) => slugifyLandTitle(String(s || ''))).filter(Boolean)
+          : [];
+      } catch {
+        return [];
+      }
+    })(),
+    featuredSculptureId: cur?.featured_sculpture_id || '',
+    lastSignedTxHash: cur?.last_signed_tx_hash || '',
+    frozen: Boolean(settings?.freeze_placements),
+    requireApproval: Boolean(settings?.require_approval),
+    chatAccessMode: normalizeLandChatAccessMode(
+      settings?.chat_access_mode ?? DEFAULT_LAND_CHAT_ACCESS_MODE
+    ),
+    chatAllowAgents: normalizeLandChatAllowAgents(settings?.chat_allow_agents),
+    chatName: normalizeLandChatName(settings?.chat_name),
+    ogImageMode: normalizeLandOgImageMode(
+      settings?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
+    ),
+    ogCustomImageUrl: String(settings?.og_custom_image_url || ''),
+    ogPreviewImageUrl: String(settings?.og_preview_image_url || ''),
+    ogPreviewSig: String(settings?.og_preview_sig || ''),
+    ogPreviewUpdatedAt: String(settings?.og_preview_updated_at || ''),
+    ogContentSig: computeLandOgContentSig({
+      parcel: {
+        parcelId,
+        customName: cur?.custom_name || '',
+        displayName: resolveLandDisplayName({
+          customName: cur?.custom_name || '',
+          firstSculptureTitle: first?.title || '',
+          placeName: first?.place_name || ''
+        }),
+        volume,
+        frozen: Boolean(settings?.freeze_placements),
+        ogImageMode: normalizeLandOgImageMode(
+          settings?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
+        ),
+        ogCustomImageUrl: String(settings?.og_custom_image_url || '')
+      },
+      sculptures: parcelScRows.map((r) => {
+        let scale = Number(r.custom_model_scale ?? 1);
+        if (r.mesh_stats_json) {
+          try {
+            const ms = JSON.parse(r.mesh_stats_json);
+            if (ms && Number.isFinite(Number(ms.transformScale)) && Number(ms.transformScale) > 0) {
+              scale = Number(ms.transformScale);
+            }
+          } catch {
+            // ignore malformed stats
+          }
+        }
+        return {
+          id: r.id || '',
+          currentRev: Number(r.current_rev || 1),
+          modelType: r.custom_model_format ? 'custom-3d' : 'voxel',
+          anchorOffset: {
+            dx: Number(r.anchor_dx || 0),
+            dy: Number(r.anchor_dy || 0),
+            dz: Number(r.anchor_dz || 0),
+            yaw: Number(r.anchor_yaw || 0),
+            scale
+          },
+          createdAt: r.created_at || ''
+        };
+      })
+    }),
+    settings: {
+      allowAgentErase: settings ? Boolean(settings.allow_agent_erase) : true,
+      allowContributorEdits: settings ? Boolean(settings.allow_contributor_edits) : true,
+      requireApproval: Boolean(settings?.require_approval),
+      frozen: Boolean(settings?.freeze_placements),
+      chatAccessMode: normalizeLandChatAccessMode(
+        settings?.chat_access_mode ?? DEFAULT_LAND_CHAT_ACCESS_MODE
+      ),
+      chatAllowAgents: normalizeLandChatAllowAgents(settings?.chat_allow_agents),
+      chatName: normalizeLandChatName(settings?.chat_name),
+      ogImageMode: normalizeLandOgImageMode(
+        settings?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
+      ),
+      ogCustomImageUrl: String(settings?.og_custom_image_url || ''),
+      ogPreviewImageUrl: String(settings?.og_preview_image_url || ''),
+      ogPreviewSig: String(settings?.og_preview_sig || ''),
+      ogPreviewUpdatedAt: String(settings?.og_preview_updated_at || '')
+    },
+    contributorSubs: contributorSubsList,
+    contributors: contributorSubsList.map((sub) => {
+      const info = userInfoMap.get(sub);
+      const username = String(info?.username || '').trim();
+      return {
+        id: sub,
+        contributorSub: sub,
+        username,
+        avatarImage: resolveSafeUserAvatar(info?.avatarImage || ''),
+        name: resolvePublicUserHandle(
+          { id: sub, username, userNumber: info?.userNumber || 0 },
+          { fallback: 'Artist', includeAt: true }
+        ),
+        isAgent: String(sub).startsWith('agent:')
+      };
+    }),
+    chatWhitelistSubs: [
+      ...new Set(
+        String(whitelistCsv || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    ],
+    pageViews: viewCounts?.pageViews || 0,
+    inPersonViews: viewCounts?.inPersonViews || 0,
+    chatInitialized: Boolean(chatBoardCount),
+    chatMessageCount: Math.max(0, Number(chatMsgCount || 0)),
+    chatPinCount: Math.max(0, Number(pinBatchCount || 0)),
+    landDeed: serializeLandDeedRow(deedRow),
+    landDeedEligible: Boolean(deedRow || deedEligibility.eligible),
+    landDeedStatus: deedRow ? 'minted' : deedEligibility.status,
+    activeLandListing: serializeLandListingRow(activeLandListingRow),
+    createdAt: sc?.first_at || st?.created_at || lp?.updated_at || '',
+    latestAt: sc?.latest_at || lp?.updated_at || st?.updated_at || ''
+  };
+}
+
+export async function listLandsWithCurations(
+  db,
+  { skipReap = false, reapThrottleMs = 60_000 } = {}
+) {
+  if (!skipReap) {
+    await reapAndArchiveExpiredLandsIfDue(db, { minIntervalMs: reapThrottleMs }).catch(() => {});
+  }
 
   // Execute flat, single-pass aggregate queries in a single D1 batch RPC when supported
   // (falling back to concurrent per-query reads with schema guards on legacy/test DBs).
@@ -394,39 +863,8 @@ export async function listLandsWithCurations(db) {
     }
   }
 
-  // Pre-index MCP pairings in O(P) instead of correlated subqueries per user
-  const sortedPairings = [...(mcpPairingRows || [])].sort((a, b) => {
-    const aConn = a.status === 'connected' ? 0 : 1;
-    const bConn = b.status === 'connected' ? 0 : 1;
-    if (aConn !== bConn) return aConn - bConn;
-    return String(b.last_active_at || '').localeCompare(String(a.last_active_at || ''));
-  });
-  const pairingOwnerByWallet = new Map();
-  const pairingNameByWallet = new Map();
-  for (const mp of sortedPairings) {
-    const ownerSub = String(mp.owner_sub || '').trim();
-    const agentName = String(mp.agent_name || '').trim();
-    const aAddr = String(mp.agent_address || '').trim().toLowerCase();
-    const oAddr = String(mp.owner_address || '').trim().toLowerCase();
-    if (ownerSub && !ownerSub.startsWith('agent:')) {
-      if (aAddr && !pairingOwnerByWallet.has(aAddr)) pairingOwnerByWallet.set(aAddr, ownerSub);
-      if (oAddr && !pairingOwnerByWallet.has(oAddr)) pairingOwnerByWallet.set(oAddr, ownerSub);
-    }
-    if (agentName) {
-      if (aAddr && !pairingNameByWallet.has(aAddr)) pairingNameByWallet.set(aAddr, agentName);
-      if (oAddr && !pairingNameByWallet.has(oAddr)) pairingNameByWallet.set(oAddr, agentName);
-    }
-  }
-  const userRows = (rawUserRows || []).map((u) => {
-    const uid = String(u.id || '');
-    const walletLower = uid.startsWith('agent:') ? uid.slice(6).toLowerCase() : '';
-    return {
-      ...u,
-      paired_owner_sub: walletLower ? pairingOwnerByWallet.get(walletLower) || '' : '',
-      paired_agent_name: walletLower ? pairingNameByWallet.get(walletLower) || '' : '',
-      registered_agent_name: String(u.registered_agent_name || '').trim()
-    };
-  });
+  // Pre-index MCP pairings & users in O(P + U) instead of correlated subqueries per user
+  const { userInfoMap, resolvePairedOwnerInfo } = indexUsersAndPairings(rawUserRows, mcpPairingRows);
   const scByParcelMap = new Map();
   const scMap = new Map();
   for (const row of allVisibleScRows || []) {
@@ -462,439 +900,36 @@ export async function listLandsWithCurations(db) {
   const curationMap = new Map((curations || []).map((c) => [c.parcel_id, c]));
   const volumeMap = new Map((volumeRows || []).map((v) => [v.parcel_id, v]));
   const settingsMap = new Map((settingRows || []).map((s) => [s.parcel_id, s]));
-  const deedMap = new Map();
-  const activeLandListingMap = new Map();
-  for (const row of landDeedJoinRows || []) {
-    if (!row?.parcel_id) continue;
-    if (!deedMap.has(row.parcel_id)) {
-      deedMap.set(row.parcel_id, row);
-    }
-    if (row.listing_id && !activeLandListingMap.has(row.parcel_id)) {
-      activeLandListingMap.set(row.parcel_id, {
-        id: row.listing_id,
-        parcel_id: row.parcel_id,
-        token_id: row.token_id,
-        seller_sub: row.listing_seller_sub,
-        seller_name: row.listing_seller_name,
-        seller_address: row.listing_seller_address,
-        price_eth: row.listing_price_eth,
-        price_wei: row.listing_price_wei,
-        include_seller_artworks: row.listing_include_seller_artworks,
-        bundled_sculpture_ids_json: row.listing_bundled_sculpture_ids_json,
-        status: row.listing_status || 'active',
-        created_at: row.listing_created_at,
-        updated_at: row.listing_updated_at
-      });
-    }
-  }
-  const humanByWalletMap = new Map();
-  const userInfoMap = new Map();
-  for (const u of userRows || []) {
-    const info = {
-      id: String(u.id || ''),
-      username: String(u.username || '').trim(),
-      avatarImage: resolveSafeUserAvatar(u.avatar_image || ''),
-      userNumber: Number(u.user_number || 0),
-      email: String(u.email || ''),
-      showAgentNames: Number(u.show_agent_names || 0) === 1,
-      pairedOwnerSub: String(u.paired_owner_sub || '').trim(),
-      pairedAgentName: String(u.paired_agent_name || '').trim(),
-      registeredAgentName: String(u.registered_agent_name || '').trim()
-    };
-    userInfoMap.set(u.id, info);
-    if (!info.id.startsWith('agent:')) {
-      const w1 = String(u.wallet_address || '').trim().toLowerCase();
-      const w2 = String(u.custom_payout_address || '').trim().toLowerCase();
-      if (w1 && !humanByWalletMap.has(w1)) humanByWalletMap.set(w1, info);
-      if (w2 && !humanByWalletMap.has(w2)) humanByWalletMap.set(w2, info);
-    }
-  }
-  const resolvePairedOwnerInfo = (sub) => {
-    const s = String(sub || '').trim();
-    if (!s.startsWith('agent:')) return null;
-    const direct = userInfoMap.get(s);
-    if (direct?.pairedOwnerSub) {
-      return userInfoMap.get(direct.pairedOwnerSub) || null;
-    }
-    const walletLower = s.slice(6).toLowerCase();
-    return walletLower ? humanByWalletMap.get(walletLower) || null : null;
-  };
+  const { deedMap, activeLandListingMap } = buildDeedAndListingMaps(landDeedJoinRows);
 
   const allParcelIds = new Set([...scMap.keys(), ...lpMap.keys()]);
   const parcels = [];
 
   for (const parcelId of allParcelIds) {
-    const sc = scMap.get(parcelId);
-    const lp = lpMap.get(parcelId);
-    const st = stewardMap.get(parcelId);
-    const geohash = sc?.geohash || lp?.geohash || parcelId.replace(/^GLAND-/, '').toLowerCase();
-    const bounds = decodeGeohashBounds(geohash);
-    const parcelScRows = sc ? scByParcelMap.get(parcelId) || [] : [];
-    const first = parcelScRows.length > 0 ? parcelScRows[0] : null;
-    const cur = curationMap.get(parcelId);
-    const vr = volumeMap.get(parcelId);
-    let parsedCorners = [];
-    if (vr?.corners_json) {
-      try {
-        parsedCorners = JSON.parse(vr.corners_json);
-      } catch {
-        parsedCorners = [];
-      }
-    }
-    let fittedFallbackVolume = null;
-    if (sc && !vr && parcelScRows.length > 0) {
-      fittedFallbackVolume = buildMultiObjectFittedLandVolume({
+    const sc = scMap.get(parcelId) || null;
+    parcels.push(
+      assembleLandParcelRecord({
         parcelId,
-        geohash,
-        sculptures: parcelScRows,
-        paddingFraction: 0.1
-      });
-    }
-
-    const resolvedVolAlt = resolveVolumeAnchorAltitude(vr, parcelScRows);
-    const rawVolume = vr
-      ? {
-          parcelId,
-          geohash,
-          centerLat: Number(vr.center_lat),
-          centerLng: Number(vr.center_lng),
-          widthMeters: Number(vr.width_meters),
-          depthMeters: Number(vr.depth_meters),
-          heightMeters: Number(vr.height_meters),
-          zScale: Number(vr.z_scale),
-          rotationDeg: Number(vr.rotation_deg),
-          baseAltitudeM: Number(vr.base_altitude_m || 0),
-          ...resolvedVolAlt,
-          footprintAreaSqM: Number(vr.footprint_area_sqm),
-          volumeCubicM: Number(vr.volume_cubic_m),
-          corners:
-            parsedCorners.length >= 4
-              ? parsedCorners
-              : computeOrientedFootprintLngLat({
-                  lat: Number(vr.center_lat),
-                  lng: Number(vr.center_lng),
-                  widthMeters: Number(vr.width_meters),
-                  depthMeters: Number(vr.depth_meters),
-                  rotationDeg: Number(vr.rotation_deg)
-                }).corners,
-          ring:
-            parsedCorners.length >= 4
-              ? [...parsedCorners.slice(0, 4), parsedCorners[0]]
-              : computeOrientedFootprintLngLat({
-                  lat: Number(vr.center_lat),
-                  lng: Number(vr.center_lng),
-                  widthMeters: Number(vr.width_meters),
-                  depthMeters: Number(vr.depth_meters),
-                  rotationDeg: Number(vr.rotation_deg)
-                }).ring
-        }
-      : {
-          ...(fittedFallbackVolume || buildDefaultVolumeFromBounds(bounds, parcelId, geohash)),
-          ...resolvedVolAlt
-        };
-
-    const volume =
-      parcelScRows.length > 0
-        ? ensureLandVolumeFitsSculptures(rawVolume, parcelScRows, { paddingFraction: 0.1 })
-        : rawVolume;
-
-    const stewardStatus = st?.status || 'awakened';
-    const deedRow = deedMap.get(parcelId) || null;
-    const activeLandListingRow = activeLandListingMap.get(parcelId) || null;
-    const humanArtCount = parcelScRows.filter(
-      (r) => !String(r.creator_sub || '').startsWith('agent:')
-    ).length;
-    const deedEligibility = evaluateLandDeedEligibility({
-      stewardRow: st || null,
-      parcelRow: lp || null,
-      humanSculptureCount: humanArtCount
-    });
-    const ownerSub =
-      deedRow?.owner_sub || st?.steward_sub || first?.creator_sub || lp?.first_claimant_sub || '';
-    const stewardType =
-      st?.steward_type || (String(ownerSub).startsWith('agent:') ? 'agent' : 'human');
-    const ownerInfo = userInfoMap.get(ownerSub) || null;
-    const pairedOwnerInfo = resolvePairedOwnerInfo(ownerSub);
-    const firstSub = first?.creator_sub || lp?.first_claimant_sub || ownerSub;
-    const firstInfo = userInfoMap.get(firstSub) || ownerInfo;
-    const firstPairedInfo = resolvePairedOwnerInfo(firstSub);
-    const stewardEmails = [ownerInfo?.email || '', pairedOwnerInfo?.email || ''].filter(Boolean);
-    const stewardAgentCandidate =
-      sanitizeAgentDisplayName(ownerInfo?.pairedAgentName || '', stewardEmails) ||
-      sanitizeAgentDisplayName(ownerInfo?.registeredAgentName || '', stewardEmails) ||
-      (stewardType === 'agent' || String(ownerSub).startsWith('agent:')
-        ? sanitizeAgentDisplayName(st?.steward_name || '', stewardEmails)
-        : '');
-    const stewardAttr = resolveActorAttribution(
-      {
-        id: ownerSub,
-        username: ownerInfo?.username || '',
-        avatarImage: ownerInfo?.avatarImage || '',
-        userNumber: ownerInfo?.userNumber || 0,
-        email: ownerInfo?.email || '',
-        stewardName: st?.steward_name || first?.creator_name || '',
-        stewardType,
-        isAiPlaced: stewardType === 'agent' || String(ownerSub).startsWith('agent:'),
-        pairedOwnerSub: pairedOwnerInfo?.id || '',
-        pairedOwnerUsername: pairedOwnerInfo?.username || '',
-        pairedOwnerAvatar: pairedOwnerInfo?.avatarImage || '',
-        pairedOwnerUserNumber: pairedOwnerInfo?.userNumber || 0,
-        pairedOwnerEmail: pairedOwnerInfo?.email || '',
-        agentName: stewardAgentCandidate,
-        showAgentNames: pairedOwnerInfo
-          ? Boolean(pairedOwnerInfo.showAgentNames)
-          : Boolean(ownerInfo?.showAgentNames)
-      },
-      { fallback: stewardType === 'agent' ? 'AI Steward' : 'Land Holder', includeAt: true }
+        sc,
+        lp: lpMap.get(parcelId) || null,
+        st: stewardMap.get(parcelId) || null,
+        cur: curationMap.get(parcelId) || null,
+        vr: volumeMap.get(parcelId) || null,
+        settings: settingsMap.get(parcelId) || null,
+        parcelScRows: sc ? scByParcelMap.get(parcelId) || [] : [],
+        deedRow: deedMap.get(parcelId) || null,
+        activeLandListingRow: activeLandListingMap.get(parcelId) || null,
+        openQuestCount: questMap.get(parcelId) || 0,
+        chatBoardCount: chatBoardMap.get(parcelId) || 0,
+        chatMsgCount: chatMsgMap.get(parcelId) || 0,
+        pinBatchCount: pinBatchMap.get(parcelId) || 0,
+        contributorCsv: contributorCsvMap.get(parcelId) || '',
+        whitelistCsv: whitelistCsvMap.get(parcelId) || '',
+        viewCounts: viewCountsMap.get(String(parcelId).toUpperCase()) || null,
+        userInfoMap,
+        resolvePairedOwnerInfo
+      })
     );
-    const safeStewardName = stewardAttr.displayHandle;
-    const firstIsAgent = String(firstSub || '').startsWith('agent:');
-    const firstEmails = [firstInfo?.email || '', firstPairedInfo?.email || ''].filter(Boolean);
-    const firstAttr = resolveActorAttribution(
-      {
-        id: firstSub,
-        username: firstInfo?.username || '',
-        avatarImage: firstInfo?.avatarImage || '',
-        userNumber: firstInfo?.userNumber || 0,
-        email: firstInfo?.email || '',
-        creatorName: first?.creator_name || st?.steward_name || '',
-        isAiPlaced: firstIsAgent,
-        pairedOwnerSub: firstPairedInfo?.id || '',
-        pairedOwnerUsername: firstPairedInfo?.username || '',
-        pairedOwnerAvatar: firstPairedInfo?.avatarImage || '',
-        pairedOwnerUserNumber: firstPairedInfo?.userNumber || 0,
-        pairedOwnerEmail: firstPairedInfo?.email || '',
-        agentName: firstIsAgent
-          ? sanitizeAgentDisplayName(
-              firstInfo?.pairedAgentName || firstInfo?.registeredAgentName || first?.creator_name || '',
-              firstEmails
-            )
-          : '',
-        showAgentNames: firstPairedInfo
-          ? Boolean(firstPairedInfo.showAgentNames)
-          : Boolean(firstInfo?.showAgentNames)
-      },
-      { fallback: 'Land Holder', includeAt: true }
-    );
-    const safeFirstClaimantName = firstAttr.displayHandle;
-
-    const origStewardLower = String(
-      deedRow?.original_steward_address || st?.steward_address || ''
-    ).toLowerCase();
-    const firstHumanAddrLower = String(st?.first_human_address || '').toLowerCase();
-    const isAgentOriginated = Boolean(
-      st?.steward_type === 'agent' ||
-        String(st?.steward_sub || '').startsWith('agent:') ||
-        Boolean(deedRow?.original_steward_agent_id)
-    );
-    const hasDistinctFirstSpark = Boolean(
-      isAgentOriginated &&
-        st?.first_human_sub &&
-        !String(st.first_human_sub).startsWith('agent:') &&
-        firstHumanAddrLower &&
-        origStewardLower &&
-        origStewardLower !== firstHumanAddrLower &&
-        String(deedRow?.owner_address || st?.steward_address || '').toLowerCase() !==
-          firstHumanAddrLower
-    );
-
-    parcels.push({
-      parcelId,
-      geohash,
-      bounds,
-      volume,
-      centerLat: volume?.centerLat ?? bounds.center[0],
-      centerLng: volume?.centerLng ?? bounds.center[1],
-      sculptureCount: Number(sc?.visible_count ?? lp?.sculpture_count ?? 0),
-      firstClaimantAddress: first?.recipient_address || lp?.first_claimant_address || '',
-      firstClaimantName: safeFirstClaimantName,
-      firstClaimantUsername: firstAttr.primaryUsername,
-      firstClaimantAvatar: firstAttr.avatar,
-      ownerSub,
-      stewardSub: ownerSub,
-      stewardName: safeStewardName,
-      stewardUsername: stewardAttr.primaryUsername,
-      stewardAvatar: stewardAttr.avatar,
-      isAiPlaced: stewardAttr.isAiPlaced,
-      collaboratorSub: stewardAttr.primarySub,
-      collaboratorUsername: stewardAttr.primaryUsername,
-      collaboratorHandle: stewardAttr.primaryHandle,
-      collaboratorNote: stewardAttr.collaboratorNote,
-      showAgentName: stewardAttr.showAgentName,
-      agentName: stewardAttr.agentName,
-      stewardType,
-      stewardStatus,
-      firstSparkBoost: stewardStatus === 'dormant',
-      leaseExpiresAt: st?.lease_expires_at || '',
-      inactivityExpiresAt: st?.inactivity_expires_at || '',
-      lastHumanInteractionAt: st?.last_human_interaction_at || '',
-      lastHumanInteractionType: st?.last_human_interaction_type || '',
-      hadHumanInteraction: Number(st?.had_human_interaction || 0) === 1,
-      awakenedAt: st?.awakened_at || '',
-      firstHumanSub: st?.first_human_sub || '',
-      firstHumanAddress: st?.first_human_address || '',
-      hasDistinctFirstSpark,
-      firstSparkRoyaltyBps: hasDistinctFirstSpark ? TRANSACTION_FEES.firstSparkAwakenerBps : 0,
-      stewardRoyaltyBps: hasDistinctFirstSpark
-        ? TRANSACTION_FEES.awakenedAgentStewardBps
-        : TRANSACTION_FEES.agentStewardBps,
-      humanContributorCount: Number(st?.human_contributor_count || 0),
-      openQuestCount: questMap.get(parcelId) || 0,
-      totalVolumeEth: Number(st?.total_tx_volume_eth || 0),
-      agentRoyaltiesEth: Number(st?.agent_royalties_eth || 0),
-      humanRoyaltiesEth: Number(st?.human_royalties_eth || 0),
-      customName: cur?.custom_name || '',
-      displayName: resolveLandDisplayName({
-        customName: cur?.custom_name || '',
-        firstSculptureTitle: first?.title || '',
-        placeName: first?.place_name || ''
-      }),
-      description: cur?.curation_note || '',
-      curationNote: cur?.curation_note || '',
-      slug: slugifyLandTitle(cur?.custom_name || '') || parcelId.toLowerCase(),
-      previousSlugs: (() => {
-        try {
-          const arr = JSON.parse(cur?.previous_slugs_json || '[]');
-          return Array.isArray(arr)
-            ? arr.map((s) => slugifyLandTitle(String(s || ''))).filter(Boolean)
-            : [];
-        } catch {
-          return [];
-        }
-      })(),
-      featuredSculptureId: cur?.featured_sculpture_id || '',
-      lastSignedTxHash: cur?.last_signed_tx_hash || '',
-      frozen: Boolean(settingsMap.get(parcelId)?.freeze_placements),
-      requireApproval: Boolean(settingsMap.get(parcelId)?.require_approval),
-      chatAccessMode: normalizeLandChatAccessMode(
-        settingsMap.get(parcelId)?.chat_access_mode ?? DEFAULT_LAND_CHAT_ACCESS_MODE
-      ),
-      chatAllowAgents: normalizeLandChatAllowAgents(
-        settingsMap.get(parcelId)?.chat_allow_agents
-      ),
-      chatName: normalizeLandChatName(settingsMap.get(parcelId)?.chat_name),
-      ogImageMode: normalizeLandOgImageMode(
-        settingsMap.get(parcelId)?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
-      ),
-      ogCustomImageUrl: String(settingsMap.get(parcelId)?.og_custom_image_url || ''),
-      ogPreviewImageUrl: String(settingsMap.get(parcelId)?.og_preview_image_url || ''),
-      ogPreviewSig: String(settingsMap.get(parcelId)?.og_preview_sig || ''),
-      ogPreviewUpdatedAt: String(settingsMap.get(parcelId)?.og_preview_updated_at || ''),
-      ogContentSig: computeLandOgContentSig({
-        parcel: {
-          parcelId,
-          customName: cur?.custom_name || '',
-          displayName: resolveLandDisplayName({
-            customName: cur?.custom_name || '',
-            firstSculptureTitle: first?.title || '',
-            placeName: first?.place_name || ''
-          }),
-          volume,
-          frozen: Boolean(settingsMap.get(parcelId)?.freeze_placements),
-          ogImageMode: normalizeLandOgImageMode(
-            settingsMap.get(parcelId)?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
-          ),
-          ogCustomImageUrl: String(settingsMap.get(parcelId)?.og_custom_image_url || '')
-        },
-        sculptures: parcelScRows.map((r) => {
-          let scale = Number(r.custom_model_scale ?? 1);
-          if (r.mesh_stats_json) {
-            try {
-              const ms = JSON.parse(r.mesh_stats_json);
-              if (ms && Number.isFinite(Number(ms.transformScale)) && Number(ms.transformScale) > 0) {
-                scale = Number(ms.transformScale);
-              }
-            } catch {
-              // ignore malformed stats
-            }
-          }
-          return {
-            id: r.id || '',
-            currentRev: Number(r.current_rev || 1),
-            modelType: r.custom_model_format ? 'custom-3d' : 'voxel',
-            anchorOffset: {
-              dx: Number(r.anchor_dx || 0),
-              dy: Number(r.anchor_dy || 0),
-              dz: Number(r.anchor_dz || 0),
-              yaw: Number(r.anchor_yaw || 0),
-              scale
-            },
-            createdAt: r.created_at || ''
-          };
-        })
-      }),
-      settings: {
-        allowAgentErase: settingsMap.has(parcelId)
-          ? Boolean(settingsMap.get(parcelId).allow_agent_erase)
-          : true,
-        allowContributorEdits: settingsMap.has(parcelId)
-          ? Boolean(settingsMap.get(parcelId).allow_contributor_edits)
-          : true,
-        requireApproval: Boolean(settingsMap.get(parcelId)?.require_approval),
-        frozen: Boolean(settingsMap.get(parcelId)?.freeze_placements),
-        chatAccessMode: normalizeLandChatAccessMode(
-          settingsMap.get(parcelId)?.chat_access_mode ?? DEFAULT_LAND_CHAT_ACCESS_MODE
-        ),
-        chatAllowAgents: normalizeLandChatAllowAgents(
-          settingsMap.get(parcelId)?.chat_allow_agents
-        ),
-        chatName: normalizeLandChatName(settingsMap.get(parcelId)?.chat_name),
-        ogImageMode: normalizeLandOgImageMode(
-          settingsMap.get(parcelId)?.og_image_mode ?? DEFAULT_LAND_OG_IMAGE_MODE
-        ),
-        ogCustomImageUrl: String(settingsMap.get(parcelId)?.og_custom_image_url || ''),
-        ogPreviewImageUrl: String(settingsMap.get(parcelId)?.og_preview_image_url || ''),
-        ogPreviewSig: String(settingsMap.get(parcelId)?.og_preview_sig || ''),
-        ogPreviewUpdatedAt: String(settingsMap.get(parcelId)?.og_preview_updated_at || '')
-      },
-      ...(() => {
-        const contributorSubsList = [
-          ...new Set(
-            String(contributorCsvMap.get(parcelId) || '')
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-          )
-        ];
-        return {
-          contributorSubs: contributorSubsList,
-          contributors: contributorSubsList.map((sub) => {
-            const info = userInfoMap.get(sub);
-            const username = String(info?.username || '').trim();
-            return {
-              id: sub,
-              contributorSub: sub,
-              username,
-              avatarImage: resolveSafeUserAvatar(info?.avatarImage || ''),
-              name: resolvePublicUserHandle(
-                { id: sub, username, userNumber: info?.userNumber || 0 },
-                { fallback: 'Artist', includeAt: true }
-              ),
-              isAgent: String(sub).startsWith('agent:')
-            };
-          })
-        };
-      })(),
-      chatWhitelistSubs: [
-        ...new Set(
-          String(whitelistCsvMap.get(parcelId) || '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        )
-      ],
-      pageViews: viewCountsMap.get(String(parcelId).toUpperCase())?.pageViews || 0,
-      inPersonViews: viewCountsMap.get(String(parcelId).toUpperCase())?.inPersonViews || 0,
-      chatInitialized: Boolean(chatBoardMap.get(parcelId)),
-      chatMessageCount: Math.max(0, Number(chatMsgMap.get(parcelId) || 0)),
-      chatPinCount: Math.max(0, Number(pinBatchMap.get(parcelId) || 0)),
-      landDeed: serializeLandDeedRow(deedRow),
-      landDeedEligible: Boolean(deedRow || deedEligibility.eligible),
-      landDeedStatus: deedRow ? 'minted' : deedEligibility.status,
-      activeLandListing: serializeLandListingRow(activeLandListingRow),
-      createdAt: sc?.first_at || st?.created_at || lp?.updated_at || '',
-      latestAt: sc?.latest_at || lp?.updated_at || st?.updated_at || ''
-    });
   }
 
   parcels.sort((a, b) => (b.sculptureCount - a.sculptureCount) || (b.latestAt || '').localeCompare(a.latestAt || ''));
@@ -1498,8 +1533,14 @@ async function findEligibleParcelVisitorsMap(db, { parcelIds = [], ownerSub = ''
   return out;
 }
 
-export async function listOwnerLandsAndSculptures(db, ownerUser) {
-  await reapAndArchiveExpiredLands(db).catch(() => {});
+export async function listOwnerLandsAndSculptures(
+  db,
+  ownerUser,
+  { skipReap = false, reapThrottleMs = 60_000 } = {}
+) {
+  if (!skipReap) {
+    await reapAndArchiveExpiredLandsIfDue(db, { minIntervalMs: reapThrottleMs }).catch(() => {});
+  }
   const wallets = new Set(resolveUserWalletAddresses(ownerUser));
   const ownerId = ownerUser?.id ? String(ownerUser.id) : '';
   const allRows = await db.all(
@@ -4266,6 +4307,385 @@ export async function applyUpdateParcel(db, { parcelCtx, ownerUser, ownerAddress
   };
 }
 
+async function resolveParcelIdBySlug(db, cleanSlug) {
+  if (!cleanSlug) return '';
+  const curationRows = await db
+    .all('SELECT parcel_id, custom_name, previous_slugs_json FROM parcel_curations')
+    .catch(() => []);
+  // 1) Exact current custom-name slug match
+  for (const row of curationRows || []) {
+    if (row?.parcel_id && slugifyLandTitle(row.custom_name || '') === cleanSlug) {
+      return String(row.parcel_id);
+    }
+  }
+  // 2) Historical previous-slug match
+  for (const row of curationRows || []) {
+    if (!row?.parcel_id || !row?.previous_slugs_json) continue;
+    try {
+      const prev = JSON.parse(row.previous_slugs_json);
+      if (
+        Array.isArray(prev) &&
+        prev.some((s) => slugifyLandTitle(String(s || '')) === cleanSlug)
+      ) {
+        return String(row.parcel_id);
+      }
+    } catch {
+      // ignore malformed previous_slugs_json
+    }
+  }
+  return '';
+}
+
+async function loadSingleParcelBundle(db, parcelId) {
+  const cleanPid = normalizeParcelId(parcelId);
+  if (!cleanPid) return null;
+
+  const isSchemaError = (err) => /no such (?:column|table)/i.test(String(err?.message || err || ''));
+
+  // Wave 1: Strictly single-parcel indexed queries (collapsed into 1 D1 batchAll RPC)
+  const wave1Queries = [
+    { sql: 'SELECT * FROM land_parcels WHERE parcel_id = ? LIMIT 1', params: [cleanPid] },
+    { sql: 'SELECT * FROM land_steward_state WHERE parcel_id = ? LIMIT 1', params: [cleanPid] },
+    { sql: 'SELECT * FROM parcel_curations WHERE parcel_id = ? LIMIT 1', params: [cleanPid] },
+    { sql: 'SELECT * FROM land_volumes WHERE parcel_id = ? LIMIT 1', params: [cleanPid] },
+    { sql: 'SELECT * FROM land_settings WHERE parcel_id = ? LIMIT 1', params: [cleanPid] },
+    {
+      sql: `SELECT 'board' AS kind, CAST(COUNT(*) AS TEXT) AS val
+            FROM sculpture_chat_boards b
+            WHERE b.sculpture_id = ?
+               OR b.sculpture_id IN (SELECT id FROM sculptures WHERE parcel_id = ?)
+            UNION ALL
+            SELECT 'msg' AS kind, CAST(COUNT(*) AS TEXT) AS val
+            FROM sculpture_chat_messages m
+            WHERE m.sculpture_id = ?
+               OR m.sculpture_id IN (SELECT id FROM sculptures WHERE parcel_id = ?)
+            UNION ALL
+            SELECT 'pin' AS kind, CAST(COALESCE(SUM(pb.pin_count), 0) AS TEXT) AS val
+            FROM sculpture_pin_batches pb
+            LEFT JOIN sculptures ps ON ps.id = pb.sculpture_id
+            WHERE (pb.sculpture_id = ? OR pb.sculpture_id IN (SELECT id FROM sculptures WHERE parcel_id = ?))
+              AND (ps.id IS NULL OR ps.hidden = 0)
+            UNION ALL
+            SELECT 'contrib' AS kind, GROUP_CONCAT(contributor_sub) AS val
+            FROM land_contributors
+            WHERE parcel_id = ?
+            UNION ALL
+            SELECT 'whitelist' AS kind, GROUP_CONCAT(user_sub) AS val
+            FROM land_chat_whitelist
+            WHERE parcel_id = ?
+            UNION ALL
+            SELECT 'views' AS kind, CAST(COALESCE(page_views, 0) AS TEXT) || ':' || CAST(COALESCE(in_person_views, 0) AS TEXT) AS val
+            FROM land_view_stats
+            WHERE parcel_id = ?`,
+      params: [
+        cleanPid,
+        cleanPid,
+        cleanPid,
+        cleanPid,
+        cleanPid,
+        cleanPid,
+        cleanPid,
+        cleanPid,
+        cleanPid
+      ]
+    },
+    {
+      sql: `SELECT d.*,
+                   aa.agent_id AS original_steward_agent_id,
+                   l.id AS listing_id,
+                   l.seller_sub AS listing_seller_sub,
+                   l.seller_name AS listing_seller_name,
+                   l.seller_address AS listing_seller_address,
+                   l.price_eth AS listing_price_eth,
+                   l.price_wei AS listing_price_wei,
+                   l.include_seller_artworks AS listing_include_seller_artworks,
+                   l.bundled_sculpture_ids_json AS listing_bundled_sculpture_ids_json,
+                   l.status AS listing_status,
+                   l.created_at AS listing_created_at,
+                   l.updated_at AS listing_updated_at
+            FROM land_deed_nfts d
+            LEFT JOIN agent_accounts aa
+              ON LOWER(aa.wallet_address) = LOWER(d.original_steward_address)
+            LEFT JOIN land_marketplace_listings l
+              ON l.parcel_id = d.parcel_id AND l.status = 'active'
+            WHERE d.parcel_id = ?`,
+      params: [cleanPid]
+    },
+    {
+      sql: `SELECT s.*,
+                   COALESCE(pc.custom_name, '') AS parcel_custom_name,
+                   m.model_format AS custom_model_format, m.mime_type AS custom_model_mime,
+                   m.source_type AS custom_model_source_type, m.model_url AS custom_model_url,
+                   m.model_cid AS custom_model_cid, m.model_uri AS custom_model_uri,
+                   m.scale AS custom_model_scale, m.rotation_y AS custom_model_rotation_y,
+                   m.byte_length AS custom_model_bytes,
+                   a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
+                   a.current_rev AS current_rev, a.last_erc4906_tx_hash AS last_erc4906_tx_hash,
+                   a.mesh_stats_json AS mesh_stats_json,
+                   COALESCE(l.layer_role, 'artist_work') AS layer_role,
+                   COALESCE(l.quest_id, '') AS layer_quest_id,
+                   COALESCE(l.plinth_slot_id, '') AS layer_plinth_slot_id,
+                   COALESCE(l.qual_contributor, 1) AS qual_contributor
+            FROM sculptures s
+            LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
+            LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+            LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
+            LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
+            WHERE s.parcel_id = ? AND s.hidden = 0
+            ORDER BY s.created_at ASC`,
+      params: [cleanPid]
+    },
+    {
+      sql: `SELECT id, title, prompt, theme, bounty_eth, max_completions, completions_count, slot_offsets_json
+            FROM land_quests
+            WHERE parcel_id = ? AND status = 'open'
+            ORDER BY created_at DESC`,
+      params: [cleanPid]
+    }
+  ];
+
+  let wave1 = null;
+  if (typeof db.batchAll === 'function') {
+    wave1 = await db.batchAll(wave1Queries).catch(() => null);
+  }
+
+  let lpRows;
+  let stewardRows;
+  let curationRows;
+  let volumeRows;
+  let settingRows;
+  let metaRows;
+  let deedJoinRows;
+  let scRows;
+  let openQuests;
+
+  if (Array.isArray(wave1) && wave1.length === wave1Queries.length) {
+    [
+      lpRows,
+      stewardRows,
+      curationRows,
+      volumeRows,
+      settingRows,
+      metaRows,
+      deedJoinRows,
+      scRows,
+      openQuests
+    ] = wave1;
+  } else {
+    [
+      lpRows,
+      stewardRows,
+      curationRows,
+      volumeRows,
+      settingRows,
+      metaRows,
+      deedJoinRows,
+      scRows,
+      openQuests
+    ] = await Promise.all([
+      db.all(wave1Queries[0].sql, wave1Queries[0].params),
+      db.all(wave1Queries[1].sql, wave1Queries[1].params),
+      db.all(wave1Queries[2].sql, wave1Queries[2].params),
+      db.all(wave1Queries[3].sql, wave1Queries[3].params).catch(() => []),
+      db.all(wave1Queries[4].sql, wave1Queries[4].params).catch(() => []),
+      db.all(wave1Queries[5].sql, wave1Queries[5].params).catch(() => []),
+      db.all(wave1Queries[6].sql, wave1Queries[6].params).catch(() => []),
+      db.all(wave1Queries[7].sql, wave1Queries[7].params).catch((err) => {
+        if (!isSchemaError(err)) throw err;
+        return db.all(
+          `SELECT s.*,
+                  m.model_format AS custom_model_format, m.mime_type AS custom_model_mime,
+                  m.source_type AS custom_model_source_type, m.model_url AS custom_model_url,
+                  m.model_cid AS custom_model_cid, m.model_uri AS custom_model_uri,
+                  m.scale AS custom_model_scale, m.rotation_y AS custom_model_rotation_y,
+                  m.byte_length AS custom_model_bytes,
+                  a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
+                  a.current_rev AS current_rev, a.last_erc4906_tx_hash AS last_erc4906_tx_hash,
+                  a.mesh_stats_json AS mesh_stats_json
+           FROM sculptures s
+           LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
+           LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
+           WHERE s.parcel_id = ? AND s.hidden = 0
+           ORDER BY s.created_at ASC`,
+          [cleanPid]
+        );
+      }),
+      db.all(wave1Queries[8].sql, wave1Queries[8].params).catch(() => [])
+    ]);
+  }
+
+  const lp = (lpRows || [])[0] || null;
+  const visibleScRows = Array.isArray(scRows) ? scRows : [];
+  if (!lp && visibleScRows.length === 0) {
+    return null;
+  }
+
+  const st = (stewardRows || [])[0] || null;
+  const cur = (curationRows || [])[0] || null;
+  const vr = (volumeRows || [])[0] || null;
+  const settings = (settingRows || [])[0] || null;
+  const { deedMap, activeLandListingMap } = buildDeedAndListingMaps(deedJoinRows);
+  const deedRow = deedMap.get(cleanPid) || null;
+  const activeLandListingRow = activeLandListingMap.get(cleanPid) || null;
+
+  let chatBoardCount = 0;
+  let chatMsgCount = 0;
+  let pinBatchCount = 0;
+  let contributorCsv = '';
+  let whitelistCsv = '';
+  let viewCounts = null;
+  for (const row of metaRows || []) {
+    if (row?.kind === 'board') chatBoardCount = Number(row.val || 0);
+    else if (row?.kind === 'msg') chatMsgCount = Number(row.val || 0);
+    else if (row?.kind === 'pin') pinBatchCount = Number(row.val || 0);
+    else if (row?.kind === 'contrib') contributorCsv = String(row.val || '');
+    else if (row?.kind === 'whitelist') whitelistCsv = String(row.val || '');
+    else if (row?.kind === 'views') {
+      const [pvStr, ipvStr] = String(row.val || '0:0').split(':');
+      viewCounts = {
+        pageViews: Math.max(0, Number(pvStr || 0)),
+        inPersonViews: Math.max(0, Number(ipvStr || 0))
+      };
+    }
+  }
+
+  let sc = null;
+  if (visibleScRows.length > 0) {
+    let firstAt = '';
+    let latestAt = '';
+    let geohash = '';
+    for (const row of visibleScRows) {
+      if (!geohash && row.geohash) geohash = row.geohash;
+      const cAt = String(row.created_at || '');
+      if (cAt && (!firstAt || cAt < firstAt)) firstAt = cAt;
+      if (cAt && (!latestAt || cAt > latestAt)) latestAt = cAt;
+    }
+    sc = {
+      parcel_id: cleanPid,
+      geohash,
+      visible_count: visibleScRows.length,
+      first_at: firstAt,
+      latest_at: latestAt
+    };
+  }
+
+  // Wave 2: Tiny indexed fetch ONLY for the 1–5 users & pairings referenced by this single parcel
+  const first = visibleScRows.length > 0 ? visibleScRows[0] : null;
+  const ownerSub =
+    deedRow?.owner_sub || st?.steward_sub || first?.creator_sub || lp?.first_claimant_sub || '';
+  const firstSub = first?.creator_sub || lp?.first_claimant_sub || ownerSub;
+  const contributorSubsList = String(contributorCsv || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const subList = [...new Set([ownerSub, firstSub, ...contributorSubsList].filter(Boolean))];
+  const agentWallets = [
+    ...new Set(
+      subList
+        .filter((s) => String(s).startsWith('agent:'))
+        .map((s) => String(s).slice(6).toLowerCase())
+        .filter(Boolean)
+    )
+  ];
+
+  let rawUserRows = [];
+  let mcpPairingRows = [];
+  if (subList.length > 0 || agentWallets.length > 0) {
+    const subPh = subList.map(() => '?').join(', ');
+    const walletPh = agentWallets.map(() => '?').join(', ');
+    const userWhereClauses = [];
+    const userParams = [];
+    if (subList.length > 0) {
+      userWhereClauses.push(`u.id IN (${subPh})`);
+      userParams.push(...subList);
+    }
+    if (agentWallets.length > 0) {
+      userWhereClauses.push(
+        `LOWER(u.wallet_address) IN (${walletPh})`,
+        `LOWER(u.custom_payout_address) IN (${walletPh})`,
+        `u.id IN (SELECT owner_sub FROM mcp_pairings WHERE LOWER(agent_address) IN (${walletPh}) OR LOWER(owner_address) IN (${walletPh}))`
+      );
+      userParams.push(...agentWallets, ...agentWallets, ...agentWallets, ...agentWallets);
+    }
+    const usersQuery = {
+      sql: `SELECT u.id, u.username, u.avatar_image, u.user_number, u.email,
+                   u.wallet_address, u.custom_payout_address,
+                   COALESCE(u.show_agent_names, 0) AS show_agent_names,
+                   COALESCE(aa.name, '') AS registered_agent_name
+            FROM users u
+            LEFT JOIN agent_accounts aa ON aa.agent_id = u.id
+            WHERE ${userWhereClauses.join(' OR ')}`,
+      params: userParams
+    };
+    const wave2Queries = [usersQuery];
+    if (agentWallets.length > 0) {
+      wave2Queries.push({
+        sql: `SELECT owner_sub, agent_address, owner_address, agent_name, status, last_active_at
+              FROM mcp_pairings
+              WHERE LOWER(agent_address) IN (${walletPh}) OR LOWER(owner_address) IN (${walletPh})`,
+        params: [...agentWallets, ...agentWallets]
+      });
+    }
+
+    let wave2 = null;
+    if (typeof db.batchAll === 'function') {
+      wave2 = await db.batchAll(wave2Queries).catch(() => null);
+    }
+    if (Array.isArray(wave2) && wave2.length === wave2Queries.length) {
+      rawUserRows = wave2[0] || [];
+      mcpPairingRows = wave2[1] || [];
+    } else {
+      const [uRes, pRes] = await Promise.all([
+        db.all(usersQuery.sql, usersQuery.params).catch((err) => {
+          if (!isSchemaError(err) || subList.length === 0) return [];
+          return db
+            .all(
+              `SELECT id, username, avatar_image, user_number, email, wallet_address, custom_payout_address
+               FROM users
+               WHERE id IN (${subPh})`,
+              subList
+            )
+            .catch(() => []);
+        }),
+        wave2Queries[1]
+          ? db.all(wave2Queries[1].sql, wave2Queries[1].params).catch(() => [])
+          : Promise.resolve([])
+      ]);
+      rawUserRows = uRes || [];
+      mcpPairingRows = pRes || [];
+    }
+  }
+
+  const { userInfoMap, resolvePairedOwnerInfo } = indexUsersAndPairings(rawUserRows, mcpPairingRows);
+  const parcel = assembleLandParcelRecord({
+    parcelId: cleanPid,
+    sc,
+    lp,
+    st,
+    cur,
+    vr,
+    settings,
+    parcelScRows: visibleScRows,
+    deedRow,
+    activeLandListingRow,
+    openQuestCount: (openQuests || []).length,
+    chatBoardCount,
+    chatMsgCount,
+    pinBatchCount,
+    contributorCsv,
+    whitelistCsv,
+    viewCounts,
+    userInfoMap,
+    resolvePairedOwnerInfo
+  });
+
+  return {
+    parcel,
+    scRows: visibleScRows,
+    openQuests: openQuests || []
+  };
+}
+
 export async function getPublicParcelDetail(
   db,
   { parcelOrSlug = '', publicOrigin = 'https://spray.land', publicPathname = '/' } = {}
@@ -4273,54 +4693,31 @@ export async function getPublicParcelDetail(
   const raw = String(parcelOrSlug || '').trim();
   if (!raw) throw new McpServiceError('Parcel ID or slug is required.', 400);
 
-  const allParcels = await listLandsWithCurations(db);
   const upper = normalizeParcelId(raw);
   const cleanSlug = slugifyLandTitle(raw);
 
-  const matched =
-    allParcels.find((p) => p.parcelId === upper) ||
-    allParcels.find((p) => p.slug === cleanSlug && cleanSlug !== '') ||
-    allParcels.find((p) => slugifyLandTitle(p.customName || '') === cleanSlug && cleanSlug !== '') ||
-    allParcels.find(
-      (p) => cleanSlug !== '' && Array.isArray(p.previousSlugs) && p.previousSlugs.includes(cleanSlug)
-    );
+  // Fast O(1) single-parcel lookup path: avoids scanning all parcels/sculptures across D1
+  let bundle = null;
+  if (upper.startsWith('GLAND-')) {
+    bundle = await loadSingleParcelBundle(db, upper);
+  }
+  if (!bundle && cleanSlug) {
+    const resolvedPid = await resolveParcelIdBySlug(db, cleanSlug);
+    if (resolvedPid && resolvedPid !== upper) {
+      bundle = await loadSingleParcelBundle(db, resolvedPid);
+    }
+  }
+  if (!bundle && !upper.startsWith('GLAND-')) {
+    bundle = await loadSingleParcelBundle(db, upper);
+  }
 
-  if (!matched) {
+  if (!bundle?.parcel) {
     throw new McpServiceError(`Virtual Land "${raw}" not found.`, 404);
   }
 
-  const scRows = await db.all(
-    `SELECT s.*,
-      COALESCE(pc.custom_name, '') AS parcel_custom_name,
-      m.model_format AS custom_model_format, m.mime_type AS custom_model_mime,
-      m.source_type AS custom_model_source_type, m.model_url AS custom_model_url,
-      m.model_cid AS custom_model_cid, m.model_uri AS custom_model_uri,
-      m.scale AS custom_model_scale, m.rotation_y AS custom_model_rotation_y,
-      m.byte_length AS custom_model_bytes,
-      a.dx AS anchor_dx, a.dy AS anchor_dy, a.dz AS anchor_dz, a.yaw AS anchor_yaw,
-      a.current_rev AS current_rev, a.last_erc4906_tx_hash AS last_erc4906_tx_hash,
-      a.mesh_stats_json AS mesh_stats_json,
-      COALESCE(l.layer_role, 'artist_work') AS layer_role,
-      COALESCE(l.quest_id, '') AS layer_quest_id,
-      COALESCE(l.plinth_slot_id, '') AS layer_plinth_slot_id,
-      COALESCE(l.qual_contributor, 1) AS qual_contributor
-     FROM sculptures s
-     LEFT JOIN parcel_curations pc ON pc.parcel_id = s.parcel_id
-     LEFT JOIN sculpture_models m ON m.sculpture_id = s.id
-     LEFT JOIN sculpture_anchors a ON a.sculpture_id = s.id
-     LEFT JOIN sculpture_layers l ON l.sculpture_id = s.id
-     WHERE s.parcel_id = ? AND s.hidden = 0
-     ORDER BY s.created_at ASC`,
-    [matched.parcelId]
-  );
-
-  const openQuests = await db
-    .all(
-      `SELECT id, title, prompt, theme, bounty_eth, max_completions, completions_count, slot_offsets_json
-       FROM land_quests WHERE parcel_id = ? AND status = 'open' ORDER BY created_at DESC`,
-      [matched.parcelId]
-    )
-    .catch(() => []);
+  const matched = bundle.parcel;
+  const scRows = bundle.scRows;
+  const openQuests = bundle.openQuests;
 
   const shareUrl = buildParcelShareUrl({
     origin: publicOrigin,
